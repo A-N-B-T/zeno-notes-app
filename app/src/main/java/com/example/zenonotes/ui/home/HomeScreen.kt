@@ -2,10 +2,16 @@ package com.example.zenonotes.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -59,11 +65,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +118,7 @@ import com.example.zenonotes.ui.components.SettingsBubbleMenu
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
+import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import kotlinx.coroutines.delay
 
 @Composable
@@ -124,6 +135,8 @@ fun HomeScreen(
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
     onDeleteSelected: () -> Unit,
+    onSwipeDeleteNote: (NoteEntity) -> Unit,
+    onUndoDelete: () -> Unit,
     onTogglePinSelected: () -> Unit,
     onPersistReorder: (List<NoteEntity>, List<NoteEntity>) -> Unit,
     onExportJson: () -> Unit,
@@ -489,11 +502,13 @@ fun HomeScreen(
                                 Offset.Zero
                             }
 
-                            NoteCard(
+                            SwipeToDeleteNoteCard(
                                 note = note,
                                 viewMode = uiState.preferences.viewMode,
                                 isSelected = note.id in uiState.selectedNoteIds,
                                 isDragging = isDragging,
+                                swipeEnabled = !uiState.isSelectionMode && activeDragId == null,
+                                restoreGeneration = uiState.restoreGeneration,
                                 onClick = {
                                     if (uiState.isSelectionMode) {
                                         onToggleSelection(note.id)
@@ -501,6 +516,7 @@ fun HomeScreen(
                                         onNoteClick(note.id)
                                     }
                                 },
+                                onSwipeDelete = { onSwipeDeleteNote(note) },
                                 modifier = Modifier
                                     .then(
                                         if (!isDragging) {
@@ -554,11 +570,13 @@ fun HomeScreen(
                                 Offset.Zero
                             }
 
-                            NoteCard(
+                            SwipeToDeleteNoteCard(
                                 note = note,
                                 viewMode = uiState.preferences.viewMode,
                                 isSelected = note.id in uiState.selectedNoteIds,
                                 isDragging = isDragging,
+                                swipeEnabled = !uiState.isSelectionMode && activeDragId == null,
+                                restoreGeneration = uiState.restoreGeneration,
                                 onClick = {
                                     if (uiState.isSelectionMode) {
                                         onToggleSelection(note.id)
@@ -566,6 +584,7 @@ fun HomeScreen(
                                         onNoteClick(note.id)
                                     }
                                 },
+                                onSwipeDelete = { onSwipeDeleteNote(note) },
                                 modifier = Modifier
                                     .then(
                                         if (!isDragging) {
@@ -668,6 +687,40 @@ fun HomeScreen(
                         onCreateNote = onCreateNote,
                     )
                 }
+            }
+        }
+        // Pill-shaped Undo popup rising cleanly from the bottom above the floating dock
+        var lastUndoSnapshot by remember { mutableStateOf<PendingUndoDeletion?>(null) }
+        if (uiState.pendingUndo != null) {
+            lastUndoSnapshot = uiState.pendingUndo
+        }
+        AnimatedVisibility(
+            visible = uiState.pendingUndo != null,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                initialOffsetY = { it / 2 },
+            ) + fadeIn(tween(durationMillis = 180)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                targetOffsetY = { it / 2 },
+            ) + fadeOut(tween(durationMillis = 150)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .padding(start = 20.dp, end = 20.dp, bottom = 84.dp)
+                .zIndex(20f),
+        ) {
+            val undoData = uiState.pendingUndo ?: lastUndoSnapshot
+            if (undoData != null) {
+                UndoDeletePill(
+                    message = undoData.message,
+                    isDark = isDark,
+                    onUndo = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onUndoDelete()
+                    },
+                )
             }
         }
     }
@@ -1120,6 +1173,164 @@ private fun EmptyNotesState(
                     text = "Clear search",
                     style = MaterialTheme.typography.labelLarge,
                     color = colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeToDeleteNoteCard(
+    note: NoteEntity,
+    viewMode: NoteViewMode,
+    isSelected: Boolean,
+    isDragging: Boolean,
+    swipeEnabled: Boolean,
+    restoreGeneration: Int,
+    onClick: () -> Unit,
+    onSwipeDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val latestOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
+    var hasTriggeredDelete by remember(note.id, restoreGeneration) { mutableStateOf(false) }
+
+    val dismissState = key(restoreGeneration) {
+        rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance -> totalDistance * 0.42f },
+        )
+    }
+
+    LaunchedEffect(dismissState, dismissState.currentValue) {
+        if (!hasTriggeredDelete &&
+            (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
+                dismissState.currentValue == SwipeToDismissBoxValue.EndToStart)
+        ) {
+            hasTriggeredDelete = true
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            latestOnSwipeDelete()
+        }
+    }
+
+    val isSwiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
+
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier.zIndex(if (isSwiping && !isDragging) 6f else 0f),
+        gesturesEnabled = swipeEnabled && !hasTriggeredDelete,
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            if (!isSwiping) {
+                Box(modifier = Modifier.fillMaxSize())
+            } else {
+                val alignment = when (dismissState.dismissDirection) {
+                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                    else -> Alignment.CenterEnd
+                }
+                val targetPassed = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+                val iconScale by animateFloatAsState(
+                    targetValue = if (targetPassed) 1.15f else 0.92f,
+                    animationSpec = tween(durationMillis = 140),
+                    label = "swipeDeleteIconScale",
+                )
+                val backdropColor = if (targetPassed) {
+                    colorScheme.errorContainer
+                } else {
+                    colorScheme.errorContainer.copy(alpha = 0.72f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(backdropColor)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = alignment,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete note",
+                        tint = if (targetPassed) colorScheme.error else colorScheme.onErrorContainer,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
+                    )
+                }
+            }
+        },
+    ) {
+        NoteCard(
+            note = note,
+            viewMode = viewMode,
+            isSelected = isSelected,
+            isDragging = isDragging,
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun UndoDeletePill(
+    message: String,
+    isDark: Boolean,
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.22f)
+    val undoButtonBg = if (isDark) Color(0xFF2A2826) else colorScheme.primary
+    val undoButtonText = if (isDark) Color(0xFFEFECE6) else colorScheme.onPrimary
+
+    Surface(
+        modifier = modifier.shadow(
+            elevation = 12.dp,
+            shape = CircleShape,
+            ambientColor = pillShadow,
+            spotColor = pillShadow,
+        ),
+        shape = CircleShape,
+        color = colorScheme.inverseSurface,
+        contentColor = colorScheme.inverseOnSurface,
+        border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.2f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = colorScheme.inverseOnSurface.copy(alpha = 0.78f),
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.inverseOnSurface,
+                )
+            }
+
+            Surface(
+                onClick = onUndo,
+                shape = CircleShape,
+                color = undoButtonBg,
+                contentColor = undoButtonText,
+                modifier = Modifier.semantics { contentDescription = "Undo delete" },
+            ) {
+                Text(
+                    text = "Undo",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
         }

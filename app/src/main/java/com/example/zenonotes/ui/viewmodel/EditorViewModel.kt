@@ -150,17 +150,30 @@ class EditorViewModel(
         }
     }
 
-    fun deleteCurrentNote(onDeleted: () -> Unit) {
+    fun deleteCurrentNote(onDeleted: (NoteEntity?) -> Unit) {
         autoSaveJob?.cancel()
-        val id = _uiState.value.noteId
-        val wasPersisted = _uiState.value.hasPersistedOnce
+        val state = _uiState.value
+        val deletedSnapshot = if (state.hasPersistedOnce && state.noteId.isNotBlank()) {
+            NoteEntity(
+                id = state.noteId,
+                title = state.title,
+                content = state.content,
+                colorKey = state.colorKey,
+                isPinned = state.isPinned,
+                sortOrder = state.sortOrder,
+                createdAt = state.createdAt,
+                updatedAt = state.updatedAt,
+            )
+        } else {
+            null
+        }
         viewModelScope.launch {
             withContext(NonCancellable) {
-                if (wasPersisted && id.isNotBlank()) {
-                    noteRepository.deleteNotes(listOf(id))
+                if (deletedSnapshot != null) {
+                    noteRepository.deleteNotes(listOf(deletedSnapshot.id))
                 }
             }
-            onDeleted()
+            onDeleted(deletedSnapshot)
         }
     }
 

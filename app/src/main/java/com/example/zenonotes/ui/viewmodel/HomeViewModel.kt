@@ -10,6 +10,8 @@ import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.data.preferences.UserPreferences
 import com.example.zenonotes.data.preferences.UserPreferencesRepository
 import com.example.zenonotes.data.repository.NoteRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,14 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class PendingUndoDeletion(
+    val notes: List<NoteEntity>,
+    val token: Long = System.nanoTime(),
+) {
+    val message: String
+        get() = if (notes.size == 1) "Note deleted" else "${notes.size} notes deleted"
+}
+
 data class HomeUiState(
     val pinnedNotes: List<NoteEntity> = emptyList(),
     val regularNotes: List<NoteEntity> = emptyList(),
@@ -26,6 +36,8 @@ data class HomeUiState(
     val searchQuery: String = "",
     val selectedNoteIds: Set<String> = emptySet(),
     val preferences: UserPreferences = UserPreferences(),
+    val pendingUndo: PendingUndoDeletion? = null,
+    val restoreGeneration: Int = 0,
     val isLoading: Boolean = true,
 ) {
     val isSelectionMode: Boolean get() = selectedNoteIds.isNotEmpty()
@@ -40,6 +52,9 @@ class HomeViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val pendingUndo = MutableStateFlow<PendingUndoDeletion?>(null)
+    private val restoreGeneration = MutableStateFlow(0)
+    private var undoDismissJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -52,11 +67,17 @@ class HomeViewModel(
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
-        noteRepository.observeAllNotes(),
-        preferencesRepository.preferencesFlow,
-        searchQuery,
-        selectedIds,
-    ) { allNotes, prefs, query, selected ->
+        combine(
+            noteRepository.observeAllNotes(),
+            preferencesRepository.preferencesFlow,
+            searchQuery,
+            selectedIds,
+        ) { allNotes, prefs, query, selected ->
+            Quad(allNotes, prefs, query, selected)
+        },
+        pendingUndo,
+        restoreGeneration,
+    ) { (allNotes, prefs, query, selected), undo, restoreGen ->
         val trimmedQuery = query.trim()
         val filtered = if (trimmedQuery.isEmpty()) {
             allNotes
@@ -79,6 +100,8 @@ class HomeViewModel(
             searchQuery = query,
             selectedNoteIds = validSelection,
             preferences = prefs,
+            pendingUndo = undo,
+            restoreGeneration = restoreGen,
             isLoading = false,
         )
     }.stateIn(
@@ -131,12 +154,56 @@ class HomeViewModel(
         selectedIds.value = emptySet()
     }
 
-    fun deleteSelectedNotes() {
-        val ids = selectedIds.value.toList()
-        if (ids.isEmpty()) return
-        selectedIds.value = emptySet()
+    fun deleteNoteWithUndo(note: NoteEntity) {
+        selectedIds.update { it - note.id }
+        showUndoFor(listOf(note))
         viewModelScope.launch {
-            noteRepository.deleteNotes(ids)
+            noteRepository.deleteNotes(listOf(note.id))
+        }
+    }
+
+    fun deleteSelectedNotes() {
+        val ids = selectedIds.value
+        if (ids.isEmpty()) return
+        val deletedNotes = uiState.value.allVisibleNotes.filter { it.id in ids }
+        selectedIds.value = emptySet()
+        if (deletedNotes.isNotEmpty()) {
+            showUndoFor(deletedNotes)
+        }
+        viewModelScope.launch {
+            noteRepository.deleteNotes(ids.toList())
+        }
+    }
+
+    fun recordExternalDeletion(note: NoteEntity) {
+        showUndoFor(listOf(note))
+    }
+
+    fun undoPendingDeletion() {
+        val current = pendingUndo.value ?: return
+        undoDismissJob?.cancel()
+        pendingUndo.value = null
+        restoreGeneration.update { it + 1 }
+        viewModelScope.launch {
+            noteRepository.restoreNotes(current.notes)
+        }
+    }
+
+    fun dismissPendingUndo() {
+        undoDismissJob?.cancel()
+        pendingUndo.value = null
+    }
+
+    private fun showUndoFor(notes: List<NoteEntity>) {
+        if (notes.isEmpty()) return
+        val pending = PendingUndoDeletion(notes = notes)
+        pendingUndo.value = pending
+        undoDismissJob?.cancel()
+        undoDismissJob = viewModelScope.launch {
+            delay(4_500L)
+            if (pendingUndo.value?.token == pending.token) {
+                pendingUndo.value = null
+            }
         }
     }
 
@@ -194,6 +261,13 @@ class HomeViewModel(
         }
         return notes.sortedWith(comparator)
     }
+
+    private data class Quad<A, B, C, D>(
+        val first: A,
+        val second: B,
+        val third: C,
+        val fourth: D,
+    )
 
     class Factory(
         private val noteRepository: NoteRepository,

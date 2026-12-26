@@ -45,6 +45,11 @@ class NoteRepository(private val noteDao: NoteDao) {
         noteDao.deleteByIds(ids)
     }
 
+    suspend fun restoreNotes(notes: List<NoteEntity>) {
+        if (notes.isEmpty()) return
+        noteDao.upsertNotes(notes)
+    }
+
     suspend fun setPinned(ids: List<String>, pinned: Boolean) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()

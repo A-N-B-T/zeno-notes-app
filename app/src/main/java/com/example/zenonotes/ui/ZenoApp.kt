@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -166,6 +166,8 @@ fun ZenoApp(
                 onSelectAll = homeViewModel::selectAllVisible,
                 onClearSelection = homeViewModel::clearSelection,
                 onDeleteSelected = homeViewModel::deleteSelectedNotes,
+                onSwipeDeleteNote = homeViewModel::deleteNoteWithUndo,
+                onUndoDelete = homeViewModel::undoPendingDeletion,
                 onTogglePinSelected = homeViewModel::togglePinSelectedNotes,
                 onPersistReorder = homeViewModel::persistReorderedNotes,
                 onExportJson = {
@@ -197,9 +199,11 @@ fun ZenoApp(
                     onThemeSelect = homeViewModel::setThemeMode,
                     onTogglePin = editorViewModel::onTogglePin,
                     onDeleteNote = {
-                        editorViewModel.deleteCurrentNote {
+                        editorViewModel.deleteCurrentNote { deletedNote ->
                             isEditorVisible = false
-                            showMessage("Note deleted")
+                            if (deletedNote != null) {
+                                homeViewModel.recordExternalDeletion(deletedNote)
+                            }
                         }
                     },
                     onSaveImmediately = editorViewModel::saveImmediately,
@@ -220,7 +224,7 @@ fun ZenoApp(
             ) { data ->
                 Snackbar(
                     snackbarData = data,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.inverseSurface,
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 )
