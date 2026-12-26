@@ -1496,11 +1496,6 @@ private fun UndoDeletePill(
     } else {
         colorScheme.inverseOnSurface.copy(alpha = 0.14f)
     }
-    val undoBorder = if (isDark) {
-        colorScheme.inverseOnSurface.copy(alpha = 0.14f)
-    } else {
-        colorScheme.inversePrimary.copy(alpha = 0.24f)
-    }
     val undoTextColor = if (isDark) Color(0xFF4A392B) else colorScheme.inversePrimary
 
     Surface(
@@ -1515,9 +1510,9 @@ private fun UndoDeletePill(
         contentColor = colorScheme.inverseOnSurface,
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = message,
@@ -1525,18 +1520,19 @@ private fun UndoDeletePill(
                 color = colorScheme.inverseOnSurface,
             )
 
-            Surface(
-                onClick = onUndo,
-                shape = CircleShape,
-                color = undoBg,
-                border = BorderStroke(0.75.dp, undoBorder),
-                modifier = Modifier.semantics { contentDescription = "Undo delete" },
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(undoBg)
+                    .clickable(onClick = onUndo)
+                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                    .semantics { contentDescription = "Undo delete" },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Undo",
                     style = MaterialTheme.typography.labelMedium,
                     color = undoTextColor,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }
