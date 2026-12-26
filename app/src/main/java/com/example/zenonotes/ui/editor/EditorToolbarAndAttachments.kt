@@ -45,10 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -83,6 +80,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.group
@@ -219,13 +218,13 @@ fun EditorBottomToolbar(
 
             // Undo & Redo
             ToolbarIconButton(
-                icon = Icons.AutoMirrored.Rounded.Undo,
+                icon = UndoArrowIcon,
                 contentDescription = "Undo",
                 enabled = canUndo,
                 onClick = onUndo,
             )
             ToolbarIconButton(
-                icon = Icons.AutoMirrored.Rounded.Redo,
+                icon = RedoArrowIcon,
                 contentDescription = "Redo",
                 enabled = canRedo,
                 onClick = onRedo,
@@ -235,7 +234,7 @@ fun EditorBottomToolbar(
 
             // Checklist
             ToolbarIconButton(
-                icon = Icons.Outlined.CheckBox,
+                icon = RoundedChecklistIcon,
                 contentDescription = "Checklist",
                 active = isChecklistActive,
                 onClick = onInsertChecklist,
@@ -406,6 +405,127 @@ fun EditorBottomToolbar(
             )
         }
     }
+}
+
+/**
+ * Custom U-turn Undo arrow icon (solid left arrowhead + smooth semicircular return stroke).
+ */
+private val UndoArrowIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "UndoArrow",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3.8f, 9.3f)
+            lineTo(9.5f, 4.9f)
+            lineTo(9.5f, 13.7f)
+            close()
+        }
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.05f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(9.0f, 9.3f)
+            lineTo(14.6f, 9.3f)
+            arcTo(
+                horizontalEllipseRadius = 4.4f,
+                verticalEllipseRadius = 4.4f,
+                theta = 0f,
+                isMoreThanHalf = false,
+                isPositiveArc = true,
+                x1 = 14.6f,
+                y1 = 18.1f,
+            )
+            lineTo(9.8f, 18.1f)
+        }
+    }.build()
+}
+
+/**
+ * Custom U-turn Redo arrow icon (exact mirror of [UndoArrowIcon]).
+ */
+private val RedoArrowIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RedoArrow",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(20.2f, 9.3f)
+            lineTo(14.5f, 4.9f)
+            lineTo(14.5f, 13.7f)
+            close()
+        }
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.05f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(15.0f, 9.3f)
+            lineTo(9.4f, 9.3f)
+            arcTo(
+                horizontalEllipseRadius = 4.4f,
+                verticalEllipseRadius = 4.4f,
+                theta = 0f,
+                isMoreThanHalf = false,
+                isPositiveArc = false,
+                x1 = 9.4f,
+                y1 = 18.1f,
+            )
+            lineTo(14.2f, 18.1f)
+        }
+    }.build()
+}
+
+/**
+ * Custom soft-cornered rounded square checklist icon with a centered rounded checkmark.
+ */
+private val RoundedChecklistIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "RoundedChecklist",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Generously rounded square frame
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.85f, 3.25f)
+            lineTo(16.15f, 3.25f)
+            arcTo(4.6f, 4.6f, 0f, false, true, 20.75f, 7.85f)
+            lineTo(20.75f, 16.15f)
+            arcTo(4.6f, 4.6f, 0f, false, true, 16.15f, 20.75f)
+            lineTo(7.85f, 20.75f)
+            arcTo(4.6f, 4.6f, 0f, false, true, 3.25f, 16.15f)
+            lineTo(3.25f, 7.85f)
+            arcTo(4.6f, 4.6f, 0f, false, true, 7.85f, 3.25f)
+            close()
+        }
+        // Smooth rounded checkmark centered inside
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.05f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.9f, 12.2f)
+            lineTo(10.75f, 15.05f)
+            lineTo(16.3f, 9.25f)
+        }
+    }.build()
 }
 
 /**
