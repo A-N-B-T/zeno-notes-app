@@ -1181,6 +1181,12 @@ fun TrashOverlay(
             showEmptyConfirmDialog = false
         }
     }
+    LaunchedEffect(pendingDeleteNoteId) {
+        if (pendingDeleteNoteId != null) {
+            delay(2_000L)
+            pendingDeleteNoteId = null
+        }
+    }
     LaunchedEffect(trashedNotes) {
         val armedId = pendingDeleteNoteId
         if (armedId != null && trashedNotes.none { it.id == armedId }) {
