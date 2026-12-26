@@ -1,6 +1,5 @@
 package com.example.zenonotes.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -13,7 +12,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -1330,24 +1328,6 @@ fun TrashOverlay(
                     items(trashedNotes, key = { it.id }) { note ->
                         val cardShape = RoundedCornerShape(18.dp)
                         val isArmedForDelete = pendingDeleteNoteId == note.id
-                        val deletePillBg by animateColorAsState(
-                            targetValue = if (isArmedForDelete) {
-                                dangerRedBg
-                            } else {
-                                colorScheme.errorContainer.copy(alpha = if (isDark) 0.45f else 0.70f)
-                            },
-                            animationSpec = ZenoMotion.glideTween(240),
-                            label = "trashDeleteBg_${note.id}",
-                        )
-                        val deletePillContent by animateColorAsState(
-                            targetValue = if (isArmedForDelete) {
-                                dangerRedOnBg
-                            } else {
-                                if (isDark) colorScheme.onErrorContainer else colorScheme.error
-                            },
-                            animationSpec = ZenoMotion.glideTween(240),
-                            label = "trashDeleteContent_${note.id}",
-                        )
 
                         Surface(
                             modifier = Modifier
@@ -1401,58 +1381,72 @@ fun TrashOverlay(
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                Row(
+                                Box(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    contentAlignment = Alignment.CenterEnd,
                                 ) {
-                                    Surface(
-                                        onClick = {
-                                            pendingDeleteNoteId = null
-                                            onRestoreNote(note)
-                                        },
-                                        shape = CircleShape,
-                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
-                                        contentColor = colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.semantics { contentDescription = "Restore" },
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = !isArmedForDelete,
+                                        enter = fadeIn(animationSpec = ZenoMotion.glideTween(280)),
+                                        exit = fadeOut(animationSpec = ZenoMotion.glideExitTween(180)),
                                     ) {
-                                        Text(
-                                            text = "Restore",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    pendingDeleteNoteId = null
+                                                    onRestoreNote(note)
+                                                },
+                                                shape = CircleShape,
+                                                color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                                contentColor = colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.semantics { contentDescription = "Restore" },
+                                            ) {
+                                                Text(
+                                                    text = "Restore",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                )
+                                            }
+
+                                            Surface(
+                                                onClick = { pendingDeleteNoteId = note.id },
+                                                shape = CircleShape,
+                                                color = colorScheme.errorContainer.copy(alpha = if (isDark) 0.45f else 0.70f),
+                                                contentColor = if (isDark) colorScheme.onErrorContainer else colorScheme.error,
+                                                modifier = Modifier.semantics { contentDescription = "Delete" },
+                                            ) {
+                                                Text(
+                                                    text = "Delete",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                )
+                                            }
+                                        }
                                     }
 
-                                    Surface(
-                                        onClick = {
-                                            if (isArmedForDelete) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = isArmedForDelete,
+                                        enter = fadeIn(animationSpec = ZenoMotion.glideTween(280)),
+                                        exit = fadeOut(animationSpec = ZenoMotion.glideExitTween(220)),
+                                    ) {
+                                        Surface(
+                                            onClick = {
                                                 pendingDeleteNoteId = null
                                                 onPermanentlyDeleteNote(note.id)
-                                            } else {
-                                                pendingDeleteNoteId = note.id
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        color = deletePillBg,
-                                        contentColor = deletePillContent,
-                                        modifier = Modifier
-                                            .animateContentSize(animationSpec = ZenoMotion.sizeGlideSpec)
-                                            .semantics {
-                                                contentDescription = if (isArmedForDelete) "Confirm delete" else "Delete"
                                             },
-                                    ) {
-                                        AnimatedContent(
-                                            targetState = isArmedForDelete,
-                                            transitionSpec = {
-                                                fadeIn(ZenoMotion.glideTween(200)) togetherWith
-                                                    fadeOut(ZenoMotion.glideExitTween(140))
-                                            },
-                                            label = "trashDeleteLabel_${note.id}",
-                                        ) { armed ->
+                                            shape = CircleShape,
+                                            color = dangerRedBg,
+                                            contentColor = dangerRedOnBg,
+                                            modifier = Modifier.semantics { contentDescription = "Confirm delete" },
+                                        ) {
                                             Text(
-                                                text = if (armed) "Confirm delete" else "Delete",
+                                                text = "Confirm delete",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = deletePillContent,
+                                                color = dangerRedOnBg,
                                                 maxLines = 1,
                                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                             )
