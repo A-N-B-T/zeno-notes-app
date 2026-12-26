@@ -265,6 +265,65 @@ class EditorViewModel(
         return createdId
     }
 
+    fun onEnableChecklistFromBody(): String {
+        val now = System.currentTimeMillis()
+        var focusTargetId = ""
+        _uiState.update { current ->
+            pushUndoSnapshot(current)
+            val createdItems = ChecklistOperations.fromBodyText(current.content)
+            focusTargetId = createdItems.last().id
+            current.copy(
+                content = "",
+                spans = emptyList(),
+                checklistItems = createdItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                externalContentVersion = current.externalContentVersion + 1,
+            )
+        }
+        saveImmediately()
+        return focusTargetId
+    }
+
+    fun onDisableChecklistToBody(): String {
+        val now = System.currentTimeMillis()
+        var mergedBody = ""
+        _uiState.update { current ->
+            if (current.checklistItems.isEmpty()) {
+                mergedBody = current.content
+                return@update current
+            }
+            pushUndoSnapshot(current)
+            val converted = ChecklistOperations.toPlainBodyLines(current.checklistItems).joinToString("\n")
+            mergedBody = when {
+                current.content.isBlank() && converted.isBlank() -> ""
+                current.content.isBlank() -> converted
+                converted.isBlank() -> current.content
+                current.content.endsWith("\n") -> current.content + converted
+                else -> current.content + "\n" + converted
+            }
+            val nextSpans = if (current.content.isBlank()) {
+                emptyList()
+            } else {
+                RichTextSpanEngine.normalize(current.spans, mergedBody.length)
+            }
+            current.copy(
+                content = mergedBody,
+                spans = nextSpans,
+                checklistItems = emptyList(),
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                externalContentVersion = current.externalContentVersion + 1,
+            )
+        }
+        saveImmediately()
+        return mergedBody
+    }
+
     fun onConvertBodyLineToChecklist(
         updatedContent: String,
         updatedSpans: List<RichTextSpan>,
