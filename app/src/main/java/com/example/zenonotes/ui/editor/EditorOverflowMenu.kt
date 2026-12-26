@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
@@ -178,7 +177,6 @@ fun EditorOverflowMenuOverlay(
                         icon = Icons.Outlined.Image,
                         label = "Note background",
                         expanded = backgroundAccordionOpen,
-                        showActiveDot = hasBackground,
                         onClick = {
                             backgroundAccordionOpen = !backgroundAccordionOpen
                             if (backgroundAccordionOpen) {
@@ -232,7 +230,6 @@ fun EditorOverflowMenuOverlay(
                         icon = Icons.Rounded.AutoStories,
                         label = "Page view",
                         expanded = pageViewAccordionOpen,
-                        showActiveDot = false,
                         onClick = {
                             pageViewAccordionOpen = !pageViewAccordionOpen
                             if (pageViewAccordionOpen) {
@@ -340,7 +337,6 @@ private fun PopoverAccordionHeader(
     icon: ImageVector,
     label: String,
     expanded: Boolean,
-    showActiveDot: Boolean,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -375,14 +371,6 @@ private fun PopoverAccordionHeader(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colorScheme.onSurface,
             )
-            if (showActiveDot) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
-                )
-            }
         }
         Icon(
             imageVector = Icons.Rounded.KeyboardArrowDown,
