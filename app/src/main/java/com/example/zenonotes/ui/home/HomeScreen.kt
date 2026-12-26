@@ -1282,13 +1282,12 @@ private fun UndoDeletePill(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.22f)
-    val undoButtonBg = if (isDark) Color(0xFF2A2826) else colorScheme.primary
-    val undoButtonText = if (isDark) Color(0xFFEFECE6) else colorScheme.onPrimary
+    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.42f) else Color(0xFF23201D).copy(alpha = 0.16f)
+    val undoTint = if (isDark) Color(0xFF6E5B4C) else colorScheme.inversePrimary
 
     Surface(
         modifier = modifier.shadow(
-            elevation = 12.dp,
+            elevation = 8.dp,
             shape = CircleShape,
             ambientColor = pillShadow,
             spotColor = pillShadow,
@@ -1296,41 +1295,30 @@ private fun UndoDeletePill(
         shape = CircleShape,
         color = colorScheme.inverseSurface,
         contentColor = colorScheme.inverseOnSurface,
-        border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.2f)),
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
-                    contentDescription = null,
-                    tint = colorScheme.inverseOnSurface.copy(alpha = 0.78f),
-                    modifier = Modifier.size(17.dp),
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colorScheme.inverseOnSurface,
-                )
-            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.inverseOnSurface,
+            )
 
-            Surface(
-                onClick = onUndo,
-                shape = CircleShape,
-                color = undoButtonBg,
-                contentColor = undoButtonText,
-                modifier = Modifier.semantics { contentDescription = "Undo delete" },
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(onClick = onUndo)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .semantics { contentDescription = "Undo delete" },
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Undo",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = undoTint,
                 )
             }
         }
