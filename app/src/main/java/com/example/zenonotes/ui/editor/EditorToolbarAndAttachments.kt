@@ -2,6 +2,7 @@ package com.example.zenonotes.ui.editor
 
 import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -53,10 +54,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatAlignCenter
-import androidx.compose.material.icons.rounded.FormatBold
-import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.FormatUnderlined
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -79,10 +77,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -98,6 +98,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -241,16 +242,47 @@ fun EditorBottomToolbar(
                 onClick = onInsertChecklist,
             )
 
-            // Text color (`T` with underline indicator)
+            // Text color (`T` + underline bar dynamically synced to active text color)
+            val activeTextColor = formatState.textColor
+            val targetTextTint = activeTextColor
+                ?: if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface
+            val animatedTextTint by animateColorAsState(
+                targetValue = targetTextTint,
+                animationSpec = tween(durationMillis = 150),
+                label = "toolbarTextColorTint",
+            )
+            val needsContrastBackdrop = activeTextColor != null &&
+                colorContrastRatio(activeTextColor, pillBg) < 2.2f
+            val targetTextBtnBg = when {
+                needsContrastBackdrop -> if (isDark) {
+                    Color(0xFFEFECE6).copy(alpha = 0.78f)
+                } else {
+                    Color(0xFF23201D).copy(alpha = 0.76f)
+                }
+                isTextColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
+                activeTextColor != null -> colorScheme.primary.copy(alpha = 0.14f)
+                else -> Color.Transparent
+            }
+            val animatedTextBtnBg by animateColorAsState(
+                targetValue = targetTextBtnBg,
+                animationSpec = tween(durationMillis = 150),
+                label = "toolbarTextColorBg",
+            )
+            val textBtnBorderColor = when {
+                needsContrastBackdrop -> colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.45f)
+                else -> Color.Transparent
+            }
+
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(
-                        when {
-                            isTextColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
-                            formatState.textColor != null -> colorScheme.primary.copy(alpha = 0.14f)
-                            else -> Color.Transparent
+                    .background(animatedTextBtnBg)
+                    .then(
+                        if (needsContrastBackdrop) {
+                            Modifier.border(width = 0.75.dp, color = textBtnBorderColor, shape = CircleShape)
+                        } else {
+                            Modifier
                         },
                     )
                     .clickable(onClick = onOpenTextColorPicker)
@@ -274,7 +306,7 @@ fun EditorBottomToolbar(
                                 fontFamily = FontFamily.Serif,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
-                            color = if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface,
+                            color = animatedTextTint,
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
@@ -283,7 +315,7 @@ fun EditorBottomToolbar(
                             .width(15.dp)
                             .height(2.5.dp)
                             .clip(CircleShape)
-                            .background(formatState.textColor ?: if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface),
+                            .background(animatedTextTint),
                     )
                 }
             }
@@ -383,23 +415,26 @@ fun EditorBottomToolbar(
 
             ToolbarVerticalDivider(dividerColor)
 
-            // Bold, Italic, Underline
+            // Bold, Italic, Underline (Samsung Notes–style editorial serif icons)
             ToolbarIconButton(
-                icon = Icons.Rounded.FormatBold,
+                icon = SerifBoldIcon,
                 contentDescription = "Bold",
                 active = formatState.isBold,
+                iconSize = 20.dp,
                 onClick = onToggleBold,
             )
             ToolbarIconButton(
-                icon = Icons.Rounded.FormatItalic,
+                icon = SerifItalicIcon,
                 contentDescription = "Italic",
                 active = formatState.isItalic,
+                iconSize = 20.dp,
                 onClick = onToggleItalic,
             )
             ToolbarIconButton(
-                icon = Icons.Rounded.FormatUnderlined,
+                icon = SerifUnderlineIcon,
                 contentDescription = "Underline",
                 active = formatState.isUnderline,
+                iconSize = 20.dp,
                 onClick = onToggleUnderline,
             )
 
@@ -592,6 +627,157 @@ private val RoundedChecklistIcon: ImageVector by lazy {
     }.build()
 }
 
+private fun colorContrastRatio(a: Color, b: Color): Float {
+    val l1 = maxOf(a.luminance(), b.luminance())
+    val l2 = minOf(a.luminance(), b.luminance())
+    return (l1 + 0.05f) / (l2 + 0.05f)
+}
+
+/**
+ * Refined editorial serif Bold 'B' icon inspired by Samsung Notes:
+ * firm vertical stem, crisp top/bottom left serifs, refined bowl stroke contrast, and slim height.
+ */
+private val SerifBoldIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SerifBold",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = SolidColor(Color.Black),
+            pathFillType = PathFillType.EvenOdd,
+        ) {
+            // Outer silhouette of bold serif 'B' (cap height 4.2..19.8)
+            moveTo(6.3f, 4.2f)
+            lineTo(13.3f, 4.2f)
+            curveTo(15.95f, 4.2f, 17.45f, 5.45f, 17.45f, 7.6f)
+            curveTo(17.45f, 9.35f, 16.4f, 10.65f, 14.55f, 11.2f)
+            curveTo(16.95f, 11.7f, 18.25f, 13.2f, 18.25f, 15.35f)
+            curveTo(18.25f, 18.1f, 16.35f, 19.8f, 13.45f, 19.8f)
+            lineTo(6.3f, 19.8f)
+            lineTo(6.3f, 18.75f)
+            curveTo(7.45f, 18.65f, 7.95f, 18.3f, 7.95f, 17.2f)
+            lineTo(7.95f, 6.8f)
+            curveTo(7.95f, 5.7f, 7.45f, 5.35f, 6.3f, 5.25f)
+            close()
+
+            // Upper counter cutout (refined thin top & waist strokes, firm outer bowl swell)
+            moveTo(10.55f, 5.45f)
+            lineTo(10.55f, 10.95f)
+            lineTo(12.65f, 10.95f)
+            curveTo(14.1f, 10.95f, 14.8f, 9.85f, 14.8f, 8.15f)
+            curveTo(14.8f, 6.4f, 13.95f, 5.45f, 12.45f, 5.45f)
+            close()
+
+            // Lower counter cutout (slightly fuller classic serif proportion)
+            moveTo(10.55f, 12.1f)
+            lineTo(10.55f, 18.5f)
+            lineTo(12.95f, 18.5f)
+            curveTo(14.6f, 18.5f, 15.45f, 17.3f, 15.45f, 15.3f)
+            curveTo(15.45f, 13.25f, 14.45f, 12.1f, 12.7f, 12.1f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Slender, graceful slanted editorial serif Italic 'I' with crisp top and bottom serifs.
+ */
+private val SerifItalicIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SerifItalic",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Top horizontal serif
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(10.35f, 4.4f)
+            lineTo(17.15f, 4.4f)
+        }
+        // Slender slanted stem
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.85f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(13.75f, 4.4f)
+            lineTo(10.25f, 19.6f)
+        }
+        // Bottom horizontal serif
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(6.85f, 19.6f)
+            lineTo(13.65f, 19.6f)
+        }
+    }.build()
+}
+
+/**
+ * Sleek editorial serif Underline 'U' with subtle top serifs, refined bottom curve,
+ * and a thin, crisp rounded-cap horizontal underline bar centered cleanly beneath.
+ */
+private val SerifUnderlineIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SerifUnderline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Subtle left and right top serifs
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.5f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(5.9f, 3.85f)
+            lineTo(9.1f, 3.85f)
+            moveTo(14.9f, 3.85f)
+            lineTo(18.1f, 3.85f)
+        }
+        // Refined 'U' stems and smooth curved base
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.45f, 3.85f)
+            lineTo(7.45f, 11.35f)
+            arcTo(
+                horizontalEllipseRadius = 4.55f,
+                verticalEllipseRadius = 4.55f,
+                theta = 0f,
+                isMoreThanHalf = false,
+                isPositiveArc = false,
+                x1 = 16.55f,
+                y1 = 11.35f,
+            )
+            lineTo(16.55f, 3.85f)
+        }
+        // Thin, crisp rounded-cap horizontal underline bar on the shared optical baseline
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(5.7f, 19.6f)
+            lineTo(18.3f, 19.6f)
+        }
+    }.build()
+}
+
 @Composable
 private fun ToolbarVerticalDivider(color: Color) {
     Box(
@@ -610,6 +796,7 @@ private fun ToolbarIconButton(
     enabled: Boolean = true,
     active: Boolean = false,
     tintOverride: Color? = null,
+    iconSize: Dp = 19.dp,
     onClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -632,7 +819,7 @@ private fun ToolbarIconButton(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(19.dp),
+            modifier = Modifier.size(iconSize),
         )
     }
 }

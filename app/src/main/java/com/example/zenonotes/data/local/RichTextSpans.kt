@@ -182,8 +182,7 @@ object RichTextSpanEngine {
         val end = maxOf(selectionStart, selectionEnd).coerceIn(0, textLength)
 
         if (start == end) {
-            val probeIndex = start - 1
-            if (probeIndex < 0) return RichTextStyle()
+            val probeIndex = if (start > 0) start - 1 else 0
             return spans.firstOrNull { probeIndex in it.start until it.end }?.toStyle()
                 ?: RichTextStyle()
         }
