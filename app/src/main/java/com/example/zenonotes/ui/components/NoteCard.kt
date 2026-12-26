@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -169,7 +169,7 @@ fun NoteCard(
         viewMode == NoteViewMode.LIST -> 1
         viewMode == NoteViewMode.GRID && primaryVisual != null -> 1
         viewMode == NoteViewMode.GRID -> 2
-        else -> 3
+        else -> 2
     }
     val bodyMaxLines = when {
         viewMode == NoteViewMode.LIST && hasChecklist -> 1
@@ -177,24 +177,25 @@ fun NoteCard(
         viewMode == NoteViewMode.GRID && primaryVisual != null -> 1
         viewMode == NoteViewMode.GRID && hasChecklist -> 2
         viewMode == NoteViewMode.GRID -> 5
-        hasChecklist -> 3
-        primaryVisual != null -> 5
-        else -> 8
+        hasChecklist && primaryVisual != null -> 2
+        hasChecklist -> 2
+        primaryVisual != null -> 3
+        else -> 6
     }
     val maxChecklistItems = when {
         viewMode == NoteViewMode.LIST && hasBody -> 1
         viewMode == NoteViewMode.LIST -> 2
         viewMode == NoteViewMode.GRID && (primaryVisual != null || hasBody) -> 2
         viewMode == NoteViewMode.GRID -> 4
-        primaryVisual != null && hasBody -> 3
-        primaryVisual != null -> 4
-        hasBody -> 4
-        else -> 6
+        primaryVisual != null && hasBody -> 2
+        primaryVisual != null -> 3
+        hasBody -> 3
+        else -> 5
     }
     val sizeModifier = when (viewMode) {
         NoteViewMode.GRID -> Modifier.height(180.dp)
         NoteViewMode.LIST -> Modifier.height(124.dp)
-        NoteViewMode.ADAPTIVE -> Modifier.defaultMinSize(minHeight = 88.dp)
+        NoteViewMode.ADAPTIVE -> Modifier.heightIn(min = 88.dp, max = 280.dp)
     }
     val verticalPadding = if (viewMode == NoteViewMode.LIST) 13.dp else 16.dp
     val titleBodyGap = if (viewMode == NoteViewMode.LIST) 4.dp else 6.dp
@@ -275,7 +276,7 @@ fun NoteCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isFixedHeight) Modifier.weight(1f) else Modifier),
+                        .then(if (isFixedHeight) Modifier.weight(1f) else Modifier.weight(1f, fill = false)),
                 ) {
                     if (viewMode == NoteViewMode.LIST && primaryVisual != null) {
                         Row(
@@ -305,7 +306,7 @@ fun NoteCard(
                         }
                     } else {
                         if (primaryVisual != null) {
-                            val thumbHeight = if (viewMode == NoteViewMode.GRID) 68.dp else 118.dp
+                            val thumbHeight = if (viewMode == NoteViewMode.GRID) 68.dp else 104.dp
                             NoteCardThumbnail(
                                 attachment = primaryVisual,
                                 extraCount = extraVisualCount,
