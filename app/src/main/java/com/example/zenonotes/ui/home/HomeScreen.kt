@@ -19,17 +19,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -41,7 +43,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
@@ -72,7 +73,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -86,6 +86,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -93,11 +94,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.zenonotes.R
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.ui.components.NoteCard
+import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.components.SettingsBubbleMenu
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -218,7 +221,7 @@ fun HomeScreen(
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val headerContentHeight = 76.dp
-    val bottomDockClearance = 108.dp
+    val bottomDockClearance = 116.dp
 
     Box(
         modifier = modifier
@@ -487,23 +490,14 @@ fun HomeScreen(
             }
         }
 
-        // Subtle top vertical scroll edge fade + Sticky Header (DESIGN.md)
+        // Translucent top fading background + floating header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to colorScheme.surface,
-                            0.74f to colorScheme.surface,
-                            0.88f to colorScheme.surface.copy(alpha = 0.72f),
-                            1.0f to colorScheme.surface.copy(alpha = 0.0f),
-                        ),
-                    ),
-                )
+                .background(ScrollEdgeFade.topBrush(colorScheme.surface))
                 .statusBarsPadding()
-                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
@@ -542,24 +536,15 @@ fun HomeScreen(
             )
         }
 
-        // Subtle bottom vertical scroll edge fade + Floating Bottom Dock (DESIGN.md)
+        // Translucent bottom fading background + floating bottom dock
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to colorScheme.surface.copy(alpha = 0.0f),
-                            0.28f to colorScheme.surface.copy(alpha = 0.75f),
-                            0.55f to colorScheme.surface,
-                            1.0f to colorScheme.surface,
-                        ),
-                    ),
-                )
-                .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 18.dp),
+                .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
@@ -857,7 +842,7 @@ private fun FloatingSearchAndCreateDock(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.NoteAdd,
+                    painter = painterResource(id = R.drawable.ic_compose_note),
                     contentDescription = "New note",
                     modifier = Modifier.size(23.dp),
                 )

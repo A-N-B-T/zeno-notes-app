@@ -18,15 +18,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -71,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.zenonotes.data.preferences.ThemeMode
+import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -144,109 +152,20 @@ fun NoteEditorScreen(
         else -> "Draft"
     }
 
-    Column(
+    val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val editorTopBarClearance = 74.dp
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(animatedBackground)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding(),
+            .background(animatedBackground),
     ) {
-        // Editor Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            EditorCircleAction(
-                onClick = onBack,
-                contentDescription = "Back to notes",
-                containerColor = colorScheme.surfaceContainer.copy(alpha = 0.72f),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null,
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                EditorCircleAction(
-                    onClick = onTogglePin,
-                    contentDescription = if (uiState.isPinned) "Unpin note" else "Pin note",
-                    containerColor = if (uiState.isPinned) {
-                        colorScheme.primary
-                    } else {
-                        colorScheme.surfaceContainer.copy(alpha = 0.72f)
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = null,
-                        tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                EditorCircleAction(
-                    onClick = { showAppearanceSheet = !showAppearanceSheet },
-                    contentDescription = "Note color and theme",
-                    containerColor = if (showAppearanceSheet) {
-                        colorScheme.secondaryContainer
-                    } else {
-                        colorScheme.surfaceContainer.copy(alpha = 0.72f)
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Palette,
-                        contentDescription = null,
-                        tint = if (showAppearanceSheet) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
-                }
-
-                EditorCircleAction(
-                    onClick = { showDeleteDialog = true },
-                    contentDescription = "Delete note",
-                    containerColor = colorScheme.surfaceContainer.copy(alpha = 0.72f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
-        // Collapsible Paper Color & Theme Switcher Strip
-        AnimatedVisibility(
-            visible = showAppearanceSheet,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
-        ) {
-            AppearancePanel(
-                selectedColorKey = uiState.colorKey,
-                selectedThemeMode = themeMode,
-                isDark = isDark,
-                onColorSelect = onColorSelect,
-                onThemeSelect = onThemeSelect,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-
-        // Scrollable Editorial Writing Surface
+        // Scrollable Editorial Writing Surface — flows smoothly behind top & bottom edge fades
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .imePadding()
                 .verticalScroll(scrollState)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -254,7 +173,12 @@ fun NoteEditorScreen(
                 ) {
                     runCatching { bodyFocusRequester.requestFocus() }
                 }
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = statusTopPadding + editorTopBarClearance,
+                    bottom = navBottomPadding + 72.dp,
+                ),
         ) {
             // Metadata row (Spline Sans Mono, tabular-nums)
             Row(
@@ -350,6 +274,118 @@ fun NoteEditorScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
         }
+
+        // Translucent top fading background + floating editor top bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(ScrollEdgeFade.topBrush(animatedBackground))
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 36.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                EditorCircleAction(
+                    onClick = onBack,
+                    contentDescription = "Back to notes",
+                    containerColor = colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = null,
+                        tint = colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EditorCircleAction(
+                        onClick = onTogglePin,
+                        contentDescription = if (uiState.isPinned) "Unpin note" else "Pin note",
+                        containerColor = if (uiState.isPinned) {
+                            colorScheme.primary
+                        } else {
+                            colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = null,
+                            tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    EditorCircleAction(
+                        onClick = { showAppearanceSheet = !showAppearanceSheet },
+                        contentDescription = "Note color and theme",
+                        containerColor = if (showAppearanceSheet) {
+                            colorScheme.secondaryContainer
+                        } else {
+                            colorScheme.surfaceContainer.copy(alpha = 0.88f)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = if (showAppearanceSheet) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    EditorCircleAction(
+                        onClick = { showDeleteDialog = true },
+                        contentDescription = "Delete note",
+                        containerColor = colorScheme.surfaceContainer.copy(alpha = 0.88f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Collapsible Paper Color & Theme Switcher Strip anchored cleanly below the top bar
+        AnimatedVisibility(
+            visible = showAppearanceSheet,
+            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 62.dp),
+        ) {
+            AppearancePanel(
+                selectedColorKey = uiState.colorKey,
+                selectedThemeMode = themeMode,
+                isDark = isDark,
+                onColorSelect = onColorSelect,
+                onThemeSelect = onThemeSelect,
+            )
+        }
+
+        // Translucent bottom fading background above nav bar / keyboard
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .imePadding()
+                .background(ScrollEdgeFade.bottomBrush(animatedBackground))
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .height(52.dp),
+        )
     }
 
     if (showDeleteDialog) {
@@ -407,10 +443,19 @@ private fun AppearancePanel(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val panelSurface = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val panelShadow = if (isDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF23201D).copy(alpha = 0.14f)
+    val panelShape = RoundedCornerShape(16.dp)
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 10.dp,
+                shape = panelShape,
+                ambientColor = panelShadow,
+                spotColor = panelShadow,
+            ),
+        shape = panelShape,
         color = panelSurface,
         border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
