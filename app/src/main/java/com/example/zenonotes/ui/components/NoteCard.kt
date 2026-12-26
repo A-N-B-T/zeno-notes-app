@@ -1,11 +1,13 @@
 package com.example.zenonotes.ui.components
 
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.zenonotes.data.local.NoteEntity
@@ -51,16 +52,6 @@ fun NoteCard(
     val paperTone = NotePaperTone.fromKey(note.colorKey)
     val cardColor = paperTone.cardColor(isDark)
 
-    val scale by animateFloatAsState(
-        targetValue = when {
-            isDragging -> 1.035f
-            isSelected -> 0.985f
-            else -> 1f
-        },
-        animationSpec = tween(durationMillis = 150),
-        label = "cardScale",
-    )
-
     val elevation by animateDpAsState(
         targetValue = when {
             isDragging -> 14.dp
@@ -79,27 +70,36 @@ fun NoteCard(
     }
 
     val shadowColor = if (isDark) Color.Black.copy(alpha = 0.48f) else Color(0xFF23201D).copy(alpha = 0.12f)
+    val isFixedHeight = viewMode == NoteViewMode.GRID || viewMode == NoteViewMode.LIST
+
+    val titleMaxLines = when (viewMode) {
+        NoteViewMode.LIST -> 1
+        NoteViewMode.GRID -> 2
+        NoteViewMode.ADAPTIVE -> 3
+    }
     val bodyMaxLines = when (viewMode) {
         NoteViewMode.ADAPTIVE -> 8
         NoteViewMode.LIST -> 2
-        NoteViewMode.GRID -> 4
+        NoteViewMode.GRID -> 5
     }
-    val minHeight = when (viewMode) {
-        NoteViewMode.GRID -> 164.dp
-        NoteViewMode.ADAPTIVE -> 88.dp
-        NoteViewMode.LIST -> 76.dp
+    val sizeModifier = when (viewMode) {
+        NoteViewMode.GRID -> Modifier.height(180.dp)
+        NoteViewMode.LIST -> Modifier.height(124.dp)
+        NoteViewMode.ADAPTIVE -> Modifier.defaultMinSize(minHeight = 88.dp)
+    }
+    val verticalPadding = if (viewMode == NoteViewMode.LIST) 13.dp else 16.dp
+    val titleBodyGap = if (viewMode == NoteViewMode.LIST) 4.dp else 6.dp
+    val footerGap = when (viewMode) {
+        NoteViewMode.LIST -> 6.dp
+        NoteViewMode.GRID -> 8.dp
+        NoteViewMode.ADAPTIVE -> 12.dp
     }
 
-    val wordCount = NoteFormatters.countWords(note.title, note.content)
     val relativeTime = NoteFormatters.formatRelativeTime(note.updatedAt)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .shadow(
                 elevation = elevation,
                 shape = shape,
@@ -113,12 +113,16 @@ fun NoteCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = minHeight)
+                .then(sizeModifier)
                 .clickable(onClick = onClick)
-                .padding(16.dp),
+                .padding(horizontal = 16.dp, vertical = verticalPadding),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isFixedHeight) Modifier.weight(1f) else Modifier),
+            ) {
                 if (note.title.isNotBlank()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -129,20 +133,11 @@ fun NoteCard(
                             text = note.title.trim(),
                             style = MaterialTheme.typography.titleLarge,
                             color = colorScheme.onSurface,
-                            maxLines = if (viewMode == NoteViewMode.LIST) 1 else 3,
+                            maxLines = titleMaxLines,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(start = 8.dp, top = 2.dp)
-                                    .size(18.dp),
-                            )
-                        } else if (note.isPinned) {
+                        if (note.isPinned) {
                             Icon(
                                 imageVector = Icons.Rounded.PushPin,
                                 contentDescription = "Pinned",
@@ -154,28 +149,19 @@ fun NoteCard(
                         }
                     }
                     if (note.content.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(titleBodyGap))
                     }
-                } else if (isSelected || note.isPinned) {
+                } else if (note.isPinned) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                     ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        } else if (note.isPinned) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Pinned",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                 }
@@ -191,10 +177,13 @@ fun NoteCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(footerGap))
 
+            // Fixed-height footer keeps card dimensions 100% invariant in selection & drag modes
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -205,13 +194,22 @@ fun NoteCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (wordCount > 0) {
-                    Text(
-                        text = NoteFormatters.formatCompactWordCount(wordCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colorScheme.outline,
-                        maxLines = 1,
-                    )
+                Box(
+                    modifier = Modifier.size(18.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isSelected,
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(100)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }
