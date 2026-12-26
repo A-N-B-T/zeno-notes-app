@@ -2,6 +2,8 @@ package com.example.zenonotes.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemInfo
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -61,8 +64,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -155,7 +158,7 @@ fun HomeScreen(
     var activeDragIsPinned by remember { mutableStateOf(false) }
     var dragInitialCenter by remember { mutableStateOf(Offset.Zero) }
     var dragTotalDelta by remember { mutableStateOf(Offset.Zero) }
-    var dragPointerY by remember { mutableStateOf(0f) }
+    var dragPointerY by remember { mutableFloatStateOf(0f) }
     var lastSwapTimestamp by remember { mutableLongStateOf(0L) }
 
     var workingPinned by remember { mutableStateOf<List<NoteEntity>?>(null) }
@@ -185,9 +188,30 @@ fun HomeScreen(
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnPersistReorder by rememberUpdatedState(onPersistReorder)
 
-    // Track visible card bounds in grid container coordinates for exact hit-testing
+    // Track grid container coordinates; read settled non-animating slot rects directly from layoutInfo
     var gridCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+    val contentStartPaddingPx = with(density) { 16.dp.toPx() }
+
+    fun LazyStaggeredGridItemInfo.toSlotRect(): Rect {
+        val left = offset.x.toFloat() + contentStartPaddingPx
+        val top = offset.y.toFloat() + gridState.layoutInfo.beforeContentPadding.toFloat()
+        return Rect(
+            left = left,
+            top = top,
+            right = left + size.width.toFloat(),
+            bottom = top + size.height.toFloat(),
+        )
+    }
+
+    fun visibleNoteSlotRects(): Map<String, Rect> {
+        val result = HashMap<String, Rect>()
+        for (info in gridState.layoutInfo.visibleItemsInfo) {
+            val key = info.key as? String ?: continue
+            if (key.startsWith("section_header_")) continue
+            result[key] = info.toSlotRect()
+        }
+        return result
+    }
 
     // Smooth edge auto-scroll during active drag
     LaunchedEffect(activeDragId) {
@@ -240,6 +264,8 @@ fun HomeScreen(
         } else {
             val dragThresholdPx = with(density) { 10.dp.toPx() }
             val touchSlopPx = with(density) { 14.dp.toPx() }
+            val minMoveBetweenSwapsPx = with(density) { 12.dp.toPx() }
+            val reenterUnlockDistancePx = with(density) { 36.dp.toPx() }
 
             Box(
                 modifier = Modifier
@@ -271,8 +297,9 @@ fun HomeScreen(
 
                             if (movedEarly || liftedEarly) return@awaitEachGesture
 
-                            // Determine which note card was long-pressed
-                            val hitEntry = itemBounds.entries.firstOrNull { (_, rect) ->
+                            // Determine which note card was long-pressed using true settled slot rects
+                            val initialSlots = visibleNoteSlotRects()
+                            val hitEntry = initialSlots.entries.firstOrNull { (_, rect) ->
                                 rect.contains(downPos)
                             } ?: return@awaitEachGesture
 
@@ -291,6 +318,8 @@ fun HomeScreen(
                             val canReorder = !wasAlreadyInSelectionMode && latestSearchQuery.isBlank()
                             var startedDragging = false
                             var accumulatedDrag = Offset.Zero
+                            var lastSwapPointerPos = Offset.Unspecified
+                            var lockedTargetId: String? = null
 
                             while (true) {
                                 val event = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -314,31 +343,69 @@ fun HomeScreen(
                                         workingPinned = latestPinned
                                         workingRegular = latestRegular
                                         lastSwapTimestamp = 0L
+                                        lastSwapPointerPos = Offset.Unspecified
+                                        lockedTargetId = null
                                     }
 
                                     if (startedDragging) {
                                         change.consume()
                                         dragTotalDelta = accumulatedDrag
-                                        dragPointerY = change.position.y
+                                        val pointerPos = change.position
+                                        dragPointerY = pointerPos.y
 
-                                        val visualCenter = dragInitialCenter + dragTotalDelta
+                                        val slotRects = visibleNoteSlotRects()
+
+                                        // Unlock the previously swapped card only after leaving it or intentionally reversing back into it
+                                        if (lockedTargetId != null) {
+                                            val lockedRect = slotRects[lockedTargetId]
+                                            if (lockedRect == null || !lockedRect.contains(pointerPos)) {
+                                                lockedTargetId = null
+                                            } else if (lastSwapPointerPos != Offset.Unspecified) {
+                                                val movedSinceSwap = (pointerPos - lastSwapPointerPos).getDistance()
+                                                val distAtSwapToNewCenter = (lastSwapPointerPos - lockedRect.center).getDistance()
+                                                val currentDistToNewCenter = (pointerPos - lockedRect.center).getDistance()
+                                                if (movedSinceSwap >= reenterUnlockDistancePx &&
+                                                    currentDistToNewCenter < distAtSwapToNewCenter - minMoveBetweenSwapsPx
+                                                ) {
+                                                    lockedTargetId = null
+                                                }
+                                            }
+                                        }
+
                                         val nowMs = System.currentTimeMillis()
-                                        if (nowMs - lastSwapTimestamp >= 90L) {
+                                        val movedEnoughSinceLastSwap = lastSwapPointerPos == Offset.Unspecified ||
+                                            (pointerPos - lastSwapPointerPos).getDistance() >= minMoveBetweenSwapsPx
+
+                                        if (nowMs - lastSwapTimestamp >= 220L && movedEnoughSinceLastSwap) {
                                             val sectionList = if (activeDragIsPinned) {
                                                 workingPinned ?: latestPinned
                                             } else {
                                                 workingRegular ?: latestRegular
                                             }
                                             val fromIndex = sectionList.indexOfFirst { it.id == hitNoteId }
-                                            val targetId = itemBounds.entries.firstOrNull { (candidateId, rect) ->
-                                                candidateId != hitNoteId &&
-                                                    sectionList.any { it.id == candidateId } &&
-                                                    rect.contains(visualCenter)
-                                            }?.key
 
-                                            if (targetId != null && fromIndex >= 0) {
+                                            // Match against inset core of settled non-animating slot rects
+                                            val targetEntry = slotRects.entries.firstOrNull { (candidateId, rect) ->
+                                                if (candidateId == hitNoteId || candidateId == lockedTargetId) return@firstOrNull false
+                                                if (sectionList.none { it.id == candidateId }) return@firstOrNull false
+                                                val insetX = rect.width * 0.14f
+                                                val insetY = rect.height * 0.16f
+                                                val coreRect = Rect(
+                                                    left = rect.left + insetX,
+                                                    top = rect.top + insetY,
+                                                    right = rect.right - insetX,
+                                                    bottom = rect.bottom - insetY,
+                                                )
+                                                coreRect.contains(pointerPos)
+                                            }
+
+                                            if (targetEntry != null && fromIndex >= 0) {
+                                                val targetId = targetEntry.key
                                                 val toIndex = sectionList.indexOfFirst { it.id == targetId }
                                                 if (toIndex >= 0 && toIndex != fromIndex) {
+                                                    val savedFirstIndex = gridState.firstVisibleItemIndex
+                                                    val savedFirstOffset = gridState.firstVisibleItemScrollOffset
+
                                                     val mutable = sectionList.toMutableList()
                                                     val movedItem = mutable.removeAt(fromIndex)
                                                     mutable.add(toIndex, movedItem)
@@ -347,7 +414,13 @@ fun HomeScreen(
                                                     } else {
                                                         workingRegular = mutable
                                                     }
+
+                                                    // Anchor scroll offset so moving the first visible key never jumps the grid
+                                                    gridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
+
                                                     lastSwapTimestamp = nowMs
+                                                    lastSwapPointerPos = pointerPos
+                                                    lockedTargetId = targetId
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 }
                                             }
@@ -367,6 +440,13 @@ fun HomeScreen(
                         }
                     },
             ) {
+                val calmPlacementSpec = remember {
+                    spring<IntOffset>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                }
+
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(columns),
                     state = gridState,
@@ -396,7 +476,13 @@ fun HomeScreen(
                             key = { it.id },
                         ) { note ->
                             val isDragging = activeDragId == note.id
-                            val currentRect = itemBounds[note.id]
+                            val currentRect = if (isDragging) {
+                                gridState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == note.id }
+                                    ?.toSlotRect()
+                            } else {
+                                null
+                            }
                             val translation = if (isDragging && currentRect != null) {
                                 (dragInitialCenter + dragTotalDelta) - currentRect.center
                             } else {
@@ -416,14 +502,18 @@ fun HomeScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .then(if (!isDragging) Modifier.animateItem() else Modifier)
+                                    .then(
+                                        if (!isDragging) {
+                                            Modifier.animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = calmPlacementSpec,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .zIndex(if (isDragging) 12f else 0f)
-                                    .onGloballyPositioned { coords ->
-                                        val parent = gridCoords
-                                        if (parent != null && parent.isAttached && coords.isAttached) {
-                                            itemBounds[note.id] = parent.localBoundingBoxOf(coords, clipBounds = false)
-                                        }
-                                    }
                                     .graphicsLayer {
                                         translationX = translation.x
                                         translationY = translation.y
@@ -451,7 +541,13 @@ fun HomeScreen(
                             key = { it.id },
                         ) { note ->
                             val isDragging = activeDragId == note.id
-                            val currentRect = itemBounds[note.id]
+                            val currentRect = if (isDragging) {
+                                gridState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == note.id }
+                                    ?.toSlotRect()
+                            } else {
+                                null
+                            }
                             val translation = if (isDragging && currentRect != null) {
                                 (dragInitialCenter + dragTotalDelta) - currentRect.center
                             } else {
@@ -471,14 +567,18 @@ fun HomeScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .then(if (!isDragging) Modifier.animateItem() else Modifier)
+                                    .then(
+                                        if (!isDragging) {
+                                            Modifier.animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = calmPlacementSpec,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .zIndex(if (isDragging) 12f else 0f)
-                                    .onGloballyPositioned { coords ->
-                                        val parent = gridCoords
-                                        if (parent != null && parent.isAttached && coords.isAttached) {
-                                            itemBounds[note.id] = parent.localBoundingBoxOf(coords, clipBounds = false)
-                                        }
-                                    }
                                     .graphicsLayer {
                                         translationX = translation.x
                                         translationY = translation.y
