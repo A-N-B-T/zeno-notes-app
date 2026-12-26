@@ -131,6 +131,8 @@ data class EditorFormatState(
 fun EditorBottomToolbar(
     isDark: Boolean,
     isInsertMenuOpen: Boolean,
+    isTextColorMenuOpen: Boolean,
+    isHighlightColorMenuOpen: Boolean,
     isFontSizeMenuOpen: Boolean,
     isAlignmentMenuOpen: Boolean,
     canUndo: Boolean,
@@ -239,7 +241,11 @@ fun EditorBottomToolbar(
                     .size(38.dp)
                     .clip(CircleShape)
                     .background(
-                        if (formatState.textColor != null) colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                        when {
+                            isTextColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
+                            formatState.textColor != null -> colorScheme.primary.copy(alpha = 0.14f)
+                            else -> Color.Transparent
+                        },
                     )
                     .clickable(onClick = onOpenTextColorPicker)
                     .semantics { contentDescription = "Text color" },
@@ -254,7 +260,7 @@ fun EditorBottomToolbar(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Serif,
-                        color = colorScheme.onSurface,
+                        color = if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface,
                         lineHeight = 16.sp,
                     )
                     Spacer(modifier = Modifier.height(1.dp))
@@ -263,7 +269,7 @@ fun EditorBottomToolbar(
                             .width(15.dp)
                             .height(2.5.dp)
                             .clip(CircleShape)
-                            .background(formatState.textColor ?: colorScheme.onSurface),
+                            .background(formatState.textColor ?: if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface),
                     )
                 }
             }
@@ -272,8 +278,8 @@ fun EditorBottomToolbar(
             ToolbarIconButton(
                 icon = Icons.Rounded.BorderColor,
                 contentDescription = "Highlight color",
-                active = formatState.highlightColor != null,
-                tintOverride = formatState.highlightColor,
+                active = isHighlightColorMenuOpen || formatState.highlightColor != null,
+                tintOverride = formatState.highlightColor ?: if (isHighlightColorMenuOpen) colorScheme.primary else null,
                 onClick = onOpenHighlightColorPicker,
             )
 
@@ -464,6 +470,7 @@ fun InsertAttachmentPopoverOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = 68.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -619,6 +626,7 @@ fun FontSizePickerPopoverOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = 68.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -755,6 +763,7 @@ fun AlignmentPickerPopoverOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = 68.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -836,7 +845,6 @@ fun AlignmentPickerPopoverOverlay(
                                 )
                                 .clickable {
                                     onSelectAlignment(alignment)
-                                    onDismiss()
                                 }
                                 .semantics { contentDescription = label },
                             contentAlignment = Alignment.Center,

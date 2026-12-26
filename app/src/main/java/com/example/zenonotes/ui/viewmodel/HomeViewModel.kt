@@ -251,23 +251,41 @@ class HomeViewModel(
 
     fun restoreFromTrash(note: NoteEntity) {
         viewModelScope.launch {
+            preferencesRepository.removePendingPermanentDeleteIds(listOf(note.id))
             noteRepository.restoreNotes(listOf(note))
             _messages.tryEmit("Note restored")
         }
     }
 
     fun permanentlyDeleteFromTrash(noteId: String) {
+        if (pendingUndo.value?.notes?.any { it.id == noteId } == true) {
+            dismissPendingUndo()
+        }
         viewModelScope.launch {
+            preferencesRepository.addPendingPermanentDeleteIds(listOf(noteId))
             noteRepository.permanentlyDeleteNotes(listOf(noteId))
+            syncManager.notifyLocalPermanentDelete()
             _messages.tryEmit("Deleted permanently")
         }
     }
 
     fun emptyTrash() {
-        val ids = uiState.value.trashedNotes.map { it.id }
-        if (ids.isEmpty()) return
         viewModelScope.launch {
+            val dbTrashedIds = noteRepository.getAllNotesIncludingTrashOnce()
+                .filter { it.isTrashed }
+                .map { it.id }
+            val uiTrashedIds = uiState.value.trashedNotes.map { it.id }
+            val ids = (dbTrashedIds + uiTrashedIds).distinct()
+            if (ids.isEmpty()) return@launch
+
+            val idSet = ids.toSet()
+            if (pendingUndo.value?.notes?.any { it.id in idSet } == true) {
+                dismissPendingUndo()
+            }
+
+            preferencesRepository.addPendingPermanentDeleteIds(ids)
             noteRepository.permanentlyDeleteNotes(ids)
+            syncManager.notifyLocalPermanentDelete()
             _messages.tryEmit("Trash emptied")
         }
     }
@@ -369,7 +387,14 @@ class HomeViewModel(
 
     suspend fun exportBackupJson(): Pair<String, Int> = noteRepository.exportNotesJson()
 
-    suspend fun importBackupJson(rawJson: String): Result<Int> = noteRepository.importNotesJson(rawJson)
+    suspend fun importBackupJson(rawJson: String): Result<Int> {
+        val result = noteRepository.importNotesJson(rawJson)
+        if (result.isSuccess) {
+            val activeIds = noteRepository.getAllNotesIncludingTrashOnce().map { it.id }
+            preferencesRepository.removePendingPermanentDeleteIds(activeIds)
+        }
+        return result
+    }
 
     private fun applySort(
         notes: List<NoteEntity>,

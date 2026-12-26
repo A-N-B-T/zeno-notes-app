@@ -239,6 +239,7 @@ fun ZenoApp(
                     pageViewMode = homeState.preferences.pageViewMode,
                     onTitleChange = editorViewModel::onTitleChange,
                     onContentChange = editorViewModel::onContentChange,
+                    onSpansChange = editorViewModel::onSpansChange,
                     onUndo = editorViewModel::onUndo,
                     onRedo = editorViewModel::onRedo,
                     onAddAttachment = editorViewModel::onAddAttachment,

@@ -1491,7 +1491,17 @@ private fun UndoDeletePill(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val pillShadow = if (isDark) Color.Black.copy(alpha = 0.42f) else Color(0xFF23201D).copy(alpha = 0.16f)
-    val undoTint = if (isDark) Color(0xFF6E5B4C) else colorScheme.inversePrimary
+    val undoBg = if (isDark) {
+        colorScheme.inverseOnSurface.copy(alpha = 0.11f)
+    } else {
+        colorScheme.inverseOnSurface.copy(alpha = 0.14f)
+    }
+    val undoBorder = if (isDark) {
+        colorScheme.inverseOnSurface.copy(alpha = 0.14f)
+    } else {
+        colorScheme.inversePrimary.copy(alpha = 0.24f)
+    }
+    val undoTextColor = if (isDark) Color(0xFF4A392B) else colorScheme.inversePrimary
 
     Surface(
         modifier = modifier.shadow(
@@ -1505,9 +1515,9 @@ private fun UndoDeletePill(
         contentColor = colorScheme.inverseOnSurface,
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = message,
@@ -1515,18 +1525,18 @@ private fun UndoDeletePill(
                 color = colorScheme.inverseOnSurface,
             )
 
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onUndo)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "Undo delete" },
-                contentAlignment = Alignment.Center,
+            Surface(
+                onClick = onUndo,
+                shape = CircleShape,
+                color = undoBg,
+                border = BorderStroke(0.75.dp, undoBorder),
+                modifier = Modifier.semantics { contentDescription = "Undo delete" },
             ) {
                 Text(
                     text = "Undo",
                     style = MaterialTheme.typography.labelMedium,
-                    color = undoTint,
+                    color = undoTextColor,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
         }

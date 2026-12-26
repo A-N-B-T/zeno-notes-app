@@ -6,6 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.data.local.RichTextCodec
+import com.example.zenonotes.data.local.RichTextSpan
+import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.repository.NoteRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -21,6 +24,7 @@ data class EditorUiState(
     val noteId: String = "",
     val title: String = "",
     val content: String = "",
+    val spans: List<RichTextSpan> = emptyList(),
     val colorKey: String = "default",
     val backgroundUri: String? = null,
     val attachments: List<NoteAttachment> = emptyList(),
@@ -34,10 +38,17 @@ data class EditorUiState(
     val hasPersistedOnce: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    val externalContentVersion: Int = 0,
 ) {
     val isBlankNote: Boolean
         get() = title.isBlank() && content.isBlank() && backgroundUri.isNullOrBlank() && attachments.isEmpty()
 }
+
+private data class EditorSnapshot(
+    val title: String,
+    val content: String,
+    val spans: List<RichTextSpan>,
+)
 
 class EditorViewModel(
     private val noteRepository: NoteRepository,
@@ -47,8 +58,8 @@ class EditorViewModel(
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private var autoSaveJob: Job? = null
-    private val undoStack = ArrayDeque<Pair<String, String>>()
-    private val redoStack = ArrayDeque<Pair<String, String>>()
+    private val undoStack = ArrayDeque<EditorSnapshot>()
+    private val redoStack = ArrayDeque<EditorSnapshot>()
 
     fun openNote(noteId: String?) {
         autoSaveJob?.cancel()
@@ -63,6 +74,7 @@ class EditorViewModel(
                     noteId = draft.id,
                     title = "",
                     content = "",
+                    spans = emptyList(),
                     colorKey = draft.colorKey,
                     backgroundUri = null,
                     attachments = emptyList(),
@@ -81,6 +93,7 @@ class EditorViewModel(
                         noteId = existing.id,
                         title = existing.title,
                         content = existing.content,
+                        spans = RichTextSpanEngine.normalize(existing.richTextSpans, existing.content.length),
                         colorKey = existing.colorKey,
                         backgroundUri = existing.backgroundUri,
                         attachments = existing.attachments,
@@ -109,7 +122,11 @@ class EditorViewModel(
     }
 
     private fun pushUndoSnapshot(current: EditorUiState) {
-        val snapshot = current.title to current.content
+        val snapshot = EditorSnapshot(
+            title = current.title,
+            content = current.content,
+            spans = current.spans,
+        )
         if (undoStack.lastOrNull() != snapshot) {
             undoStack.addLast(snapshot)
             if (undoStack.size > 50) undoStack.removeFirst()
@@ -132,12 +149,36 @@ class EditorViewModel(
         scheduleAutoSave()
     }
 
-    fun onContentChange(newContent: String) {
+    fun onContentChange(newContent: String, newSpans: List<RichTextSpan>? = null) {
         val now = System.currentTimeMillis()
         _uiState.update { current ->
-            if (current.content != newContent) pushUndoSnapshot(current)
+            val resolvedSpans = RichTextSpanEngine.normalize(
+                spans = newSpans ?: current.spans,
+                textLength = newContent.length,
+            )
+            if (current.content != newContent || current.spans != resolvedSpans) {
+                pushUndoSnapshot(current)
+            }
             current.copy(
                 content = newContent,
+                spans = resolvedSpans,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun onSpansChange(newSpans: List<RichTextSpan>) {
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            val normalized = RichTextSpanEngine.normalize(newSpans, current.content.length)
+            if (current.spans == normalized) return@update current
+            pushUndoSnapshot(current)
+            current.copy(
+                spans = normalized,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
@@ -150,16 +191,18 @@ class EditorViewModel(
     fun onUndo() {
         val previous = undoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        redoStack.addLast(current.title to current.content)
+        redoStack.addLast(EditorSnapshot(current.title, current.content, current.spans))
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
-                title = previous.first,
-                content = previous.second,
+                title = previous.title,
+                content = previous.content,
+                spans = previous.spans,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
+                externalContentVersion = it.externalContentVersion + 1,
             )
         }
         scheduleAutoSave()
@@ -168,16 +211,18 @@ class EditorViewModel(
     fun onRedo() {
         val next = redoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        undoStack.addLast(current.title to current.content)
+        undoStack.addLast(EditorSnapshot(current.title, current.content, current.spans))
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
-                title = next.first,
-                content = next.second,
+                title = next.title,
+                content = next.content,
+                spans = next.spans,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
+                externalContentVersion = it.externalContentVersion + 1,
             )
         }
         scheduleAutoSave()
@@ -274,6 +319,7 @@ class EditorViewModel(
                 updatedAt = state.updatedAt,
                 backgroundUri = state.backgroundUri,
                 attachmentsJson = NoteAttachmentCodec.encode(state.attachments),
+                formattingJson = RichTextCodec.encode(state.spans),
                 deletedAt = System.currentTimeMillis(),
             )
         } else {
@@ -310,6 +356,7 @@ class EditorViewModel(
             updatedAt = state.updatedAt,
             backgroundUri = state.backgroundUri,
             attachmentsJson = NoteAttachmentCodec.encode(state.attachments),
+            formattingJson = RichTextCodec.encode(state.spans),
             deletedAt = null,
         )
         noteRepository.saveNote(entity)

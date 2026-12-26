@@ -123,6 +123,14 @@ class FirestoreSyncManager(
         return syncNowInternal(uid = uid, manualTrigger = true)
     }
 
+    fun notifyLocalPermanentDelete() {
+        val uid = authUserFlow.value?.uid ?: return
+        if (!_syncState.value.autoSyncEnabled) return
+        scope.launch {
+            syncNowInternal(uid = uid, manualTrigger = false)
+        }
+    }
+
     private suspend fun syncNowInternal(uid: String, manualTrigger: Boolean): Result<Unit> {
         val db = firestoreOrNull()
             ?: return Result.failure(IllegalStateException("Firebase is not initialized."))
@@ -156,6 +164,11 @@ class FirestoreSyncManager(
                     val remoteTrashMap = parseTrashDocs(remoteTrashSnap)
 
                     val sameAccount = prefs.lastSyncedUid == uid
+                    val pendingHardDeletes = if (prefs.lastSyncedUid == null || sameAccount) {
+                        prefs.pendingPermanentDeleteIds
+                    } else {
+                        emptySet()
+                    }
                     val plan = SyncReconciler.reconcile(
                         localNotes = localNotes,
                         remoteActive = remoteActiveMap,
@@ -163,6 +176,7 @@ class FirestoreSyncManager(
                         previouslySyncedIds = if (sameAccount) prefs.syncedNoteIds else emptySet(),
                         lastSyncedAt = if (sameAccount) prefs.lastSyncedAt else 0L,
                         now = now,
+                        pendingLocalHardDeletes = pendingHardDeletes,
                     )
 
                     // Apply remote -> local atomically in Room
@@ -186,6 +200,9 @@ class FirestoreSyncManager(
                     )
 
                     val syncedAt = System.currentTimeMillis()
+                    if (pendingHardDeletes.isNotEmpty()) {
+                        preferencesRepository.removePendingPermanentDeleteIds(pendingHardDeletes)
+                    }
                     preferencesRepository.recordSyncSuccess(
                         uid = uid,
                         syncedAt = syncedAt,

@@ -81,6 +81,7 @@ data class UserPreferences(
     val lastSyncedAt: Long = 0L,
     val lastSyncedUid: String? = null,
     val syncedNoteIds: Set<String> = emptySet(),
+    val pendingPermanentDeleteIds: Set<String> = emptySet(),
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -101,6 +102,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SYNCED_AT = longPreferencesKey("last_synced_at")
         val LAST_SYNCED_UID = stringPreferencesKey("last_synced_uid")
         val SYNCED_NOTE_IDS = stringSetPreferencesKey("synced_note_ids")
+        val PENDING_PERMANENT_DELETE_IDS = stringSetPreferencesKey("pending_permanent_delete_ids")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.zenoPreferencesDataStore.data.map { prefs ->
@@ -126,6 +128,7 @@ class UserPreferencesRepository(private val context: Context) {
             lastSyncedAt = prefs[Keys.LAST_SYNCED_AT] ?: 0L,
             lastSyncedUid = prefs[Keys.LAST_SYNCED_UID],
             syncedNoteIds = prefs[Keys.SYNCED_NOTE_IDS] ?: emptySet(),
+            pendingPermanentDeleteIds = prefs[Keys.PENDING_PERMANENT_DELETE_IDS] ?: emptySet(),
         )
     }
 
@@ -202,11 +205,30 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun addPendingPermanentDeleteIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.zenoPreferencesDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_PERMANENT_DELETE_IDS] ?: emptySet()
+            prefs[Keys.PENDING_PERMANENT_DELETE_IDS] = current + ids
+        }
+    }
+
+    suspend fun removePendingPermanentDeleteIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        context.zenoPreferencesDataStore.edit { prefs ->
+            val current = prefs[Keys.PENDING_PERMANENT_DELETE_IDS] ?: emptySet()
+            if (current.isNotEmpty()) {
+                prefs[Keys.PENDING_PERMANENT_DELETE_IDS] = current - ids.toSet()
+            }
+        }
+    }
+
     suspend fun resetSyncSessionForAccountChange() {
         context.zenoPreferencesDataStore.edit {
             it.remove(Keys.LAST_SYNCED_UID)
             it[Keys.LAST_SYNCED_AT] = 0L
             it[Keys.SYNCED_NOTE_IDS] = emptySet()
+            it[Keys.PENDING_PERMANENT_DELETE_IDS] = emptySet()
         }
     }
 

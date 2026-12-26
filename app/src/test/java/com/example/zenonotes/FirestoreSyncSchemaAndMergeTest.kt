@@ -272,4 +272,46 @@ class FirestoreSyncSchemaAndMergeTest {
         assertEquals(9_000L, plan.localUpserts.first().deletedAt)
         assertEquals(listOf("note-purged"), plan.localHardDeletes)
     }
+
+    @Test
+    fun reconcilerPurgesLocallyPermanentlyDeletedTrashNotesFromRemoteInsteadOfResurrecting() {
+        val trashedNote = NoteEntity(
+            id = "trash-permanent-1",
+            title = "Gone forever",
+            content = "Must not come back",
+            createdAt = 1_000L,
+            updatedAt = 2_000L,
+            deletedAt = 3_000L,
+            syncUpdatedAt = 3_000L,
+        )
+        val remoteTrashDoc = FirestoreNoteCodec.toTrashDoc(trashedNote)!!
+
+        // Case 1: Explicitly tracked in pendingLocalHardDeletes -> purges remote and never upserts locally
+        val planExplicit = SyncReconciler.reconcile(
+            localNotes = emptyList(),
+            remoteActive = emptyMap(),
+            remoteTrash = mapOf(remoteTrashDoc.id to remoteTrashDoc),
+            previouslySyncedIds = setOf(trashedNote.id),
+            lastSyncedAt = 2_500L,
+            now = 5_000L,
+            pendingLocalHardDeletes = setOf(trashedNote.id),
+        )
+        assertTrue(planExplicit.localUpserts.isEmpty())
+        assertEquals(listOf(trashedNote.id), planExplicit.remoteTrashDeletes)
+        assertFalse(trashedNote.id in planExplicit.nextSyncedIds)
+
+        // Case 2: Previously synced and missing locally with no newer remote edit -> purges remote
+        val planSyncedBaseline = SyncReconciler.reconcile(
+            localNotes = emptyList(),
+            remoteActive = emptyMap(),
+            remoteTrash = mapOf(remoteTrashDoc.id to remoteTrashDoc),
+            previouslySyncedIds = setOf(trashedNote.id),
+            lastSyncedAt = 4_000L,
+            now = 5_000L,
+            pendingLocalHardDeletes = emptySet(),
+        )
+        assertTrue(planSyncedBaseline.localUpserts.isEmpty())
+        assertEquals(listOf(trashedNote.id), planSyncedBaseline.remoteTrashDeletes)
+        assertFalse(trashedNote.id in planSyncedBaseline.nextSyncedIds)
+    }
 }

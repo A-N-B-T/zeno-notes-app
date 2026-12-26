@@ -18,6 +18,7 @@ data class BackupNoteDto(
     val updatedAt: Long = 0L,
     val backgroundUri: String? = null,
     val attachmentsJson: String = "[]",
+    val formattingJson: String = "[]",
 )
 
 @Serializable
@@ -56,6 +57,7 @@ object NotesBackupManager {
                     updatedAt = note.updatedAt,
                     backgroundUri = note.backgroundUri,
                     attachmentsJson = note.attachmentsJson,
+                    formattingJson = note.formattingJson,
                 )
             },
         )
@@ -90,6 +92,7 @@ object NotesBackupManager {
                     updatedAt = updated,
                     backgroundUri = dto.backgroundUri?.takeIf { it.isNotBlank() },
                     attachmentsJson = dto.attachmentsJson.ifBlank { "[]" },
+                    formattingJson = dto.formattingJson.ifBlank { "[]" },
                 )
             }
         }

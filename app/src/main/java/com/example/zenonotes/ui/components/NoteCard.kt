@@ -54,6 +54,8 @@ import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.data.local.RichTextCodec
+import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
@@ -416,8 +418,22 @@ private fun NoteCardTextBlock(
     }
 
     if (note.content.isNotBlank()) {
+        val isDark = LocalIsDarkTheme.current
+        val trimmedPreview = remember(note.content, note.formattingJson, isDark) {
+            val raw = note.content
+            val startTrim = raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            val endTrim = (raw.indexOfLast { !it.isWhitespace() } + 1).coerceIn(startTrim, raw.length)
+            val trimmedText = raw.substring(startTrim, endTrim)
+            val spans = RichTextCodec.decode(note.formattingJson)
+            if (spans.isEmpty()) {
+                androidx.compose.ui.text.AnnotatedString(trimmedText)
+            } else {
+                val sliced = RichTextSpanEngine.sliceSpans(spans, startTrim, endTrim)
+                RichTextSpanEngine.toAnnotatedString(trimmedText, sliced, isDark = isDark)
+            }
+        }
         Text(
-            text = note.content.trim(),
+            text = trimmedPreview,
             style = MaterialTheme.typography.bodyMedium,
             color = if (hasBackground) colorScheme.onSurface.copy(alpha = 0.86f) else colorScheme.onSurfaceVariant,
             maxLines = bodyMaxLines,

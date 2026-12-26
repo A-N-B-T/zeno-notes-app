@@ -187,6 +187,7 @@ data class FirestoreNotePayload(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val deletedAt: Long? = null,
+    val formattingJson: String = "[]",
     // Optional compatibility fields if notes were created by Ostracon web client
     val body: String? = null,
     val pinned: Boolean? = null,
@@ -315,6 +316,7 @@ object FirestoreNoteCodec {
             createdAt = FirestoreRuleLimits.clampNonNegativeEpoch(note.createdAt),
             updatedAt = FirestoreRuleLimits.clampNonNegativeEpoch(note.updatedAt),
             deletedAt = note.deletedAt?.let { FirestoreRuleLimits.clampNonNegativeEpoch(it) },
+            formattingJson = note.formattingJson.ifBlank { "[]" },
         )
         val serialized = json.encodeToString(dto)
         if (FirestoreRuleLimits.isValidPayload(serialized)) return serialized
@@ -357,6 +359,7 @@ object FirestoreNoteCodec {
             sortOrder = resolvedOrder,
             createdAt = resolvedCreatedAt,
             updatedAt = resolvedUpdatedAt,
+            formattingJson = dto.formattingJson.ifBlank { "[]" },
             deletedAt = forcedDeletedAt,
             syncUpdatedAt = FirestoreRuleLimits.clampPositiveEpoch(syncUpdatedAt),
         )
@@ -403,6 +406,7 @@ object SyncReconciler {
         previouslySyncedIds: Set<String>,
         lastSyncedAt: Long,
         now: Long = System.currentTimeMillis(),
+        pendingLocalHardDeletes: Set<String> = emptySet(),
     ): SyncPlan {
         val localById = localNotes.associateBy { it.id }
         val localUpserts = mutableListOf<NoteEntity>()
@@ -462,14 +466,22 @@ object SyncReconciler {
                 }
 
                 local == null && remote != null -> {
-                    // Only exists remotely -> pull into local Room
-                    val decoded = when (remote) {
-                        is RemoteEntry.Active -> FirestoreNoteCodec.decodeActiveDoc(remote.doc)
-                        is RemoteEntry.Trash -> FirestoreNoteCodec.decodeTrashDoc(remote.doc)
-                    }
-                    if (decoded != null) {
-                        localUpserts += decoded
-                        nextSyncedIds += id
+                    val purgedLocally = id in pendingLocalHardDeletes ||
+                        (id in previouslySyncedIds && lastSyncedAt > 0L && remote.updatedAt <= lastSyncedAt)
+                    if (purgedLocally) {
+                        // Permanently deleted locally -> purge from remote collections instead of resurrecting
+                        if (id in remoteActive) remoteActiveDeletes += id
+                        if (id in remoteTrash) remoteTrashDeletes += id
+                    } else {
+                        // Only exists remotely -> pull into local Room
+                        val decoded = when (remote) {
+                            is RemoteEntry.Active -> FirestoreNoteCodec.decodeActiveDoc(remote.doc)
+                            is RemoteEntry.Trash -> FirestoreNoteCodec.decodeTrashDoc(remote.doc)
+                        }
+                        if (decoded != null) {
+                            localUpserts += decoded
+                            nextSyncedIds += id
+                        }
                     }
                 }
 
@@ -490,6 +502,11 @@ object SyncReconciler {
                                         local.attachmentsJson
                                     } else {
                                         decoded.attachmentsJson
+                                    },
+                                    formattingJson = if (decoded.formattingJson == "[]" && local.formattingJson != "[]") {
+                                        local.formattingJson
+                                    } else {
+                                        decoded.formattingJson
                                     },
                                 )
                             }

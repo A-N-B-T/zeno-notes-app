@@ -1,5 +1,6 @@
 package com.example.zenonotes.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -12,6 +13,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,14 +54,13 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1167,6 +1168,28 @@ fun TrashOverlay(
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val cardShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.10f)
+    val dangerRedBg = if (isDark) Color(0xFFD65A52) else Color(0xFFC8433B)
+    val dangerRedOnBg = Color(0xFFFAF9F4)
+
+    var pendingDeleteNoteId by remember { mutableStateOf<String?>(null) }
+    var showEmptyConfirmDialog by remember { mutableStateOf(false) }
+
+    // Reset transient confirmation states when Trash closes or armed note disappears
+    LaunchedEffect(visible) {
+        if (!visible) {
+            pendingDeleteNoteId = null
+            showEmptyConfirmDialog = false
+        }
+    }
+    LaunchedEffect(trashedNotes) {
+        val armedId = pendingDeleteNoteId
+        if (armedId != null && trashedNotes.none { it.id == armedId }) {
+            pendingDeleteNoteId = null
+        }
+        if (trashedNotes.isEmpty()) {
+            showEmptyConfirmDialog = false
+        }
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -1184,6 +1207,14 @@ fun TrashOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colorScheme.surface)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
+                    if (pendingDeleteNoteId != null) {
+                        pendingDeleteNoteId = null
+                    }
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -1199,7 +1230,10 @@ fun TrashOverlay(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Surface(
-                        onClick = onClose,
+                        onClick = {
+                            pendingDeleteNoteId = null
+                            onClose()
+                        },
                         shape = CircleShape,
                         color = colorScheme.surfaceContainer,
                         modifier = Modifier
@@ -1237,7 +1271,12 @@ fun TrashOverlay(
                 }
 
                 if (trashedNotes.isNotEmpty()) {
-                    TextButton(onClick = onEmptyTrash) {
+                    TextButton(
+                        onClick = {
+                            pendingDeleteNoteId = null
+                            showEmptyConfirmDialog = true
+                        },
+                    ) {
                         Text(
                             text = "Empty",
                             style = MaterialTheme.typography.labelLarge,
@@ -1284,6 +1323,26 @@ fun TrashOverlay(
                 ) {
                     items(trashedNotes, key = { it.id }) { note ->
                         val cardShape = RoundedCornerShape(18.dp)
+                        val isArmedForDelete = pendingDeleteNoteId == note.id
+                        val deletePillBg by animateColorAsState(
+                            targetValue = if (isArmedForDelete) {
+                                dangerRedBg
+                            } else {
+                                colorScheme.errorContainer.copy(alpha = if (isDark) 0.45f else 0.70f)
+                            },
+                            animationSpec = ZenoMotion.glideTween(240),
+                            label = "trashDeleteBg_${note.id}",
+                        )
+                        val deletePillContent by animateColorAsState(
+                            targetValue = if (isArmedForDelete) {
+                                dangerRedOnBg
+                            } else {
+                                if (isDark) colorScheme.onErrorContainer else colorScheme.error
+                            },
+                            animationSpec = ZenoMotion.glideTween(240),
+                            label = "trashDeleteContent_${note.id}",
+                        )
+
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1293,77 +1352,105 @@ fun TrashOverlay(
                                     shape = cardShape,
                                     ambientColor = cardShadow,
                                     spotColor = cardShadow,
-                                ),
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    if (pendingDeleteNoteId != null) {
+                                        pendingDeleteNoteId = null
+                                    }
+                                },
                             shape = cardShape,
                             color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
                             border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
+                                Text(
+                                    text = note.title.ifBlank { "Untitled note" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (note.content.isNotBlank()) {
                                     Text(
-                                        text = note.title.ifBlank { "Untitled note" },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colorScheme.onSurface,
-                                        maxLines = 1,
+                                        text = note.content,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (note.content.isNotBlank()) {
-                                        Text(
-                                            text = note.content,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Text(
-                                        text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colorScheme.outline,
-                                    )
                                 }
+                                Text(
+                                    text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.outline,
+                                )
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.primary.copy(alpha = 0.14f))
-                                            .clickable { onRestoreNote(note) }
-                                            .semantics { contentDescription = "Restore note" },
-                                        contentAlignment = Alignment.Center,
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            pendingDeleteNoteId = null
+                                            onRestoreNote(note)
+                                        },
+                                        shape = CircleShape,
+                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                        contentColor = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.semantics { contentDescription = "Restore" },
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.RestoreFromTrash,
-                                            contentDescription = null,
-                                            tint = colorScheme.primary,
-                                            modifier = Modifier.size(18.dp),
+                                        Text(
+                                            text = "Restore",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                         )
                                     }
-                                    Box(
+
+                                    Surface(
+                                        onClick = {
+                                            if (isArmedForDelete) {
+                                                pendingDeleteNoteId = null
+                                                onPermanentlyDeleteNote(note.id)
+                                            } else {
+                                                pendingDeleteNoteId = note.id
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = deletePillBg,
+                                        contentColor = deletePillContent,
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(colorScheme.error.copy(alpha = 0.12f))
-                                            .clickable { onPermanentlyDeleteNote(note.id) }
-                                            .semantics { contentDescription = "Delete permanently" },
-                                        contentAlignment = Alignment.Center,
+                                            .animateContentSize(animationSpec = ZenoMotion.sizeGlideSpec)
+                                            .semantics {
+                                                contentDescription = if (isArmedForDelete) "Confirm delete" else "Delete"
+                                            },
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteForever,
-                                            contentDescription = null,
-                                            tint = colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                        AnimatedContent(
+                                            targetState = isArmedForDelete,
+                                            transitionSpec = {
+                                                fadeIn(ZenoMotion.glideTween(200)) togetherWith
+                                                    fadeOut(ZenoMotion.glideExitTween(140))
+                                            },
+                                            label = "trashDeleteLabel_${note.id}",
+                                        ) { armed ->
+                                            Text(
+                                                text = if (armed) "Confirm delete" else "Delete",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = deletePillContent,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1372,5 +1459,61 @@ fun TrashOverlay(
                 }
             }
         }
+    }
+
+    if (visible && showEmptyConfirmDialog) {
+        val count = trashedNotes.size
+        AlertDialog(
+            onDismissRequest = { showEmptyConfirmDialog = false },
+            containerColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = "Empty Trash?",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colorScheme.onSurface,
+                )
+            },
+            text = {
+                Text(
+                    text = if (count == 1) {
+                        "Permanently delete 1 note in Trash? This action cannot be undone."
+                    } else {
+                        "Permanently delete all $count notes in Trash? This action cannot be undone."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEmptyConfirmDialog = false },
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Surface(
+                    onClick = {
+                        showEmptyConfirmDialog = false
+                        pendingDeleteNoteId = null
+                        onEmptyTrash()
+                    },
+                    shape = CircleShape,
+                    color = dangerRedBg,
+                    contentColor = dangerRedOnBg,
+                ) {
+                    Text(
+                        text = "Empty",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = dangerRedOnBg,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
+                    )
+                }
+            },
+        )
     }
 }

@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -107,12 +108,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -120,6 +120,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.data.local.RichTextSpan
+import com.example.zenonotes.data.local.RichTextSpanEngine
+import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
@@ -150,7 +153,8 @@ fun NoteEditorScreen(
     uiState: EditorUiState,
     pageViewMode: EditorPageViewMode,
     onTitleChange: (String) -> Unit,
-    onContentChange: (String) -> Unit,
+    onContentChange: (String, List<RichTextSpan>?) -> Unit,
+    onSpansChange: (List<RichTextSpan>) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddAttachment: (NoteAttachment) -> Unit,
@@ -187,11 +191,192 @@ fun NoteEditorScreen(
     var showAlignmentMenu by remember { mutableStateOf(false) }
     var showSketchPad by remember { mutableStateOf(false) }
     var activeToolbarColorPicker by remember { mutableStateOf<ToolbarColorTarget?>(null) }
-    var formatState by remember(uiState.noteId) { mutableStateOf(EditorFormatState()) }
+    var fontSizeSp by remember(uiState.noteId) { mutableIntStateOf(16) }
+    var textAlign by remember(uiState.noteId) { mutableStateOf(TextAlign.Start) }
+    var typingStyle by remember(uiState.noteId) { mutableStateOf(RichTextStyle()) }
+    var bodyTextFieldValue by remember(uiState.noteId) {
+        mutableStateOf(TextFieldValue(uiState.content, TextRange(uiState.content.length)))
+    }
+    var localSpans by remember(uiState.noteId) {
+        mutableStateOf(uiState.spans)
+    }
+    var globalBodySelection by remember(uiState.noteId) {
+        mutableStateOf(TextRange(uiState.content.length))
+    }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var rootLeftPx by remember { mutableFloatStateOf(0f) }
     var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
     var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
+
+    fun closeAllToolbarPopovers(
+        keepInsert: Boolean = false,
+        keepFontSize: Boolean = false,
+        keepAlignment: Boolean = false,
+        keepColorPicker: Boolean = false,
+    ) {
+        showOverflowMenu = false
+        if (!keepInsert) showInsertMenu = false
+        if (!keepFontSize) showFontSizeMenu = false
+        if (!keepAlignment) showAlignmentMenu = false
+        if (!keepColorPicker) activeToolbarColorPicker = null
+    }
+
+    // Sync local editor state ONLY when a note loads or Undo/Redo updates content externally
+    LaunchedEffect(uiState.noteId, uiState.isLoaded, uiState.externalContentVersion) {
+        if (uiState.isLoaded) {
+            val text = uiState.content
+            val targetSel = if (uiState.externalContentVersion == 0) {
+                TextRange(text.length)
+            } else {
+                TextRange(
+                    bodyTextFieldValue.selection.start.coerceIn(0, text.length),
+                    bodyTextFieldValue.selection.end.coerceIn(0, text.length),
+                )
+            }
+            bodyTextFieldValue = TextFieldValue(text, targetSel)
+            localSpans = uiState.spans
+            globalBodySelection = targetSel
+            typingStyle = RichTextSpanEngine.resolveStyleAt(
+                spans = uiState.spans,
+                selectionStart = targetSel.start,
+                selectionEnd = targetSel.end,
+                textLength = text.length,
+            )
+        }
+    }
+
+    val activeRangeStyle = remember(localSpans, globalBodySelection, bodyTextFieldValue.text.length, typingStyle) {
+        if (!globalBodySelection.collapsed) {
+            RichTextSpanEngine.resolveStyleAt(
+                spans = localSpans,
+                selectionStart = globalBodySelection.start,
+                selectionEnd = globalBodySelection.end,
+                textLength = bodyTextFieldValue.text.length,
+            )
+        } else {
+            typingStyle
+        }
+    }
+    val formatState = remember(activeRangeStyle, fontSizeSp, textAlign) {
+        EditorFormatState(
+            isBold = activeRangeStyle.bold,
+            isItalic = activeRangeStyle.italic,
+            isUnderline = activeRangeStyle.underline,
+            fontSizeSp = fontSizeSp,
+            textColor = activeRangeStyle.textColorArgb?.let { Color(it.toInt()) },
+            highlightColor = activeRangeStyle.highlightColorArgb?.let { Color(it.toInt()) },
+            textAlign = textAlign,
+        )
+    }
+
+    fun applyCharacterStyle(
+        selectionAction: (spans: List<RichTextSpan>, start: Int, end: Int, len: Int) -> List<RichTextSpan>,
+        collapsedTransform: (RichTextStyle) -> RichTextStyle,
+    ) {
+        val sel = globalBodySelection
+        val textLen = bodyTextFieldValue.text.length
+        val start = minOf(sel.start, sel.end).coerceIn(0, textLen)
+        val end = maxOf(sel.start, sel.end).coerceIn(0, textLen)
+        if (start < end) {
+            val nextSpans = selectionAction(localSpans, start, end, textLen)
+            localSpans = nextSpans
+            onSpansChange(nextSpans)
+            typingStyle = RichTextSpanEngine.resolveStyleAt(nextSpans, start, end, textLen)
+        } else {
+            typingStyle = collapsedTransform(typingStyle)
+        }
+    }
+
+    fun handleVerticalBodyValueChange(incoming: TextFieldValue) {
+        val previous = bodyTextFieldValue
+        bodyTextFieldValue = incoming
+        globalBodySelection = incoming.selection
+
+        if (incoming.text != previous.text) {
+            val nextSpans = RichTextSpanEngine.applyTextEdit(
+                oldText = previous.text,
+                newText = incoming.text,
+                oldSpans = localSpans,
+                oldSelectionStart = previous.selection.start,
+                oldSelectionEnd = previous.selection.end,
+                newSelectionStart = incoming.selection.start,
+                newSelectionEnd = incoming.selection.end,
+                typingStyle = typingStyle,
+            )
+            localSpans = nextSpans
+            onContentChange(incoming.text, nextSpans)
+            if (incoming.text.length < previous.text.length) {
+                typingStyle = RichTextSpanEngine.resolveStyleAt(
+                    spans = nextSpans,
+                    selectionStart = incoming.selection.start,
+                    selectionEnd = incoming.selection.end,
+                    textLength = incoming.text.length,
+                )
+            }
+        } else if (incoming.selection != previous.selection) {
+            typingStyle = RichTextSpanEngine.resolveStyleAt(
+                spans = localSpans,
+                selectionStart = incoming.selection.start,
+                selectionEnd = incoming.selection.end,
+                textLength = incoming.text.length,
+            )
+        }
+    }
+
+    fun handleHorizontalPageEdit(
+        page: NotePage,
+        previousPageValue: TextFieldValue,
+        incomingPageValue: TextFieldValue,
+    ) {
+        val currentFullText = bodyTextFieldValue.text
+        val prevGlobalStart = (page.startIndex + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
+        val prevGlobalEnd = (page.startIndex + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
+
+        if (incomingPageValue.text != previousPageValue.text) {
+            val updatedFull = NotePaginator.applyPageEdit(
+                fullContent = currentFullText,
+                page = page,
+                updatedPageText = incomingPageValue.text,
+            )
+            val nextGlobalStart = (page.startIndex + incomingPageValue.selection.start).coerceIn(0, updatedFull.length)
+            val nextGlobalEnd = (page.startIndex + incomingPageValue.selection.end).coerceIn(0, updatedFull.length)
+            val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
+            val nextSpans = RichTextSpanEngine.applyTextEdit(
+                oldText = currentFullText,
+                newText = updatedFull,
+                oldSpans = localSpans,
+                oldSelectionStart = prevGlobalStart,
+                oldSelectionEnd = prevGlobalEnd,
+                newSelectionStart = nextGlobalStart,
+                newSelectionEnd = nextGlobalEnd,
+                typingStyle = typingStyle,
+            )
+            bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
+            localSpans = nextSpans
+            globalBodySelection = nextGlobalSel
+            onContentChange(updatedFull, nextSpans)
+            if (updatedFull.length < currentFullText.length) {
+                typingStyle = RichTextSpanEngine.resolveStyleAt(
+                    spans = nextSpans,
+                    selectionStart = nextGlobalStart,
+                    selectionEnd = nextGlobalEnd,
+                    textLength = updatedFull.length,
+                )
+            }
+        } else if (incomingPageValue.selection != previousPageValue.selection) {
+            val nextGlobalStart = (page.startIndex + incomingPageValue.selection.start).coerceIn(0, currentFullText.length)
+            val nextGlobalEnd = (page.startIndex + incomingPageValue.selection.end).coerceIn(0, currentFullText.length)
+            val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
+            bodyTextFieldValue = bodyTextFieldValue.copy(selection = nextGlobalSel)
+            globalBodySelection = nextGlobalSel
+            typingStyle = RichTextSpanEngine.resolveStyleAt(
+                spans = localSpans,
+                selectionStart = nextGlobalStart,
+                selectionEnd = nextGlobalEnd,
+                textLength = currentFullText.length,
+            )
+        }
+    }
 
     // Find in note state
     var isFindBarOpen by remember { mutableStateOf(false) }
@@ -346,21 +531,41 @@ fun NoteEditorScreen(
     val bodyFocusRequester = remember { FocusRequester() }
     val findFocusRequester = remember { FocusRequester() }
 
+    fun applyProgrammaticBodyEdit(updatedText: String, newCursor: Int) {
+        val oldText = bodyTextFieldValue.text
+        val oldSel = globalBodySelection
+        val safeCursor = newCursor.coerceIn(0, updatedText.length)
+        val nextSpans = RichTextSpanEngine.applyTextEdit(
+            oldText = oldText,
+            newText = updatedText,
+            oldSpans = localSpans,
+            oldSelectionStart = oldSel.start,
+            oldSelectionEnd = oldSel.end,
+            newSelectionStart = safeCursor,
+            newSelectionEnd = safeCursor,
+            typingStyle = RichTextStyle(),
+        )
+        bodyTextFieldValue = TextFieldValue(updatedText, TextRange(safeCursor))
+        localSpans = nextSpans
+        globalBodySelection = TextRange(safeCursor)
+        onContentChange(updatedText, nextSpans)
+    }
+
     fun appendLinePrefix(prefix: String) {
-        val current = uiState.content
+        val current = bodyTextFieldValue.text
         val next = when {
             current.isEmpty() -> prefix
             current.endsWith("\n") -> "$current$prefix"
             else -> "$current\n$prefix"
         }
-        onContentChange(next)
+        applyProgrammaticBodyEdit(next, next.length)
         runCatching { bodyFocusRequester.requestFocus() }
     }
 
     fun indentLastLine() {
-        val current = uiState.content
+        val current = bodyTextFieldValue.text
         if (current.isEmpty()) {
-            onContentChange("    ")
+            applyProgrammaticBodyEdit("    ", 4)
             return
         }
         val lastNewline = current.lastIndexOf('\n')
@@ -369,11 +574,11 @@ fun NoteEditorScreen(
         } else {
             current.substring(0, lastNewline + 1) + "    " + current.substring(lastNewline + 1)
         }
-        onContentChange(updated)
+        applyProgrammaticBodyEdit(updated, updated.length)
     }
 
     fun outdentLastLine() {
-        val current = uiState.content
+        val current = bodyTextFieldValue.text
         if (current.isEmpty()) return
         val lastNewline = current.lastIndexOf('\n')
         val lineStart = if (lastNewline < 0) 0 else lastNewline + 1
@@ -384,7 +589,8 @@ fun NoteEditorScreen(
             else -> line.trimStart { it == ' ' }
         }
         if (stripped != line) {
-            onContentChange(current.substring(0, lineStart) + stripped)
+            val updated = current.substring(0, lineStart) + stripped
+            applyProgrammaticBodyEdit(updated, updated.length)
         }
     }
 
@@ -453,11 +659,6 @@ fun NoteEditorScreen(
 
     val wordCount = NoteFormatters.countWords(uiState.title, uiState.content)
     val editedLabel = NoteFormatters.formatRelativeTime(uiState.updatedAt)
-    val statusText = when {
-        uiState.isSaving -> "Saving"
-        uiState.hasPersistedOnce -> "Saved"
-        else -> "Draft"
-    }
 
     val cardShape = RoundedCornerShape(24.dp)
     val cardShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
@@ -675,9 +876,10 @@ fun NoteEditorScreen(
                             EditorPageViewMode.VERTICAL -> {
                                 VerticalNotePageContent(
                                     uiState = uiState,
+                                    bodyTextFieldValue = bodyTextFieldValue,
+                                    bodySpans = localSpans,
                                     editedLabel = editedLabel,
                                     wordCount = wordCount,
-                                    statusText = statusText,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
                                     matchHighlightBg = matchHighlightBg,
@@ -685,20 +887,26 @@ fun NoteEditorScreen(
                                     activeMatchText = activeMatchText,
                                     hasCustomBackground = hasActiveBackground,
                                     isDark = isDark,
-                                    formatState = formatState,
+                                    fontSizeSp = fontSizeSp,
+                                    textAlign = textAlign,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
                                     onTitleChange = onTitleChange,
-                                    onContentChange = onContentChange,
+                                    onOverflowIntoBody = { overflow ->
+                                        val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
+                                        applyProgrammaticBodyEdit(nextBody, overflow.length)
+                                    },
+                                    onBodyValueChange = ::handleVerticalBodyValueChange,
                                     onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
                             EditorPageViewMode.HORIZONTAL -> {
                                 HorizontalNotePagerContent(
                                     uiState = uiState,
+                                    bodyText = bodyTextFieldValue.text,
+                                    bodySpans = localSpans,
                                     editedLabel = editedLabel,
                                     wordCount = wordCount,
-                                    statusText = statusText,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
                                     matchHighlightBg = matchHighlightBg,
@@ -706,11 +914,16 @@ fun NoteEditorScreen(
                                     activeMatchText = activeMatchText,
                                     hasCustomBackground = hasActiveBackground,
                                     isDark = isDark,
-                                    formatState = formatState,
+                                    fontSizeSp = fontSizeSp,
+                                    textAlign = textAlign,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
                                     onTitleChange = onTitleChange,
-                                    onContentChange = onContentChange,
+                                    onOverflowIntoBody = { overflow ->
+                                        val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
+                                        applyProgrammaticBodyEdit(nextBody, overflow.length)
+                                    },
+                                    onPageBodyValueChange = ::handleHorizontalPageEdit,
                                     onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
@@ -723,69 +936,100 @@ fun NoteEditorScreen(
             EditorBottomToolbar(
                 isDark = isDark,
                 isInsertMenuOpen = showInsertMenu,
+                isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
+                isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
                 isFontSizeMenuOpen = showFontSizeMenu,
                 isAlignmentMenuOpen = showAlignmentMenu,
                 canUndo = uiState.canUndo,
                 canRedo = uiState.canRedo,
                 formatState = formatState,
                 onToggleInsertMenu = {
-                    activeToolbarColorPicker = null
-                    showOverflowMenu = false
-                    showFontSizeMenu = false
-                    showAlignmentMenu = false
-                    showInsertMenu = !showInsertMenu
+                    val next = !showInsertMenu
+                    closeAllToolbarPopovers(keepInsert = true)
+                    showInsertMenu = next
                 },
-                onUndo = onUndo,
-                onRedo = onRedo,
-                onInsertChecklist = { appendLinePrefix("☐ ") },
+                onUndo = {
+                    closeAllToolbarPopovers()
+                    onUndo()
+                },
+                onRedo = {
+                    closeAllToolbarPopovers()
+                    onRedo()
+                },
+                onInsertChecklist = {
+                    closeAllToolbarPopovers()
+                    appendLinePrefix("☐ ")
+                },
                 onOpenTextColorPicker = {
-                    showInsertMenu = false
-                    showFontSizeMenu = false
-                    showAlignmentMenu = false
-                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) null else ToolbarColorTarget.TEXT
+                    closeAllToolbarPopovers(keepColorPicker = true)
+                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) {
+                        null
+                    } else {
+                        ToolbarColorTarget.TEXT
+                    }
                 },
                 onOpenHighlightColorPicker = {
-                    showInsertMenu = false
-                    showFontSizeMenu = false
-                    showAlignmentMenu = false
-                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) null else ToolbarColorTarget.HIGHLIGHT
+                    closeAllToolbarPopovers(keepColorPicker = true)
+                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) {
+                        null
+                    } else {
+                        ToolbarColorTarget.HIGHLIGHT
+                    }
                 },
                 onToggleFontSizeMenu = {
-                    showInsertMenu = false
-                    showOverflowMenu = false
-                    showAlignmentMenu = false
-                    activeToolbarColorPicker = null
-                    showFontSizeMenu = !showFontSizeMenu
+                    val next = !showFontSizeMenu
+                    closeAllToolbarPopovers(keepFontSize = true)
+                    showFontSizeMenu = next
                 },
                 onFontSizeAnchorCenterX = { centerX ->
                     fontSizeAnchorCenterXPx = centerX - rootLeftPx
                 },
                 onToggleBold = {
-                    formatState = formatState.copy(isBold = !formatState.isBold)
+                    closeAllToolbarPopovers()
+                    applyCharacterStyle(
+                        selectionAction = RichTextSpanEngine::toggleBold,
+                        collapsedTransform = { it.copy(bold = !it.bold) },
+                    )
                 },
                 onToggleItalic = {
-                    formatState = formatState.copy(isItalic = !formatState.isItalic)
+                    closeAllToolbarPopovers()
+                    applyCharacterStyle(
+                        selectionAction = RichTextSpanEngine::toggleItalic,
+                        collapsedTransform = { it.copy(italic = !it.italic) },
+                    )
                 },
                 onToggleUnderline = {
-                    formatState = formatState.copy(isUnderline = !formatState.isUnderline)
+                    closeAllToolbarPopovers()
+                    applyCharacterStyle(
+                        selectionAction = RichTextSpanEngine::toggleUnderline,
+                        collapsedTransform = { it.copy(underline = !it.underline) },
+                    )
                 },
                 onInsertNumberedList = {
+                    closeAllToolbarPopovers()
                     val existingLines = uiState.content.lines().count { it.trimStart().matches(Regex("^\\d+\\.\\s.*")) }
                     appendLinePrefix("${existingLines + 1}. ")
                 },
-                onInsertBulletList = { appendLinePrefix("• ") },
+                onInsertBulletList = {
+                    closeAllToolbarPopovers()
+                    appendLinePrefix("• ")
+                },
                 onToggleAlignmentMenu = {
-                    showInsertMenu = false
-                    showOverflowMenu = false
-                    showFontSizeMenu = false
-                    activeToolbarColorPicker = null
-                    showAlignmentMenu = !showAlignmentMenu
+                    val next = !showAlignmentMenu
+                    closeAllToolbarPopovers(keepAlignment = true)
+                    showAlignmentMenu = next
                 },
                 onAlignmentAnchorCenterX = { centerX ->
                     alignmentAnchorCenterXPx = centerX - rootLeftPx
                 },
-                onIndent = ::indentLastLine,
-                onOutdent = ::outdentLastLine,
+                onIndent = {
+                    closeAllToolbarPopovers()
+                    indentLastLine()
+                },
+                onOutdent = {
+                    closeAllToolbarPopovers()
+                    outdentLastLine()
+                },
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
             )
         }
@@ -873,10 +1117,10 @@ fun NoteEditorScreen(
         FontSizePickerPopoverOverlay(
             expanded = showFontSizeMenu,
             isDark = isDark,
-            selectedFontSizeSp = formatState.fontSizeSp,
+            selectedFontSizeSp = fontSizeSp,
             anchorCenterXPx = fontSizeAnchorCenterXPx,
             onSelectFontSize = { chosenSize ->
-                formatState = formatState.copy(fontSizeSp = chosenSize)
+                fontSizeSp = chosenSize
             },
             onDismiss = { showFontSizeMenu = false },
             modifier = Modifier
@@ -889,10 +1133,10 @@ fun NoteEditorScreen(
         AlignmentPickerPopoverOverlay(
             expanded = showAlignmentMenu,
             isDark = isDark,
-            selectedAlignment = formatState.textAlign,
+            selectedAlignment = textAlign,
             anchorCenterXPx = alignmentAnchorCenterXPx,
             onSelectAlignment = { chosenAlign ->
-                formatState = formatState.copy(textAlign = chosenAlign)
+                textAlign = chosenAlign
             },
             onDismiss = { showAlignmentMenu = false },
             modifier = Modifier
@@ -902,43 +1146,82 @@ fun NoteEditorScreen(
         )
 
         // Layer 4c: Reusable Swatches / Spectrum Color Picker for Editor text & highlight color
-        AnimatedVisibility(
-            visible = activeToolbarColorPicker != null,
-            enter = slideInVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER)) { it / 5 } + fadeIn(ZenoMotion.glideTween(280)),
-            exit = slideOutVertically(ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT)) { it / 5 } + fadeOut(ZenoMotion.glideExitTween(200)),
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .fillMaxSize()
                 .imePadding()
                 .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
-                .padding(start = 14.dp, end = 14.dp, bottom = 74.dp)
                 .zIndex(34f),
         ) {
-            val target = activeToolbarColorPicker
-            if (target != null) {
-                val initialColor = when (target) {
-                    ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
-                    ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFE6C85C)
-                }
-                SwatchesSpectrumColorPicker(
-                    selectedColor = initialColor,
-                    isDark = isDark,
-                    title = if (target == ToolbarColorTarget.TEXT) "Text color" else "Highlight",
-                    showResetOption = true,
-                    onColorSelected = { chosen ->
-                        formatState = when (target) {
-                            ToolbarColorTarget.TEXT -> formatState.copy(textColor = chosen)
-                            ToolbarColorTarget.HIGHLIGHT -> formatState.copy(highlightColor = chosen)
-                        }
-                    },
-                    onResetColor = {
-                        formatState = when (target) {
-                            ToolbarColorTarget.TEXT -> formatState.copy(textColor = null)
-                            ToolbarColorTarget.HIGHLIGHT -> formatState.copy(highlightColor = null)
-                        }
-                        activeToolbarColorPicker = null
-                    },
-                    onDismiss = { activeToolbarColorPicker = null },
+            if (activeToolbarColorPicker != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 68.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { activeToolbarColorPicker = null },
+                        ),
                 )
+            }
+
+            AnimatedVisibility(
+                visible = activeToolbarColorPicker != null,
+                enter = slideInVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER)) { it / 5 } + fadeIn(ZenoMotion.glideTween(280)),
+                exit = slideOutVertically(ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT)) { it / 5 } + fadeOut(ZenoMotion.glideExitTween(200)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 14.dp, end = 14.dp, bottom = 74.dp),
+            ) {
+                val target = activeToolbarColorPicker
+                if (target != null) {
+                    val initialColor = when (target) {
+                        ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
+                        ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFE6C85C)
+                    }
+                    SwatchesSpectrumColorPicker(
+                        selectedColor = initialColor,
+                        isDark = isDark,
+                        title = if (target == ToolbarColorTarget.TEXT) "Text color" else "Highlight color",
+                        showResetOption = true,
+                        onColorSelected = { chosen ->
+                            val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
+                            when (target) {
+                                ToolbarColorTarget.TEXT -> applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
+                                    },
+                                    collapsedTransform = { it.copy(textColorArgb = argb) },
+                                )
+                                ToolbarColorTarget.HIGHLIGHT -> applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, argb)
+                                    },
+                                    collapsedTransform = { it.copy(highlightColorArgb = argb) },
+                                )
+                            }
+                        },
+                        onResetColor = {
+                            when (target) {
+                                ToolbarColorTarget.TEXT -> applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setTextColor(spans, s, e, len, null)
+                                    },
+                                    collapsedTransform = { it.copy(textColorArgb = null) },
+                                )
+                                ToolbarColorTarget.HIGHLIGHT -> applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, null)
+                                    },
+                                    collapsedTransform = { it.copy(highlightColorArgb = null) },
+                                )
+                            }
+                            activeToolbarColorPicker = null
+                        },
+                        onDismiss = { activeToolbarColorPicker = null },
+                    )
+                }
             }
         }
 
@@ -1091,9 +1374,10 @@ private fun AmbientEditorBackdrop(
 @Composable
 private fun VerticalNotePageContent(
     uiState: EditorUiState,
+    bodyTextFieldValue: TextFieldValue,
+    bodySpans: List<RichTextSpan>,
     editedLabel: String,
     wordCount: Int,
-    statusText: String,
     findQuery: String,
     activeMatch: FindMatch?,
     matchHighlightBg: Color,
@@ -1101,11 +1385,13 @@ private fun VerticalNotePageContent(
     activeMatchText: Color,
     hasCustomBackground: Boolean,
     isDark: Boolean,
-    formatState: EditorFormatState,
+    fontSizeSp: Int,
+    textAlign: TextAlign,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
-    onContentChange: (String) -> Unit,
+    onOverflowIntoBody: (String) -> Unit,
+    onBodyValueChange: (TextFieldValue) -> Unit,
     onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1158,10 +1444,19 @@ private fun VerticalNotePageContent(
             activeTextColor = activeMatchText,
         )
     }
-    val bodyTransformation = remember(findQuery, activeMatch, matchHighlightBg, activeMatchBg, activeMatchText) {
-        NoteFindHelper.highlightTransformation(
-            query = findQuery,
-            section = FindSection.BODY,
+    val bodyTransformation = remember(
+        bodySpans,
+        isDark,
+        findQuery,
+        activeMatch,
+        matchHighlightBg,
+        activeMatchBg,
+        activeMatchText,
+    ) {
+        RichTextSpanEngine.buildVisualTransformation(
+            spans = bodySpans,
+            isDark = isDark,
+            findQuery = findQuery,
             activeMatch = activeMatch,
             highlightBackground = matchHighlightBg,
             activeBackground = activeMatchBg,
@@ -1221,21 +1516,16 @@ private fun VerticalNotePageContent(
                 }
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
-            // Metadata row
+            // Metadata row (auto-save runs silently without status text)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "$editedLabel  ·  ${NoteFormatters.formatVerboseWordCount(wordCount)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = metaColor,
-                )
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (uiState.isSaving) colorScheme.primary else metaColor,
                 )
             }
 
@@ -1262,8 +1552,7 @@ private fun VerticalNotePageContent(
                             onTitleChange(parts[0])
                             val overflow = parts.getOrNull(1).orEmpty()
                             if (overflow.isNotEmpty()) {
-                                val nextBody = if (uiState.content.isEmpty()) overflow else "$overflow\n${uiState.content}"
-                                onContentChange(nextBody)
+                                onOverflowIntoBody(overflow)
                             }
                             runCatching { bodyFocusRequester.requestFocus() }
                         } else {
@@ -1290,16 +1579,12 @@ private fun VerticalNotePageContent(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Body input
+            // Body input (character-range formatting comes exclusively from RichTextSpanEngine)
             val bodyTextStyle = MaterialTheme.typography.bodyLarge.copy(
-                color = formatState.textColor ?: colorScheme.onSurface,
-                fontSize = formatState.fontSizeSp.sp,
-                lineHeight = (formatState.fontSizeSp * 1.5f).sp,
-                fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
-                fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
-                textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
-                background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
-                textAlign = formatState.textAlign,
+                color = colorScheme.onSurface,
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp * 1.5f).sp,
+                textAlign = textAlign,
             )
 
             Box(
@@ -1308,16 +1593,16 @@ private fun VerticalNotePageContent(
                     .defaultMinSize(minHeight = if (uiState.attachments.isEmpty()) 320.dp else 140.dp)
                     .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
             ) {
-                if (uiState.content.isEmpty()) {
+                if (bodyTextFieldValue.text.isEmpty()) {
                     Text(
                         text = "Start writing...",
-                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
+                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 BasicTextField(
-                    value = uiState.content,
-                    onValueChange = onContentChange,
+                    value = bodyTextFieldValue,
+                    onValueChange = onBodyValueChange,
                     textStyle = bodyTextStyle,
                     cursorBrush = SolidColor(colorScheme.primary),
                     visualTransformation = bodyTransformation,
@@ -1350,9 +1635,10 @@ private fun VerticalNotePageContent(
 @Composable
 private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
+    bodyText: String,
+    bodySpans: List<RichTextSpan>,
     editedLabel: String,
     wordCount: Int,
-    statusText: String,
     findQuery: String,
     activeMatch: FindMatch?,
     matchHighlightBg: Color,
@@ -1360,11 +1646,13 @@ private fun HorizontalNotePagerContent(
     activeMatchText: Color,
     hasCustomBackground: Boolean,
     isDark: Boolean,
-    formatState: EditorFormatState,
+    fontSizeSp: Int,
+    textAlign: TextAlign,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
-    onContentChange: (String) -> Unit,
+    onOverflowIntoBody: (String) -> Unit,
+    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> Unit,
     onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1381,9 +1669,9 @@ private fun HorizontalNotePagerContent(
         val firstPageLines = (totalLines - titleBlockLines).coerceAtLeast(6)
         val subsequentPageLines = (totalLines - 1).coerceAtLeast(8)
 
-        val pages = remember(uiState.content, charsPerLine, firstPageLines, subsequentPageLines) {
+        val pages = remember(bodyText, charsPerLine, firstPageLines, subsequentPageLines) {
             NotePaginator.paginate(
-                content = uiState.content,
+                content = bodyText,
                 charsPerLine = charsPerLine,
                 firstPageLines = firstPageLines,
                 subsequentPageLines = subsequentPageLines,
@@ -1431,8 +1719,21 @@ private fun HorizontalNotePagerContent(
         ) { pageIndex ->
             val page: NotePage = pages.getOrElse(pageIndex) { pages.last() }
             val pageScroll = rememberScrollState()
+            var pageFieldValue by remember(uiState.noteId, pageIndex) {
+                mutableStateOf(TextFieldValue(page.text, TextRange(page.text.length)))
+            }
+            if (pageFieldValue.text != page.text) {
+                val clampedStart = pageFieldValue.selection.start.coerceIn(0, page.text.length)
+                val clampedEnd = pageFieldValue.selection.end.coerceIn(0, page.text.length)
+                pageFieldValue = TextFieldValue(page.text, TextRange(clampedStart, clampedEnd))
+            }
 
+            val pageSpans = remember(bodySpans, page.startIndex, page.endIndex) {
+                RichTextSpanEngine.sliceSpans(bodySpans, page.startIndex, page.endIndex)
+            }
             val pageBodyTransformation = remember(
+                pageSpans,
+                isDark,
                 findQuery,
                 activeMatch,
                 page.startIndex,
@@ -1440,9 +1741,10 @@ private fun HorizontalNotePagerContent(
                 activeMatchBg,
                 activeMatchText,
             ) {
-                NoteFindHelper.highlightTransformation(
-                    query = findQuery,
-                    section = FindSection.BODY,
+                RichTextSpanEngine.buildVisualTransformation(
+                    spans = pageSpans,
+                    isDark = isDark,
+                    findQuery = findQuery,
                     activeMatch = activeMatch,
                     highlightBackground = matchHighlightBg,
                     activeBackground = activeMatchBg,
@@ -1465,18 +1767,13 @@ private fun HorizontalNotePagerContent(
                 if (page.isFirstPage) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.Start,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "$editedLabel  ·  ${NoteFormatters.formatVerboseWordCount(wordCount)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = metaColor,
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (uiState.isSaving) colorScheme.primary else metaColor,
                         )
                     }
 
@@ -1498,8 +1795,7 @@ private fun HorizontalNotePagerContent(
                                     onTitleChange(parts[0])
                                     val overflow = parts.getOrNull(1).orEmpty()
                                     if (overflow.isNotEmpty()) {
-                                        val nextBody = if (uiState.content.isEmpty()) overflow else "$overflow\n${uiState.content}"
-                                        onContentChange(nextBody)
+                                        onOverflowIntoBody(overflow)
                                     }
                                     runCatching { bodyFocusRequester.requestFocus() }
                                 } else {
@@ -1547,14 +1843,10 @@ private fun HorizontalNotePagerContent(
                 }
 
                 val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = formatState.textColor ?: colorScheme.onSurface,
-                    fontSize = formatState.fontSizeSp.sp,
-                    lineHeight = (formatState.fontSizeSp * 1.5f).sp,
-                    fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
-                    textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
-                    background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
-                    textAlign = formatState.textAlign,
+                    color = colorScheme.onSurface,
+                    fontSize = fontSizeSp.sp,
+                    lineHeight = (fontSizeSp * 1.5f).sp,
+                    textAlign = textAlign,
                 )
 
                 Box(
@@ -1565,19 +1857,16 @@ private fun HorizontalNotePagerContent(
                     if (page.isFirstPage && uiState.content.isEmpty()) {
                         Text(
                             text = "Start writing...",
-                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
+                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     BasicTextField(
-                        value = page.text,
-                        onValueChange = { editedSlice ->
-                            val updatedFull = NotePaginator.applyPageEdit(
-                                fullContent = uiState.content,
-                                page = page,
-                                updatedPageText = editedSlice,
-                            )
-                            onContentChange(updatedFull)
+                        value = pageFieldValue,
+                        onValueChange = { incomingSlice ->
+                            val previousSlice = pageFieldValue
+                            pageFieldValue = incomingSlice
+                            onPageBodyValueChange(page, previousSlice, incomingSlice)
                         },
                         textStyle = pageBodyStyle,
                         cursorBrush = SolidColor(colorScheme.primary),
