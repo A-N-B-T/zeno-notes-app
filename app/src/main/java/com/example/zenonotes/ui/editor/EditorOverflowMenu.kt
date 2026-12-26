@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.theme.ZenoMotion
 
 @Composable
 fun EditorOverflowMenuOverlay(
@@ -117,18 +118,15 @@ fun EditorOverflowMenuOverlay(
         AnimatedVisibility(
             visible = expanded,
             enter = scaleIn(
-                initialScale = 0.88f,
+                initialScale = 0.90f,
                 transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-            ) + fadeIn(tween(durationMillis = 150, easing = FastOutSlowInEasing)),
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+            ) + fadeIn(ZenoMotion.glideTween(280)),
             exit = scaleOut(
-                targetScale = 0.92f,
+                targetScale = 0.94f,
                 transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-            ) + fadeOut(tween(durationMillis = 110)),
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+            ) + fadeOut(ZenoMotion.glideExitTween(200)),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
@@ -138,7 +136,7 @@ fun EditorOverflowMenuOverlay(
                 modifier = Modifier
                     .width(248.dp)
                     .shadow(
-                        elevation = 16.dp,
+                        elevation = 20.dp,
                         shape = menuShape,
                         ambientColor = shadowColor,
                         spotColor = shadowColor,
@@ -191,10 +189,10 @@ fun EditorOverflowMenuOverlay(
 
                     AnimatedVisibility(
                         visible = backgroundAccordionOpen,
-                        enter = expandVertically(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
-                            fadeIn(tween(durationMillis = 160)),
-                        exit = shrinkVertically(tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
-                            fadeOut(tween(durationMillis = 110)),
+                        enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(ZenoMotion.glideExitTween(250)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
                     ) {
                         Column(
                             modifier = Modifier
@@ -245,10 +243,10 @@ fun EditorOverflowMenuOverlay(
 
                     AnimatedVisibility(
                         visible = pageViewAccordionOpen,
-                        enter = expandVertically(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
-                            fadeIn(tween(durationMillis = 160)),
-                        exit = shrinkVertically(tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
-                            fadeOut(tween(durationMillis = 110)),
+                        enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(ZenoMotion.glideExitTween(250)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
                     ) {
                         Column(
                             modifier = Modifier

@@ -18,7 +18,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,9 +29,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,48 +86,42 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import kotlinx.coroutines.delay
 import java.io.File
+
+val EditorFontSizeOptions: List<Int> =
+    (6..24).toList() + listOf(26, 28, 30, 32, 36, 40, 48, 60, 72)
 
 data class EditorFormatState(
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val isUnderline: Boolean = false,
     val fontSizeSp: Int = 16,
-    val isSerifBody: Boolean = false,
     val textColor: Color? = null,
     val highlightColor: Color? = null,
     val textAlign: TextAlign = TextAlign.Start,
-) {
-    fun nextFontSize(): Int = when (fontSizeSp) {
-        14 -> 16
-        16 -> 18
-        18 -> 20
-        20 -> 24
-        else -> 14
-    }
-
-    fun nextAlign(): TextAlign = when (textAlign) {
-        TextAlign.Start -> TextAlign.Center
-        TextAlign.Center -> TextAlign.End
-        else -> TextAlign.Start
-    }
-}
+)
 
 /**
  * Floating pill-shaped Editor Bottom Toolbar with a circular `+` insert trigger on the left
@@ -131,6 +131,8 @@ data class EditorFormatState(
 fun EditorBottomToolbar(
     isDark: Boolean,
     isInsertMenuOpen: Boolean,
+    isFontSizeMenuOpen: Boolean,
+    isAlignmentMenuOpen: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
     formatState: EditorFormatState,
@@ -140,14 +142,15 @@ fun EditorBottomToolbar(
     onInsertChecklist: () -> Unit,
     onOpenTextColorPicker: () -> Unit,
     onOpenHighlightColorPicker: () -> Unit,
-    onToggleFontFamily: () -> Unit,
-    onCycleFontSize: () -> Unit,
+    onToggleFontSizeMenu: () -> Unit,
+    onFontSizeAnchorCenterX: (Float) -> Unit,
     onToggleBold: () -> Unit,
     onToggleItalic: () -> Unit,
     onToggleUnderline: () -> Unit,
     onInsertNumberedList: () -> Unit,
     onInsertBulletList: () -> Unit,
-    onCycleAlignment: () -> Unit,
+    onToggleAlignmentMenu: () -> Unit,
+    onAlignmentAnchorCenterX: (Float) -> Unit,
     onIndent: () -> Unit,
     onOutdent: () -> Unit,
     modifier: Modifier = Modifier,
@@ -163,7 +166,7 @@ fun EditorBottomToolbar(
             .fillMaxWidth()
             .height(54.dp)
             .shadow(
-                elevation = 10.dp,
+                elevation = 14.dp,
                 shape = CircleShape,
                 ambientColor = pillShadow,
                 spotColor = pillShadow,
@@ -274,47 +277,32 @@ fun EditorBottomToolbar(
                 onClick = onOpenHighlightColorPicker,
             )
 
-            // Font family (`Aa ▾`)
+            // Font size (`16 ▾`) — opens vertical scrollable size picker above button
             Row(
                 modifier = Modifier
                     .height(36.dp)
+                    .onGloballyPositioned { coords ->
+                        onFontSizeAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
+                    }
                     .clip(CircleShape)
                     .background(
-                        if (formatState.isSerifBody) colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                        if (isFontSizeMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
                     )
-                    .clickable(onClick = onToggleFontFamily)
-                    .padding(horizontal = 8.dp)
-                    .semantics { contentDescription = "Toggle font style" },
+                    .clickable(onClick = onToggleFontSizeMenu)
+                    .padding(start = 10.dp, end = 6.dp)
+                    .semantics { contentDescription = "Font size ${formatState.fontSizeSp}" },
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Aa",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontFamily = if (formatState.isSerifBody) FontFamily.Serif else FontFamily.SansSerif,
-                    color = if (formatState.isSerifBody) colorScheme.primary else colorScheme.onSurface,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDropDown,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            // Font size (`16`)
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onCycleFontSize)
-                    .padding(horizontal = 8.dp)
-                    .semantics { contentDescription = "Cycle font size (${formatState.fontSizeSp})" },
-                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "${formatState.fontSizeSp}",
                     style = MaterialTheme.typography.labelLarge,
-                    color = colorScheme.onSurface,
+                    color = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurface,
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ArrowDropDown,
+                    contentDescription = null,
+                    tint = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
                 )
             }
 
@@ -356,7 +344,7 @@ fun EditorBottomToolbar(
 
             ToolbarVerticalDivider(dividerColor)
 
-            // Alignment (`≡ ▾`)
+            // Alignment (`≡ ▾`) — opens horizontal alignment pill popup above button
             val alignIcon = when (formatState.textAlign) {
                 TextAlign.Center -> Icons.Rounded.FormatAlignCenter
                 TextAlign.End -> Icons.AutoMirrored.Rounded.FormatAlignRight
@@ -365,22 +353,28 @@ fun EditorBottomToolbar(
             Row(
                 modifier = Modifier
                     .height(36.dp)
+                    .onGloballyPositioned { coords ->
+                        onAlignmentAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
+                    }
                     .clip(CircleShape)
-                    .clickable(onClick = onCycleAlignment)
+                    .background(
+                        if (isAlignmentMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+                    )
+                    .clickable(onClick = onToggleAlignmentMenu)
                     .padding(horizontal = 6.dp)
-                    .semantics { contentDescription = "Cycle text alignment" },
+                    .semantics { contentDescription = "Text alignment" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
                     imageVector = alignIcon,
                     contentDescription = null,
-                    tint = colorScheme.onSurface,
+                    tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurface,
                     modifier = Modifier.size(19.dp),
                 )
                 Icon(
                     imageVector = Icons.Rounded.ArrowDropDown,
                     contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
+                    tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -480,24 +474,24 @@ fun InsertAttachmentPopoverOverlay(
 
         AnimatedVisibility(
             visible = expanded,
-            enter = fadeIn(tween(150)) +
+            enter = fadeIn(ZenoMotion.glideTween(280)) +
                 scaleIn(
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
                     initialScale = 0.88f,
                     transformOrigin = TransformOrigin(0.08f, 1f),
                 ) +
                 slideInVertically(
-                    animationSpec = tween(190, easing = FastOutSlowInEasing),
-                    initialOffsetY = { it / 5 },
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                    initialOffsetY = { it / 6 },
                 ),
-            exit = fadeOut(tween(120)) +
+            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
                 scaleOut(
-                    animationSpec = tween(140, easing = FastOutSlowInEasing),
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
                     targetScale = 0.92f,
                     transformOrigin = TransformOrigin(0.08f, 1f),
                 ) +
                 slideOutVertically(
-                    animationSpec = tween(140),
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
                     targetOffsetY = { it / 6 },
                 ),
             modifier = Modifier
@@ -508,7 +502,7 @@ fun InsertAttachmentPopoverOverlay(
                 modifier = Modifier
                     .width(214.dp)
                     .shadow(
-                        elevation = 14.dp,
+                        elevation = 18.dp,
                         shape = menuShape,
                         ambientColor = menuShadow,
                         spotColor = menuShadow,
@@ -587,6 +581,281 @@ private fun InsertMenuRow(
             style = MaterialTheme.typography.bodyMedium,
             color = colorScheme.onSurface,
         )
+    }
+}
+
+/**
+ * Floating vertically scrollable font-size picker anchored directly above the toolbar's font-size button.
+ */
+@Composable
+fun FontSizePickerPopoverOverlay(
+    expanded: Boolean,
+    isDark: Boolean,
+    selectedFontSizeSp: Int,
+    anchorCenterXPx: Float,
+    onSelectFontSize: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val menuBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val menuShadow = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val menuShape = RoundedCornerShape(24.dp)
+    val popupWidth = 84.dp
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(expanded, selectedFontSizeSp) {
+        if (expanded) {
+            val idx = EditorFontSizeOptions.indexOf(selectedFontSizeSp)
+            if (idx >= 0) {
+                listState.scrollToItem((idx - 2).coerceAtLeast(0))
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val popupWidthPx = with(density) { popupWidth.toPx() }
+        val edgeMarginPx = with(density) { 12.dp.toPx() }
+        val targetCenterPx = if (anchorCenterXPx > 0f) anchorCenterXPx else maxWidthPx * 0.5f
+        val clampedLeftPx = (targetCenterPx - popupWidthPx / 2f).coerceIn(
+            edgeMarginPx,
+            (maxWidthPx - popupWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx),
+        )
+        val originX = ((targetCenterPx - clampedLeftPx) / popupWidthPx).coerceIn(0.18f, 0.82f)
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(ZenoMotion.glideTween(280)) +
+                scaleIn(
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(originX, 1f),
+                ) +
+                slideInVertically(
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                    initialOffsetY = { it / 7 },
+                ),
+            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
+                scaleOut(
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                    targetScale = 0.92f,
+                    transformOrigin = TransformOrigin(originX, 1f),
+                ) +
+                slideOutVertically(
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                    targetOffsetY = { it / 7 },
+                ),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
+                .padding(bottom = 74.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .width(popupWidth)
+                    .height(216.dp)
+                    .shadow(
+                        elevation = 18.dp,
+                        shape = menuShape,
+                        ambientColor = menuShadow,
+                        spotColor = menuShadow,
+                    ),
+                shape = menuShape,
+                color = menuBg,
+                border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f)),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .semantics { contentDescription = "Font size list" },
+                ) {
+                    items(EditorFontSizeOptions, key = { it }) { sizeSp ->
+                        val isSelected = sizeSp == selectedFontSizeSp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isSelected) {
+                                        colorScheme.primary.copy(alpha = if (isDark) 0.24f else 0.16f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable {
+                                    onSelectFontSize(sizeSp)
+                                    onDismiss()
+                                }
+                                .semantics { contentDescription = "Font size $sizeSp" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "$sizeSp",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                ),
+                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating pill-shaped horizontal alignment picker (Left / Center / Right) anchored directly
+ * above the toolbar's alignment button.
+ */
+@Composable
+fun AlignmentPickerPopoverOverlay(
+    expanded: Boolean,
+    isDark: Boolean,
+    selectedAlignment: TextAlign,
+    anchorCenterXPx: Float,
+    onSelectAlignment: (TextAlign) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val menuBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val menuShadow = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val popupWidth = 152.dp
+
+    val options = remember {
+        listOf(
+            Triple(TextAlign.Start, Icons.AutoMirrored.Rounded.FormatAlignLeft, "Align left"),
+            Triple(TextAlign.Center, Icons.Rounded.FormatAlignCenter, "Align center"),
+            Triple(TextAlign.End, Icons.AutoMirrored.Rounded.FormatAlignRight, "Align right"),
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+
+        val maxWidthPx = with(density) { maxWidth.toPx() }
+        val popupWidthPx = with(density) { popupWidth.toPx() }
+        val edgeMarginPx = with(density) { 12.dp.toPx() }
+        val targetCenterPx = if (anchorCenterXPx > 0f) anchorCenterXPx else maxWidthPx * 0.5f
+        val clampedLeftPx = (targetCenterPx - popupWidthPx / 2f).coerceIn(
+            edgeMarginPx,
+            (maxWidthPx - popupWidthPx - edgeMarginPx).coerceAtLeast(edgeMarginPx),
+        )
+        val originX = ((targetCenterPx - clampedLeftPx) / popupWidthPx).coerceIn(0.15f, 0.85f)
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(ZenoMotion.glideTween(280)) +
+                scaleIn(
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(originX, 1f),
+                ) +
+                slideInVertically(
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                    initialOffsetY = { it / 4 },
+                ),
+            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
+                scaleOut(
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                    targetScale = 0.92f,
+                    transformOrigin = TransformOrigin(originX, 1f),
+                ) +
+                slideOutVertically(
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                    targetOffsetY = { it / 4 },
+                ),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
+                .padding(bottom = 74.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .width(popupWidth)
+                    .shadow(
+                        elevation = 18.dp,
+                        shape = CircleShape,
+                        ambientColor = menuShadow,
+                        spotColor = menuShadow,
+                    ),
+                shape = CircleShape,
+                color = menuBg,
+                border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    options.forEach { (alignment, icon, label) ->
+                        val isSelected = selectedAlignment == alignment ||
+                            (alignment == TextAlign.Start && selectedAlignment != TextAlign.Center && selectedAlignment != TextAlign.End)
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) {
+                                        colorScheme.primary.copy(alpha = if (isDark) 0.26f else 0.18f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                )
+                                .clickable {
+                                    onSelectAlignment(alignment)
+                                    onDismiss()
+                                }
+                                .semantics { contentDescription = label },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    if (isDark) colorScheme.onSurface else colorScheme.primary
+                                } else {
+                                    colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

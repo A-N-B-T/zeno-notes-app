@@ -1,8 +1,134 @@
 package com.example.zenonotes.ui.theme
 
+import android.graphics.Color as AndroidColor
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+
+data class ZenoAccentPreset(
+    val name: String,
+    val argb: Long?, // null = default warm taupe
+    val swatchColor: Color,
+)
+
+val ZenoAccentPresets: List<ZenoAccentPreset> = listOf(
+    ZenoAccentPreset("Warm Taupe", null, Color(0xFFA28670)),
+    ZenoAccentPreset("Ochre Gold", 0xFFC59B38L, Color(0xFFC59B38)),
+    ZenoAccentPreset("Terracotta", 0xFFB86349L, Color(0xFFB86349)),
+    ZenoAccentPreset("Sage Moss", 0xFF5D7F68L, Color(0xFF5D7F68)),
+    ZenoAccentPreset("Slate Blue", 0xFF4C7498L, Color(0xFF4C7498)),
+    ZenoAccentPreset("Muted Plum", 0xFF7A5D94L, Color(0xFF7A5D94)),
+    ZenoAccentPreset("Graphite", 0xFF636160L, Color(0xFF636160)),
+)
+
+fun buildZenoColorScheme(
+    isDark: Boolean,
+    customAccentArgb: Long?,
+): ColorScheme {
+    val base = if (isDark) ZenoDarkColorScheme else ZenoLightColorScheme
+    if (customAccentArgb == null) return base
+
+    val rawColor = Color(customAccentArgb.toInt())
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(rawColor.toArgb(), hsv)
+    val hue = hsv[0]
+    val sat = hsv[1]
+    val value = hsv[2]
+
+    return if (isDark) {
+        // Lift dark-mode primary slightly for calm readability on deep charcoal
+        val primary = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    (sat * 0.72f).coerceIn(0.05f, 0.68f),
+                    value.coerceIn(0.66f, 0.88f),
+                ),
+            ),
+        )
+        val onPrimary = if (primary.luminance() > 0.42f) Color(0xFF161514) else Color(0xFFFAF9F4)
+        val primaryContainer = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    (sat * 0.65f).coerceIn(0.05f, 0.55f),
+                    0.30f,
+                ),
+            ),
+        )
+        val secondaryContainer = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    (sat * 0.52f).coerceIn(0.04f, 0.45f),
+                    0.26f,
+                ),
+            ),
+        )
+        base.copy(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = primaryContainer,
+            onPrimaryContainer = Color(0xFFEFECE6),
+            secondary = primary,
+            onSecondary = onPrimary,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = Color(0xFFEFECE6),
+            inversePrimary = rawColor,
+        )
+    } else {
+        val primary = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    sat.coerceIn(0.04f, 0.78f),
+                    value.coerceIn(0.32f, 0.72f),
+                ),
+            ),
+        )
+        val onPrimary = if (primary.luminance() > 0.52f) Color(0xFF23201D) else Color(0xFFFAF9F4)
+        val secondaryContainer = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    (sat * 0.34f).coerceIn(0.03f, 0.28f),
+                    0.90f,
+                ),
+            ),
+        )
+        val onSecondaryContainer = Color(
+            AndroidColor.HSVToColor(
+                floatArrayOf(
+                    hue,
+                    (sat * 0.72f).coerceIn(0.06f, 0.62f),
+                    0.28f,
+                ),
+            ),
+        )
+        base.copy(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = primary,
+            onPrimaryContainer = onPrimary,
+            secondary = primary,
+            onSecondary = onPrimary,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = onSecondaryContainer,
+            inversePrimary = Color(
+                AndroidColor.HSVToColor(
+                    floatArrayOf(
+                        hue,
+                        (sat * 0.52f).coerceIn(0.05f, 0.50f),
+                        0.78f,
+                    ),
+                ),
+            ),
+        )
+    }
+}
 
 // Light Palette — Natural unbleached literary book paper (DESIGN.md)
 val ZenoLightColorScheme = lightColorScheme(

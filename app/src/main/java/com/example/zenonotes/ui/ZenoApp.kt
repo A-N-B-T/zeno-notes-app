@@ -7,10 +7,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
@@ -42,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.zenonotes.di.AppContainer
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
@@ -154,15 +155,13 @@ fun ZenoApp(
 
     com.example.zenonotes.ui.theme.ZenoTheme(
         themeMode = homeState.preferences.themeMode,
+        accentColorArgb = homeState.preferences.accentColorArgb,
     ) {
         val isDark = com.example.zenonotes.ui.theme.LocalIsDarkTheme.current
         LaunchedEffect(isDark) {
             onResolvedDarkTheme(isDark)
             homeViewModel.onResolvedDarkThemeChanged(isDark)
         }
-
-        val enterEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
-        val exitEasing = remember { CubicBezierEasing(0.3f, 0f, 1f, 1f) }
 
         Box(modifier = Modifier.fillMaxSize()) {
             HomeScreen(
@@ -184,7 +183,9 @@ fun ZenoApp(
                 onClearSearch = homeViewModel::clearSearch,
                 onCycleViewMode = homeViewModel::cycleViewMode,
                 onSelectTheme = homeViewModel::setThemeMode,
+                onSelectAccentColor = homeViewModel::setAccentColor,
                 onSelectSort = homeViewModel::setSort,
+                onToggleGroupByDate = homeViewModel::setGroupByDate,
                 onSignInWithGoogle = {
                     val activity = context.findActivity()
                     if (activity != null) {
@@ -211,18 +212,27 @@ fun ZenoApp(
                 onImportJson = {
                     importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 },
+                onRestoreFromTrash = homeViewModel::restoreFromTrash,
+                onPermanentlyDeleteFromTrash = homeViewModel::permanentlyDeleteFromTrash,
+                onEmptyTrash = homeViewModel::emptyTrash,
             )
 
             AnimatedVisibility(
                 visible = isEditorVisible,
                 enter = slideInVertically(
-                    animationSpec = tween(durationMillis = 260, easing = enterEasing),
-                    initialOffsetY = { (it * 0.08f).toInt() },
-                ) + fadeIn(tween(durationMillis = 220, easing = enterEasing)),
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
+                    initialOffsetY = { (it * 0.06f).toInt() },
+                ) + scaleIn(
+                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
+                    initialScale = 0.97f,
+                ) + fadeIn(ZenoMotion.glideTween(340)),
                 exit = slideOutVertically(
-                    animationSpec = tween(durationMillis = 180, easing = exitEasing),
-                    targetOffsetY = { (it * 0.08f).toInt() },
-                ) + fadeOut(tween(durationMillis = 160, easing = exitEasing)),
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
+                    targetOffsetY = { (it * 0.06f).toInt() },
+                ) + scaleOut(
+                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
+                    targetScale = 0.98f,
+                ) + fadeOut(ZenoMotion.glideExitTween(240)),
             ) {
                 NoteEditorScreen(
                     uiState = editorState,

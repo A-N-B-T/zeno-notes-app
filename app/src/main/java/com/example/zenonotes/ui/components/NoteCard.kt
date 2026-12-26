@@ -1,7 +1,8 @@
 package com.example.zenonotes.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -35,11 +36,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +57,7 @@ import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -78,25 +82,52 @@ fun NoteCard(
         value = NoteBackgroundManager.loadCardBitmap(context, note.backgroundUri, thumbnail = true)
     }
     val hasBackground = backgroundBitmap != null
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (hasBackground) 1f else 0f,
+        animationSpec = ZenoMotion.glideTween(360),
+        label = "cardBgAlpha",
+    )
 
     val elevation by animateDpAsState(
         targetValue = when {
-            isDragging -> 14.dp
-            isDark -> 4.dp
-            else -> 2.dp
+            isDragging -> 18.dp
+            isSelected -> 9.dp
+            isDark -> 7.dp
+            else -> 5.dp
         },
-        animationSpec = tween(durationMillis = 150),
+        animationSpec = ZenoMotion.glideTween(320),
         label = "cardElevation",
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = when {
+            isDragging -> 1.025f
+            isSelected -> 0.985f
+            else -> 1f
+        },
+        animationSpec = ZenoMotion.glideTween(320),
+        label = "cardScale",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> colorScheme.primary
+            isDragging -> colorScheme.primary.copy(alpha = 0.70f)
+            else -> colorScheme.outlineVariant.copy(alpha = if (isDark) 0.38f else 0.48f)
+        },
+        animationSpec = ZenoMotion.glideTween(280),
+        label = "cardBorderColor",
     )
 
     val shape = RoundedCornerShape(20.dp)
-    val border = when {
-        isSelected -> BorderStroke(2.dp, colorScheme.primary)
-        isDragging -> BorderStroke(1.5.dp, colorScheme.primary.copy(alpha = 0.65f))
-        else -> BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.45f))
-    }
+    val border = BorderStroke(
+        width = when {
+            isSelected -> 2.dp
+            isDragging -> 1.5.dp
+            else -> 0.5.dp
+        },
+        color = borderColor,
+    )
 
-    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.48f) else Color(0xFF23201D).copy(alpha = 0.12f)
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val isFixedHeight = viewMode == NoteViewMode.GRID || viewMode == NoteViewMode.LIST
 
     val attachments = remember(note.attachmentsJson) { NoteAttachmentCodec.decode(note.attachmentsJson) }
@@ -140,6 +171,10 @@ fun NoteCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = cardScale
+                scaleY = cardScale
+            }
             .shadow(
                 elevation = elevation,
                 shape = shape,
@@ -156,36 +191,42 @@ fun NoteCard(
                 .clickable(onClick = onClick),
         ) {
             if (backgroundBitmap != null) {
-                Image(
-                    bitmap = backgroundBitmap!!,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
-                val scrimBrush = remember(isDark) {
-                    if (isDark) {
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color(0xFF161514).copy(alpha = 0.60f),
-                                0.55f to Color(0xFF161514).copy(alpha = 0.52f),
-                                1.0f to Color(0xFF161514).copy(alpha = 0.72f),
-                            ),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color(0xFFF6F4EE).copy(alpha = 0.70f),
-                                0.55f to Color(0xFFF6F4EE).copy(alpha = 0.62f),
-                                1.0f to Color(0xFFF6F4EE).copy(alpha = 0.78f),
-                            ),
-                        )
-                    }
-                }
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(scrimBrush),
-                )
+                        .alpha(bgAlpha),
+                ) {
+                    Image(
+                        bitmap = backgroundBitmap!!,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                    val scrimBrush = remember(isDark) {
+                        if (isDark) {
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xFF161514).copy(alpha = 0.60f),
+                                    0.55f to Color(0xFF161514).copy(alpha = 0.52f),
+                                    1.0f to Color(0xFF161514).copy(alpha = 0.72f),
+                                ),
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color(0xFFF6F4EE).copy(alpha = 0.70f),
+                                    0.55f to Color(0xFFF6F4EE).copy(alpha = 0.62f),
+                                    1.0f to Color(0xFFF6F4EE).copy(alpha = 0.78f),
+                                ),
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(scrimBrush),
+                    )
+                }
             }
 
             Column(
@@ -305,8 +346,8 @@ fun NoteCard(
                     ) {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = isSelected,
-                            enter = fadeIn(tween(120)),
-                            exit = fadeOut(tween(100)),
+                            enter = fadeIn(ZenoMotion.glideTween(240)),
+                            exit = fadeOut(ZenoMotion.glideExitTween(180)),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,

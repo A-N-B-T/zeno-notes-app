@@ -1,46 +1,64 @@
 package com.example.zenonotes.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,28 +78,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import coil3.compose.SubcomposeAsyncImage
 import com.example.zenonotes.R
 import com.example.zenonotes.data.auth.AuthUser
+import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.data.sync.SyncUiState
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.theme.ZenoAccentPresets
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
 import kotlinx.coroutines.delay
 
@@ -91,12 +117,20 @@ fun UserAvatarCircle(
     modifier: Modifier = Modifier,
     borderWidth: Dp = 1.dp,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val borderColor = colorScheme.outlineVariant.copy(alpha = 0.55f)
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF23201D).copy(alpha = 0.18f)
 
     Box(
         modifier = modifier
             .size(size)
+            .shadow(
+                elevation = 5.dp,
+                shape = CircleShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            )
             .clip(CircleShape)
             .background(colorScheme.secondaryContainer)
             .border(borderWidth, borderColor, CircleShape),
@@ -139,39 +173,66 @@ private fun AvatarInitialsText(initials: String) {
     }
 }
 
+/**
+ * Buttery-smooth gliding Home Settings Bubble Menu overlay anchored beneath the top-right avatar/menu button.
+ * Matches the compact collapsible accordion layout: Account card -> Sync -> Sort by -> Theme (+ Color theme) ->
+ * Import / Export -> Trash (with count badge).
+ */
 @Composable
-fun SettingsBubbleMenu(
+fun SettingsBubbleMenuOverlay(
     expanded: Boolean,
     authUser: AuthUser?,
     isSigningIn: Boolean,
     syncState: SyncUiState,
     sortMode: NoteSortMode,
     sortAscending: Boolean,
+    groupByDate: Boolean,
     themeMode: ThemeMode,
+    accentColorArgb: Long?,
+    trashedCount: Int,
     onDismiss: () -> Unit,
     onSignInWithGoogle: () -> Unit,
     onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onSelectSort: (NoteSortMode, Boolean) -> Unit,
+    onToggleGroupByDate: (Boolean) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectAccentColor: (Long?) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
-    anchorOffset: IntOffset = IntOffset(0, 0),
+    onOpenTrash: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    if (!expanded) return
-
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val surfaceColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
-    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.16f)
-    val shape = RoundedCornerShape(16.dp)
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.62f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val dividerColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.45f)
+    val shape = RoundedCornerShape(22.dp)
     val scrollState = rememberScrollState()
 
-    var syncAccordionExpanded by remember { mutableStateOf(true) }
+    var syncExpanded by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
+    var themeExpanded by remember { mutableStateOf(false) }
+    var importExportExpanded by remember { mutableStateOf(false) }
+    var showCustomAccentPicker by remember { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    // Reset accordions cleanly each time menu closes so reopening starts sleek & compact
+    LaunchedEffect(expanded) {
+        if (!expanded) {
+            delay(240L)
+            syncExpanded = false
+            sortExpanded = false
+            themeExpanded = false
+            importExportExpanded = false
+            showCustomAccentPicker = false
+        }
+    }
+
     LaunchedEffect(expanded, syncState.lastSyncedAt) {
+        if (!expanded) return@LaunchedEffect
         nowMillis = System.currentTimeMillis()
         while (true) {
             delay(30_000L)
@@ -179,219 +240,779 @@ fun SettingsBubbleMenu(
         }
     }
 
-    Popup(
-        alignment = Alignment.TopEnd,
-        offset = anchorOffset,
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        Surface(
-            modifier = Modifier
-                .width(280.dp)
-                .heightIn(max = 640.dp)
-                .shadow(
-                    elevation = 14.dp,
-                    shape = shape,
-                    ambientColor = shadowColor,
-                    spotColor = shadowColor,
-                ),
-            shape = shape,
-            color = surfaceColor,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    Box(modifier = modifier.fillMaxSize()) {
+        // Subtle breathing dim backdrop for depth when menu is open
+        AnimatedVisibility(
+            visible = expanded,
+            enter = fadeIn(ZenoMotion.glideTween(280)),
+            exit = fadeOut(ZenoMotion.glideExitTween(220)),
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .verticalScroll(scrollState)
-                    .padding(14.dp),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = scaleIn(
+                initialScale = 0.90f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+            ) + slideInVertically(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialOffsetY = { -it / 16 },
+            ) + fadeIn(ZenoMotion.glideTween(280)),
+            exit = scaleOut(
+                targetScale = 0.94f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+            ) + fadeOut(ZenoMotion.glideExitTween(210)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 60.dp, end = 16.dp),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .width(292.dp)
+                    .heightIn(max = 650.dp)
+                    .shadow(
+                        elevation = 20.dp,
+                        shape = shape,
+                        ambientColor = shadowColor,
+                        spotColor = shadowColor,
+                    )
+                    .animateContentSize(animationSpec = ZenoMotion.sizeGlideSpec)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                shape = shape,
+                color = surfaceColor,
+                border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.48f)),
             ) {
-                // 1. Top Account Header Row
-                AccountHeaderRow(
-                    authUser = authUser,
-                    isSigningIn = isSigningIn,
-                    isDark = isDark,
-                    onSignInWithGoogle = onSignInWithGoogle,
-                    onSignOut = onSignOut,
-                )
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    // 1. Account Card at top
+                    AccountHeaderRow(
+                        authUser = authUser,
+                        isSigningIn = isSigningIn,
+                        isDark = isDark,
+                        onSignInWithGoogle = onSignInWithGoogle,
+                        onSignOut = onSignOut,
+                    )
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
 
-                // 2. Animated Sync Accordion directly below Account row
-                SyncAccordionSection(
-                    expanded = syncAccordionExpanded,
-                    isSignedIn = authUser != null,
-                    syncState = syncState,
-                    nowMillis = nowMillis,
-                    onToggleExpand = { syncAccordionExpanded = !syncAccordionExpanded },
-                    onSyncNow = {
-                        if (authUser == null) {
-                            onSignInWithGoogle()
-                        } else {
-                            onSyncNow()
+                    // 2. Sync accordion
+                    MenuAccordionHeader(
+                        icon = Icons.Rounded.Sync,
+                        label = "Sync",
+                        expanded = syncExpanded,
+                        onClick = { syncExpanded = !syncExpanded },
+                    )
+
+                    AnimatedVisibility(
+                        visible = syncExpanded,
+                        enter = expandVertically(animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(animationSpec = ZenoMotion.glideExitTween(260)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
+                    ) {
+                        SyncAccordionContent(
+                            isSignedIn = authUser != null,
+                            syncState = syncState,
+                            nowMillis = nowMillis,
+                            onSyncNow = {
+                                if (authUser == null) onSignInWithGoogle() else onSyncNow()
+                            },
+                            onToggleAutoSync = onToggleAutoSync,
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = dividerColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                    )
+
+                    // 3. Sort by accordion
+                    MenuAccordionHeader(
+                        icon = Icons.AutoMirrored.Rounded.Sort,
+                        label = "Sort by",
+                        expanded = sortExpanded,
+                        onClick = { sortExpanded = !sortExpanded },
+                    )
+
+                    AnimatedVisibility(
+                        visible = sortExpanded,
+                        enter = expandVertically(animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(animationSpec = ZenoMotion.glideExitTween(260)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
+                    ) {
+                        SortAccordionContent(
+                            sortMode = sortMode,
+                            sortAscending = sortAscending,
+                            groupByDate = groupByDate,
+                            dividerColor = dividerColor,
+                            onSelectSort = onSelectSort,
+                            onToggleGroupByDate = onToggleGroupByDate,
+                        )
+                    }
+
+                    // 4. Theme accordion
+                    MenuAccordionHeader(
+                        icon = Icons.Outlined.Palette,
+                        label = "Theme",
+                        expanded = themeExpanded,
+                        onClick = {
+                            themeExpanded = !themeExpanded
+                            if (!themeExpanded) showCustomAccentPicker = false
+                        },
+                    )
+
+                    AnimatedVisibility(
+                        visible = themeExpanded,
+                        enter = expandVertically(animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(animationSpec = ZenoMotion.glideExitTween(260)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
+                    ) {
+                        ThemeAccordionContent(
+                            isDark = isDark,
+                            themeMode = themeMode,
+                            accentColorArgb = accentColorArgb,
+                            showCustomPicker = showCustomAccentPicker,
+                            dividerColor = dividerColor,
+                            onSelectTheme = onSelectTheme,
+                            onSelectAccentColor = onSelectAccentColor,
+                            onToggleCustomPicker = { showCustomAccentPicker = !showCustomAccentPicker },
+                        )
+                    }
+
+                    // 5. Import / Export accordion
+                    MenuAccordionHeader(
+                        icon = Icons.Rounded.SwapVert,
+                        label = "Import / Export",
+                        expanded = importExportExpanded,
+                        onClick = { importExportExpanded = !importExportExpanded },
+                    )
+
+                    AnimatedVisibility(
+                        visible = importExportExpanded,
+                        enter = expandVertically(animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                            fadeIn(ZenoMotion.glideTween(260)),
+                        exit = shrinkVertically(animationSpec = ZenoMotion.glideExitTween(260)) +
+                            fadeOut(ZenoMotion.glideExitTween(180)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            MenuSubActionRow(
+                                icon = Icons.Rounded.FileUpload,
+                                label = "Export all notes",
+                                onClick = {
+                                    onDismiss()
+                                    onExportJson()
+                                },
+                            )
+                            MenuSubActionRow(
+                                icon = Icons.Rounded.FileDownload,
+                                label = "Import notes",
+                                onClick = {
+                                    onDismiss()
+                                    onImportJson()
+                                },
+                            )
                         }
-                    },
-                    onToggleAutoSync = onToggleAutoSync,
-                )
+                    }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-                Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(
+                        color = dividerColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                    )
 
-                // 3. Sort by
-                Text(
-                    text = "Sort by",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-
-                NoteSortMode.entries.forEach { mode ->
-                    val isSelected = sortMode == mode
+                    // 6. Trash row with pill count badge
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelected) colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                                else Color.Transparent,
-                            )
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val nextAsc = if (isSelected && mode != NoteSortMode.MANUAL) {
-                                    !sortAscending
-                                } else {
-                                    mode == NoteSortMode.TITLE
-                                }
-                                onSelectSort(mode, nextAsc)
+                                onDismiss()
+                                onOpenTrash()
                             }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .semantics { contentDescription = "Trash ($trashedCount)" },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-                        )
-                        if (isSelected) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
                             Icon(
-                                imageVector = when {
-                                    mode == NoteSortMode.MANUAL -> Icons.Rounded.Check
-                                    sortAscending -> Icons.Rounded.ArrowUpward
-                                    else -> Icons.Rounded.ArrowDownward
-                                },
-                                contentDescription = if (sortAscending) "Ascending" else "Descending",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Text(
+                                text = "Trash",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = colorScheme.onSurface,
                             )
                         }
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 4. Theme
-                Text(
-                    text = "Theme",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colorScheme.surfaceContainer)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val active = themeMode == mode
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) colorScheme.primary else Color.Transparent)
-                                .clickable { onSelectTheme(mode) }
-                                .padding(vertical = 8.dp),
+                                .clip(CircleShape)
+                                .background(
+                                    if (isDark) colorScheme.surfaceContainerHighest else colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+                                )
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                text = "$trashedCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-                Spacer(modifier = Modifier.height(10.dp))
+@Composable
+private fun MenuAccordionHeader(
+    icon: ImageVector,
+    label: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION),
+        label = "accordionChevron_$label",
+    )
 
-                // 5. Local backup
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 11.dp)
+            .semantics { contentDescription = "Toggle $label section" },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colorScheme.onSurface,
+            )
+        }
+
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = if (expanded) "Collapse $label" else "Expand $label",
+            tint = colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(19.dp)
+                .graphicsLayer { rotationZ = chevronRotation },
+        )
+    }
+}
+
+@Composable
+private fun SyncAccordionContent(
+    isSignedIn: Boolean,
+    syncState: SyncUiState,
+    nowMillis: Long,
+    onSyncNow: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val lastSyncedSubtitle = when {
+        syncState.isSyncing -> "Syncing changes..."
+        !isSignedIn -> "Sign in to sync"
+        syncState.lastError != null -> "Sync failed · Tap to retry"
+        syncState.lastSyncedAt > 0L ->
+            "Last synced: ${NoteFormatters.formatRelativeTime(syncState.lastSyncedAt, nowMillis)}"
+        else -> "Last synced: Just now"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        // Sync now row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = !syncState.isSyncing, onClick = onSyncNow)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (syncState.isSyncing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(17.dp),
+                    strokeWidth = 2.dp,
+                    color = colorScheme.primary,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Sync,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    text = "Local backup",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    text = "Sync now",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isSignedIn) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = lastSyncedSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncState.lastError != null && isSignedIn) {
+                        colorScheme.error
+                    } else {
+                        colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Auto sync toggle row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onToggleAutoSync(!syncState.autoSyncEnabled) }
+                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudQueue,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Auto sync",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurface,
+                )
+            }
+
+            Switch(
+                checked = syncState.autoSyncEnabled,
+                onCheckedChange = onToggleAutoSync,
+                modifier = Modifier
+                    .scale(0.82f)
+                    .semantics { contentDescription = "Auto sync" },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colorScheme.onPrimary,
+                    checkedTrackColor = colorScheme.primary,
+                    checkedBorderColor = colorScheme.primary,
+                    uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                    uncheckedTrackColor = colorScheme.surfaceContainerHighest,
+                    uncheckedBorderColor = colorScheme.outlineVariant,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortAccordionContent(
+    sortMode: NoteSortMode,
+    sortAscending: Boolean,
+    groupByDate: Boolean,
+    dividerColor: Color,
+    onSelectSort: (NoteSortMode, Boolean) -> Unit,
+    onToggleGroupByDate: (Boolean) -> Unit,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val colorScheme = MaterialTheme.colorScheme
+    val selectedPillColor = if (isDark) colorScheme.surfaceContainerHighest else colorScheme.surfaceContainerHigh.copy(alpha = 0.80f)
+    val orderedModes = remember {
+        listOf(
+            NoteSortMode.MANUAL,
+            NoteSortMode.CREATED,
+            NoteSortMode.UPDATED,
+            NoteSortMode.TITLE,
+        )
+    }
+    val canGroupByDate = sortMode == NoteSortMode.CREATED || sortMode == NoteSortMode.UPDATED
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        orderedModes.forEach { mode ->
+            val isSelected = sortMode == mode
+            val rowBg by animateColorAsState(
+                targetValue = if (isSelected) selectedPillColor else Color.Transparent,
+                animationSpec = ZenoMotion.glideTween(260),
+                label = "sortRowBg_${mode.key}",
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(rowBg)
+                    .clickable {
+                        val nextAsc = if (isSelected && mode != NoteSortMode.MANUAL) {
+                            !sortAscending
+                        } else {
+                            mode == NoteSortMode.TITLE
+                        }
+                        onSelectSort(mode, nextAsc)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = mode.label,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            onDismiss()
-                            onExportJson()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                // Show direction/order icon ONLY for the currently active sort option
+                if (isSelected) {
                     Icon(
-                        imageVector = Icons.Rounded.FileUpload,
-                        contentDescription = null,
+                        imageVector = when {
+                            mode == NoteSortMode.MANUAL -> Icons.Rounded.DragIndicator
+                            sortAscending -> Icons.Rounded.ArrowUpward
+                            else -> Icons.Rounded.ArrowDownward
+                        },
+                        contentDescription = when {
+                            mode == NoteSortMode.MANUAL -> "Custom order"
+                            sortAscending -> "Ascending"
+                            else -> "Descending"
+                        },
                         tint = colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Export JSON backup",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurface,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable {
-                            onDismiss()
-                            onImportJson()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileDownload,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = "Import JSON backup",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurface,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
+
+        HorizontalDivider(
+            color = dividerColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(enabled = canGroupByDate) { onToggleGroupByDate(!groupByDate) }
+                .alpha(if (canGroupByDate) 1f else 0.45f)
+                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Group by date",
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurfaceVariant,
+            )
+            Switch(
+                checked = groupByDate && canGroupByDate,
+                onCheckedChange = { if (canGroupByDate) onToggleGroupByDate(it) },
+                enabled = canGroupByDate,
+                modifier = Modifier
+                    .scale(0.82f)
+                    .semantics { contentDescription = "Group by date" },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colorScheme.onPrimary,
+                    checkedTrackColor = colorScheme.primary,
+                    checkedBorderColor = colorScheme.primary,
+                    uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                    uncheckedTrackColor = colorScheme.surfaceContainerHighest,
+                    uncheckedBorderColor = colorScheme.outlineVariant,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThemeAccordionContent(
+    isDark: Boolean,
+    themeMode: ThemeMode,
+    accentColorArgb: Long?,
+    showCustomPicker: Boolean,
+    dividerColor: Color,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onSelectAccentColor: (Long?) -> Unit,
+    onToggleCustomPicker: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val selectedPillColor = if (isDark) colorScheme.surfaceContainerHighest else colorScheme.surfaceContainerHigh.copy(alpha = 0.80f)
+    val themeOptions = remember {
+        listOf(
+            Triple(ThemeMode.SYSTEM, Icons.Rounded.Contrast, "System"),
+            Triple(ThemeMode.LIGHT, Icons.Outlined.LightMode, "Light"),
+            Triple(ThemeMode.DARK, Icons.Outlined.DarkMode, "Dark"),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        themeOptions.forEach { (mode, icon, label) ->
+            val isSelected = themeMode == mode
+            val rowBg by animateColorAsState(
+                targetValue = if (isSelected) selectedPillColor else Color.Transparent,
+                animationSpec = ZenoMotion.glideTween(260),
+                label = "themeRowBg_${mode.key}",
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(rowBg)
+                    .clickable { onSelectTheme(mode) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                        ),
+                        color = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected theme",
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            color = dividerColor,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+
+        Text(
+            text = "Color theme",
+            style = MaterialTheme.typography.labelMedium,
+            color = colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        val isCustomColor = accentColorArgb != null && ZenoAccentPresets.none { it.argb == accentColorArgb }
+        val rainbowBrush = remember {
+            Brush.sweepGradient(
+                listOf(
+                    Color(0xFFFF5E5E),
+                    Color(0xFFFFC247),
+                    Color(0xFF5BD47A),
+                    Color(0xFF47B5FF),
+                    Color(0xFF9F6BFF),
+                    Color(0xFFFF5EAB),
+                    Color(0xFFFF5E5E),
+                ),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ZenoAccentPresets.forEach { preset ->
+                val isSelected = accentColorArgb == preset.argb
+                val checkTint = if (preset.swatchColor.luminance() > 0.50f) Color(0xFF1C1B19) else Color(0xFFFAF9F4)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(1.5.dp, colorScheme.onSurface.copy(alpha = 0.72f), CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(if (isSelected) 2.5.dp else 0.dp)
+                        .clip(CircleShape)
+                        .background(preset.swatchColor)
+                        .clickable { onSelectAccentColor(preset.argb) }
+                        .semantics { contentDescription = "Color theme ${preset.name}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = checkTint,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
+
+            // Custom rainbow spectrum accent trigger
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .then(
+                        if (isCustomColor || showCustomPicker) {
+                            Modifier.border(1.5.dp, colorScheme.onSurface.copy(alpha = 0.72f), CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(if (isCustomColor || showCustomPicker) 2.5.dp else 0.dp)
+                    .clip(CircleShape)
+                    .background(rainbowBrush)
+                    .clickable(onClick = onToggleCustomPicker)
+                    .semantics { contentDescription = "Custom color theme" },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isCustomColor) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showCustomPicker,
+            enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                fadeIn(ZenoMotion.glideTween(260)),
+            exit = shrinkVertically(ZenoMotion.glideExitTween(250)) +
+                fadeOut(ZenoMotion.glideExitTween(180)),
+        ) {
+            Box(modifier = Modifier.padding(top = 10.dp)) {
+                SwatchesSpectrumColorPicker(
+                    selectedColor = accentColorArgb?.let { Color(it.toInt()) } ?: colorScheme.primary,
+                    isDark = isDark,
+                    title = "Accent color",
+                    showResetOption = true,
+                    onColorSelected = { chosen ->
+                        onSelectAccentColor(chosen.toArgb().toLong() and 0xFFFFFFFFL)
+                    },
+                    onResetColor = {
+                        onSelectAccentColor(null)
+                        onToggleCustomPicker()
+                    },
+                    onDismiss = onToggleCustomPicker,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuSubActionRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -406,64 +1027,69 @@ private fun AccountHeaderRow(
     val colorScheme = MaterialTheme.colorScheme
 
     if (authUser != null) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colorScheme.surfaceContainer.copy(alpha = 0.6f))
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.72f else 0.78f),
+            border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            UserAvatarCircle(
-                user = authUser,
-                size = 38.dp,
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = authUser.resolvedName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                UserAvatarCircle(
+                    user = authUser,
+                    size = 40.dp,
                 )
-                if (!authUser.email.isNullOrBlank()) {
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     Text(
-                        text = authUser.email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
+                        text = authUser.resolvedName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!authUser.email.isNullOrBlank()) {
+                        Text(
+                            text = authUser.email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onSignOut)
-                    .semantics { contentDescription = "Sign out" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSignOut)
+                        .semantics { contentDescription = "Sign out" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     } else {
         Surface(
             onClick = { if (!isSigningIn) onSignInWithGoogle() },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             color = colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+            border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { contentDescription = "Sign in with Google" },
@@ -471,13 +1097,13 @@ private fun AccountHeaderRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(
                             if (isDark) colorScheme.surfaceContainerHighest
@@ -525,214 +1151,224 @@ private fun AccountHeaderRow(
     }
 }
 
+/**
+ * Full-screen gliding Trash overlay for reviewing, restoring, or permanently deleting trashed notes.
+ */
 @Composable
-private fun SyncAccordionSection(
-    expanded: Boolean,
-    isSignedIn: Boolean,
-    syncState: SyncUiState,
-    nowMillis: Long,
-    onToggleExpand: () -> Unit,
-    onSyncNow: () -> Unit,
-    onToggleAutoSync: (Boolean) -> Unit,
+fun TrashOverlay(
+    visible: Boolean,
+    trashedNotes: List<NoteEntity>,
+    onClose: () -> Unit,
+    onRestoreNote: (NoteEntity) -> Unit,
+    onPermanentlyDeleteNote: (String) -> Unit,
+    onEmptyTrash: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "syncChevronRotation",
-    )
+    val cardShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.10f)
 
-    val statusHint = when {
-        syncState.isSyncing -> "Syncing"
-        !isSignedIn -> "Offline"
-        syncState.lastError != null -> "Error"
-        syncState.autoSyncEnabled -> "Auto"
-        else -> "Manual"
-    }
-
-    val headerIcon = when {
-        syncState.isSyncing -> Icons.Rounded.CloudSync
-        !isSignedIn -> Icons.Rounded.CloudOff
-        syncState.lastSyncedAt > 0L -> Icons.Rounded.CloudDone
-        else -> Icons.Rounded.CloudQueue
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(
+            animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
+            initialOffsetY = { (it * 0.08f).toInt() },
+        ) + fadeIn(ZenoMotion.glideTween(320)),
+        exit = slideOutVertically(
+            animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
+            targetOffsetY = { (it * 0.08f).toInt() },
+        ) + fadeOut(ZenoMotion.glideExitTween(220)),
+        modifier = modifier.fillMaxSize(),
+    ) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onToggleExpand)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-                .semantics { contentDescription = "Toggle Sync section" },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .fillMaxSize()
+                .background(colorScheme.surface)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = headerIcon,
-                    contentDescription = null,
-                    tint = if (isSignedIn) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = "Sync",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colorScheme.onSurface,
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = statusHint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (syncState.lastError != null && isSignedIn) {
-                        colorScheme.error
-                    } else {
-                        colorScheme.onSurfaceVariant
-                    },
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse Sync" else "Expand Sync",
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .graphicsLayer { rotationZ = chevronRotation },
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-            ) + fadeIn(animationSpec = tween(durationMillis = 160)),
-            exit = shrinkVertically(
-                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing),
-            ) + fadeOut(animationSpec = tween(durationMillis = 130)),
-        ) {
-            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colorScheme.surfaceContainer.copy(alpha = 0.65f))
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Sync now row + Last synced subtitle
-                val lastSyncedSubtitle = when {
-                    syncState.isSyncing -> "Syncing changes..."
-                    !isSignedIn -> "Sign in to sync"
-                    syncState.lastError != null -> "Sync failed - Tap to retry"
-                    syncState.lastSyncedAt > 0L ->
-                        "Last synced: ${NoteFormatters.formatRelativeTime(syncState.lastSyncedAt, nowMillis)}"
-                    else -> "Not synced yet"
-                }
-
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable(enabled = !syncState.isSyncing, onClick = onSyncNow)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (syncState.isSyncing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colorScheme.primary,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            tint = if (isSignedIn) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    Surface(
+                        onClick = onClose,
+                        shape = CircleShape,
+                        color = colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .shadow(
+                                elevation = 4.dp,
+                                shape = CircleShape,
+                                ambientColor = cardShadow,
+                                spotColor = cardShadow,
+                            )
+                            .semantics { contentDescription = "Close trash" },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = null,
+                                tint = colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
+                    Column {
                         Text(
-                            text = "Sync now",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (isSignedIn) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = lastSyncedSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (syncState.lastError != null && isSignedIn) {
-                                colorScheme.error
-                            } else {
-                                colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    color = colorScheme.outlineVariant.copy(alpha = 0.25f),
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-
-                // Auto sync toggle row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { onToggleAutoSync(!syncState.autoSyncEnabled) }
-                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
-                    ) {
-                        Text(
-                            text = "Auto sync",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Trash",
+                            style = MaterialTheme.typography.headlineMedium,
                             color = colorScheme.onSurface,
                         )
                         Text(
-                            text = "Keep notes updated",
+                            text = if (trashedNotes.size == 1) "1 deleted note" else "${trashedNotes.size} deleted notes",
                             style = MaterialTheme.typography.labelSmall,
                             color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                if (trashedNotes.isNotEmpty()) {
+                    TextButton(onClick = onEmptyTrash) {
+                        Text(
+                            text = "Empty",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colorScheme.error,
+                        )
+                    }
+                }
+            }
 
-                    Switch(
-                        checked = syncState.autoSyncEnabled,
-                        onCheckedChange = onToggleAutoSync,
-                        modifier = Modifier
-                            .scale(0.82f)
-                            .semantics { contentDescription = "Auto sync" },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = colorScheme.onPrimary,
-                            checkedTrackColor = colorScheme.primary,
-                            checkedBorderColor = colorScheme.primary,
-                            uncheckedThumbColor = colorScheme.onSurfaceVariant,
-                            uncheckedTrackColor = colorScheme.surfaceContainerHighest,
-                            uncheckedBorderColor = colorScheme.outlineVariant,
-                        ),
-                    )
+            if (trashedNotes.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = colorScheme.outline,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = "Trash is empty",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Deleted notes appear here so you can restore them anytime.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(trashedNotes, key = { it.id }) { note ->
+                        val cardShape = RoundedCornerShape(18.dp)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem(placementSpec = ZenoMotion.cardPlacementSpec)
+                                .shadow(
+                                    elevation = 5.dp,
+                                    shape = cardShape,
+                                    ambientColor = cardShadow,
+                                    spotColor = cardShadow,
+                                ),
+                            shape = cardShape,
+                            color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = note.title.ifBlank { "Untitled note" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (note.content.isNotBlank()) {
+                                        Text(
+                                            text = note.content,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Text(
+                                        text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.outline,
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary.copy(alpha = 0.14f))
+                                            .clickable { onRestoreNote(note) }
+                                            .semantics { contentDescription = "Restore note" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.RestoreFromTrash,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.error.copy(alpha = 0.12f))
+                                            .clickable { onPermanentlyDeleteNote(note.id) }
+                                            .semantics { contentDescription = "Delete permanently" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteForever,
+                                            contentDescription = null,
+                                            tint = colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

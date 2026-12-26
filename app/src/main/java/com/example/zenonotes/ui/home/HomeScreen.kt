@@ -12,6 +12,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -116,12 +118,15 @@ import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.ui.components.NoteCard
 import com.example.zenonotes.ui.components.ScrollEdgeFade
-import com.example.zenonotes.ui.components.SettingsBubbleMenu
+import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
+import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
+import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -136,7 +141,9 @@ fun HomeScreen(
     onClearSearch: () -> Unit,
     onCycleViewMode: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
+    onSelectAccentColor: (Long?) -> Unit,
     onSelectSort: (NoteSortMode, Boolean) -> Unit,
+    onToggleGroupByDate: (Boolean) -> Unit,
     onSignInWithGoogle: () -> Unit,
     onSignOut: () -> Unit,
     onSyncNow: () -> Unit,
@@ -151,6 +158,9 @@ fun HomeScreen(
     onPersistReorder: (List<NoteEntity>, List<NoteEntity>) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
+    onRestoreFromTrash: (NoteEntity) -> Unit,
+    onPermanentlyDeleteFromTrash: (String) -> Unit,
+    onEmptyTrash: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -160,11 +170,13 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
 
     var menuExpanded by remember { mutableStateOf(false) }
+    var showTrashOverlay by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    // Layered BackHandler: close menu -> clear selection -> clear search
-    BackHandler(enabled = menuExpanded || uiState.isSelectionMode || uiState.searchQuery.isNotEmpty()) {
+    // Layered BackHandler: close trash -> close menu -> clear selection -> clear search
+    BackHandler(enabled = showTrashOverlay || menuExpanded || uiState.isSelectionMode || uiState.searchQuery.isNotEmpty()) {
         when {
+            showTrashOverlay -> showTrashOverlay = false
             menuExpanded -> menuExpanded = false
             uiState.isSelectionMode -> onClearSelection()
             uiState.searchQuery.isNotEmpty() -> {
@@ -463,12 +475,10 @@ fun HomeScreen(
                         }
                     },
             ) {
-                val calmPlacementSpec = remember {
-                    spring<IntOffset>(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
-                    )
-                }
+                val calmPlacementSpec = remember { ZenoMotion.cardPlacementSpec }
+                val shouldGroupByDate = uiState.preferences.groupByDate &&
+                    (uiState.preferences.sortMode == NoteSortMode.CREATED || uiState.preferences.sortMode == NoteSortMode.UPDATED) &&
+                    activeDragId == null
 
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Fixed(columns),
@@ -549,70 +559,116 @@ fun HomeScreen(
                     }
 
                     if (displayedRegular.isNotEmpty()) {
-                        if (displayedPinned.isNotEmpty()) {
-                            item(
-                                key = "section_header_notes",
-                                span = StaggeredGridItemSpan.FullLine,
-                            ) {
-                                SectionHeader(
-                                    label = "Notes",
-                                    showPinIcon = false,
-                                    modifier = Modifier.padding(top = 8.dp),
+                        if (shouldGroupByDate) {
+                            val groupedRegular = displayedRegular.groupBy { note ->
+                                val ts = if (uiState.preferences.sortMode == NoteSortMode.CREATED) note.createdAt else note.updatedAt
+                                formatDateGroupBucket(ts)
+                            }
+                            groupedRegular.forEach { (bucketLabel, bucketNotes) ->
+                                item(
+                                    key = "date_bucket_$bucketLabel",
+                                    span = StaggeredGridItemSpan.FullLine,
+                                ) {
+                                    SectionHeader(
+                                        label = bucketLabel,
+                                        showPinIcon = false,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                }
+
+                                items(
+                                    items = bucketNotes,
+                                    key = { it.id },
+                                ) { note ->
+                                    SwipeToDeleteNoteCard(
+                                        note = note,
+                                        viewMode = uiState.preferences.viewMode,
+                                        isSelected = note.id in uiState.selectedNoteIds,
+                                        isDragging = false,
+                                        swipeEnabled = !uiState.isSelectionMode && activeDragId == null,
+                                        restoreGeneration = uiState.restoreGeneration,
+                                        onClick = {
+                                            if (uiState.isSelectionMode) {
+                                                onToggleSelection(note.id)
+                                            } else {
+                                                onNoteClick(note.id)
+                                            }
+                                        },
+                                        onSwipeDelete = { onSwipeDeleteNote(note) },
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = ZenoMotion.glideTween(280),
+                                            fadeOutSpec = ZenoMotion.glideExitTween(220),
+                                            placementSpec = calmPlacementSpec,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else {
+                            if (displayedPinned.isNotEmpty()) {
+                                item(
+                                    key = "section_header_notes",
+                                    span = StaggeredGridItemSpan.FullLine,
+                                ) {
+                                    SectionHeader(
+                                        label = "Notes",
+                                        showPinIcon = false,
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                }
+                            }
+
+                            items(
+                                items = displayedRegular,
+                                key = { it.id },
+                            ) { note ->
+                                val isDragging = activeDragId == note.id
+                                val currentRect = if (isDragging) {
+                                    gridState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == note.id }
+                                        ?.toSlotRect()
+                                } else {
+                                    null
+                                }
+                                val translation = if (isDragging && currentRect != null) {
+                                    (dragInitialCenter + dragTotalDelta) - currentRect.center
+                                } else {
+                                    Offset.Zero
+                                }
+
+                                SwipeToDeleteNoteCard(
+                                    note = note,
+                                    viewMode = uiState.preferences.viewMode,
+                                    isSelected = note.id in uiState.selectedNoteIds,
+                                    isDragging = isDragging,
+                                    swipeEnabled = !uiState.isSelectionMode && activeDragId == null,
+                                    restoreGeneration = uiState.restoreGeneration,
+                                    onClick = {
+                                        if (uiState.isSelectionMode) {
+                                            onToggleSelection(note.id)
+                                        } else {
+                                            onNoteClick(note.id)
+                                        }
+                                    },
+                                    onSwipeDelete = { onSwipeDeleteNote(note) },
+                                    modifier = Modifier
+                                        .then(
+                                            if (!isDragging) {
+                                                Modifier.animateItem(
+                                                    fadeInSpec = null,
+                                                    fadeOutSpec = null,
+                                                    placementSpec = calmPlacementSpec,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .zIndex(if (isDragging) 12f else 0f)
+                                        .graphicsLayer {
+                                            translationX = translation.x
+                                            translationY = translation.y
+                                        },
                                 )
                             }
-                        }
-
-                        items(
-                            items = displayedRegular,
-                            key = { it.id },
-                        ) { note ->
-                            val isDragging = activeDragId == note.id
-                            val currentRect = if (isDragging) {
-                                gridState.layoutInfo.visibleItemsInfo
-                                    .firstOrNull { it.key == note.id }
-                                    ?.toSlotRect()
-                            } else {
-                                null
-                            }
-                            val translation = if (isDragging && currentRect != null) {
-                                (dragInitialCenter + dragTotalDelta) - currentRect.center
-                            } else {
-                                Offset.Zero
-                            }
-
-                            SwipeToDeleteNoteCard(
-                                note = note,
-                                viewMode = uiState.preferences.viewMode,
-                                isSelected = note.id in uiState.selectedNoteIds,
-                                isDragging = isDragging,
-                                swipeEnabled = !uiState.isSelectionMode && activeDragId == null,
-                                restoreGeneration = uiState.restoreGeneration,
-                                onClick = {
-                                    if (uiState.isSelectionMode) {
-                                        onToggleSelection(note.id)
-                                    } else {
-                                        onNoteClick(note.id)
-                                    }
-                                },
-                                onSwipeDelete = { onSwipeDeleteNote(note) },
-                                modifier = Modifier
-                                    .then(
-                                        if (!isDragging) {
-                                            Modifier.animateItem(
-                                                fadeInSpec = null,
-                                                fadeOutSpec = null,
-                                                placementSpec = calmPlacementSpec,
-                                            )
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .zIndex(if (isDragging) 12f else 0f)
-                                    .graphicsLayer {
-                                        translationX = translation.x
-                                        translationY = translation.y
-                                    },
-                            )
                         }
                     }
                 }
@@ -630,7 +686,10 @@ fun HomeScreen(
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
+                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
+                },
                 label = "topBarTransition",
             ) { selectionMode ->
                 if (selectionMode) {
@@ -645,32 +704,10 @@ fun HomeScreen(
                         viewMode = uiState.preferences.viewMode,
                         authUser = uiState.authUser,
                         onCycleViewMode = onCycleViewMode,
-                        onOpenMenu = { menuExpanded = true },
+                        onOpenMenu = { menuExpanded = !menuExpanded },
                     )
                 }
             }
-
-            // Anchored top-right bubble menu
-            val popupOffsetY = with(density) { 52.dp.roundToPx() }
-            SettingsBubbleMenu(
-                expanded = menuExpanded,
-                authUser = uiState.authUser,
-                isSigningIn = uiState.isSigningIn,
-                syncState = uiState.syncState,
-                sortMode = uiState.preferences.sortMode,
-                sortAscending = uiState.preferences.sortAscending,
-                themeMode = uiState.preferences.themeMode,
-                onDismiss = { menuExpanded = false },
-                onSignInWithGoogle = onSignInWithGoogle,
-                onSignOut = onSignOut,
-                onSyncNow = onSyncNow,
-                onToggleAutoSync = onToggleAutoSync,
-                onSelectSort = onSelectSort,
-                onSelectTheme = onSelectTheme,
-                onExportJson = onExportJson,
-                onImportJson = onImportJson,
-                anchorOffset = IntOffset(0, popupOffsetY),
-            )
         }
 
         // Translucent bottom fading background + floating bottom dock
@@ -685,7 +722,10 @@ fun HomeScreen(
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                transitionSpec = {
+                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
+                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
+                },
                 label = "bottomDockTransition",
             ) { selectionMode ->
                 if (selectionMode) {
@@ -715,13 +755,13 @@ fun HomeScreen(
         AnimatedVisibility(
             visible = uiState.pendingUndo != null,
             enter = slideInVertically(
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                animationSpec = ZenoMotion.glideTween(360),
                 initialOffsetY = { it / 2 },
-            ) + fadeIn(tween(durationMillis = 180)),
+            ) + fadeIn(ZenoMotion.glideTween(280)),
             exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                animationSpec = ZenoMotion.glideExitTween(250),
                 targetOffsetY = { it / 2 },
-            ) + fadeOut(tween(durationMillis = 150)),
+            ) + fadeOut(ZenoMotion.glideExitTween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
@@ -741,6 +781,44 @@ fun HomeScreen(
                 )
             }
         }
+
+        // Gliding top-right Settings Bubble Menu overlay
+        SettingsBubbleMenuOverlay(
+            expanded = menuExpanded,
+            authUser = uiState.authUser,
+            isSigningIn = uiState.isSigningIn,
+            syncState = uiState.syncState,
+            sortMode = uiState.preferences.sortMode,
+            sortAscending = uiState.preferences.sortAscending,
+            groupByDate = uiState.preferences.groupByDate,
+            themeMode = uiState.preferences.themeMode,
+            accentColorArgb = uiState.preferences.accentColorArgb,
+            trashedCount = uiState.trashedCount,
+            onDismiss = { menuExpanded = false },
+            onSignInWithGoogle = onSignInWithGoogle,
+            onSignOut = onSignOut,
+            onSyncNow = onSyncNow,
+            onToggleAutoSync = onToggleAutoSync,
+            onSelectSort = onSelectSort,
+            onToggleGroupByDate = onToggleGroupByDate,
+            onSelectTheme = onSelectTheme,
+            onSelectAccentColor = onSelectAccentColor,
+            onExportJson = onExportJson,
+            onImportJson = onImportJson,
+            onOpenTrash = { showTrashOverlay = true },
+            modifier = Modifier.zIndex(30f),
+        )
+
+        // Full-screen gliding Trash overlay
+        TrashOverlay(
+            visible = showTrashOverlay,
+            trashedNotes = uiState.trashedNotes,
+            onClose = { showTrashOverlay = false },
+            onRestoreNote = onRestoreFromTrash,
+            onPermanentlyDeleteNote = onPermanentlyDeleteFromTrash,
+            onEmptyTrash = onEmptyTrash,
+            modifier = Modifier.zIndex(40f),
+        )
     }
 
     if (showDeleteConfirm) {
@@ -832,12 +910,21 @@ private fun HomeTopBar(
                 onClick = onCycleViewMode,
                 contentDescription = "Switch view mode (${viewMode.label})",
             ) {
-                Icon(
-                    imageVector = viewIcon,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                AnimatedContent(
+                    targetState = viewIcon,
+                    transitionSpec = {
+                        (fadeIn(ZenoMotion.glideTween(260)) + scaleIn(ZenoMotion.glideTween(260), initialScale = 0.82f)) togetherWith
+                            (fadeOut(ZenoMotion.glideExitTween(180)) + scaleOut(ZenoMotion.glideExitTween(180), targetScale = 0.82f))
+                    },
+                    label = "viewModeIcon",
+                ) { icon ->
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
 
             CircleIconButton(
@@ -949,7 +1036,7 @@ private fun FloatingSearchAndCreateDock(
                 .weight(1f)
                 .height(52.dp)
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = 14.dp,
                     shape = CircleShape,
                     ambientColor = dockShadow,
                     spotColor = dockShadow,
@@ -1020,7 +1107,7 @@ private fun FloatingSearchAndCreateDock(
             modifier = Modifier
                 .size(52.dp)
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = 14.dp,
                     shape = CircleShape,
                     ambientColor = dockShadow,
                     spotColor = dockShadow,
@@ -1158,11 +1245,19 @@ private fun CircleIconButton(
     contentDescription: String,
     content: @Composable () -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
+    val buttonShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.14f)
     Surface(
         onClick = onClick,
         modifier = Modifier
             .size(40.dp)
+            .shadow(
+                elevation = 5.dp,
+                shape = CircleShape,
+                ambientColor = buttonShadow,
+                spotColor = buttonShadow,
+            )
             .semantics { this.contentDescription = contentDescription },
         shape = CircleShape,
         color = colorScheme.surfaceContainer,
@@ -1170,6 +1265,20 @@ private fun CircleIconButton(
         Box(contentAlignment = Alignment.Center) {
             content()
         }
+    }
+}
+
+private fun formatDateGroupBucket(timestampMillis: Long): String {
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = timestampMillis }
+    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    val dayDiff = now.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "Today"
+        sameYear && dayDiff == 1 -> "Yesterday"
+        sameYear && dayDiff in 2..6 -> "This week"
+        sameYear && now.get(Calendar.MONTH) == target.get(Calendar.MONTH) -> "This month"
+        else -> "Earlier"
     }
 }
 

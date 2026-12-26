@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -123,6 +124,7 @@ import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
+import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.NoteAttachmentManager
@@ -181,10 +183,15 @@ fun NoteEditorScreen(
 
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showInsertMenu by remember { mutableStateOf(false) }
+    var showFontSizeMenu by remember { mutableStateOf(false) }
+    var showAlignmentMenu by remember { mutableStateOf(false) }
     var showSketchPad by remember { mutableStateOf(false) }
     var activeToolbarColorPicker by remember { mutableStateOf<ToolbarColorTarget?>(null) }
     var formatState by remember(uiState.noteId) { mutableStateOf(EditorFormatState()) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var rootLeftPx by remember { mutableFloatStateOf(0f) }
+    var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
+    var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
 
     // Find in note state
     var isFindBarOpen by remember { mutableStateOf(false) }
@@ -207,6 +214,8 @@ fun NoteEditorScreen(
     LaunchedEffect(uiState.noteId) {
         showOverflowMenu = false
         showInsertMenu = false
+        showFontSizeMenu = false
+        showAlignmentMenu = false
         showSketchPad = false
         activeToolbarColorPicker = null
         isFindBarOpen = false
@@ -234,7 +243,7 @@ fun NoteEditorScreen(
     val hasActiveBackground = !uiState.backgroundUri.isNullOrBlank() && cardBackgroundBitmap != null
     val backgroundImageAlpha by animateFloatAsState(
         targetValue = if (hasActiveBackground) 1f else 0f,
-        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        animationSpec = ZenoMotion.glideTween(420),
         label = "noteBackgroundAlpha",
     )
 
@@ -424,11 +433,13 @@ fun NoteEditorScreen(
         }
     }
 
-    // Layered BackHandler: sketch pad -> insert popover -> toolbar picker -> overflow -> find bar -> exit
+    // Layered BackHandler: sketch pad -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> exit
     BackHandler {
         when {
             showSketchPad -> showSketchPad = false
             showInsertMenu -> showInsertMenu = false
+            showFontSizeMenu -> showFontSizeMenu = false
+            showAlignmentMenu -> showAlignmentMenu = false
             activeToolbarColorPicker != null -> activeToolbarColorPicker = null
             showOverflowMenu -> showOverflowMenu = false
             isFindBarOpen -> {
@@ -459,7 +470,8 @@ fun NoteEditorScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.surface),
+            .background(colorScheme.surface)
+            .onGloballyPositioned { rootLeftPx = it.positionInRoot().x },
     ) {
         // Layer 1: Subtle softly blurred ambient backdrop behind the rounded note card frame
         AmbientEditorBackdrop(
@@ -524,6 +536,10 @@ fun NoteEditorScreen(
 
                     EditorCircleAction(
                         onClick = {
+                            showInsertMenu = false
+                            showFontSizeMenu = false
+                            showAlignmentMenu = false
+                            activeToolbarColorPicker = null
                             showOverflowMenu = !showOverflowMenu
                         },
                         contentDescription = "More note options",
@@ -546,10 +562,10 @@ fun NoteEditorScreen(
             // Inline Find-in-Note Search Bar (smoothly expands directly below the editor top bar)
             AnimatedVisibility(
                 visible = isFindBarOpen,
-                enter = expandVertically(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
-                    fadeIn(tween(durationMillis = 160)),
-                exit = shrinkVertically(tween(durationMillis = 160, easing = FastOutSlowInEasing)) +
-                    fadeOut(tween(durationMillis = 120)),
+                enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                    fadeIn(ZenoMotion.glideTween(260)),
+                exit = shrinkVertically(ZenoMotion.glideExitTween(240)) +
+                    fadeOut(ZenoMotion.glideExitTween(180)),
             ) {
                 InlineFindBar(
                     query = findQuery,
@@ -589,7 +605,7 @@ fun NoteEditorScreen(
                     .weight(1f)
                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                     .shadow(
-                        elevation = if (isDark) 12.dp else 8.dp,
+                        elevation = if (isDark) 18.dp else 12.dp,
                         shape = cardShape,
                         ambientColor = cardShadow,
                         spotColor = cardShadow,
@@ -650,7 +666,7 @@ fun NoteEditorScreen(
                     AnimatedContent(
                         targetState = pageViewMode,
                         transitionSpec = {
-                            fadeIn(tween(durationMillis = 200)) togetherWith fadeOut(tween(durationMillis = 150))
+                            fadeIn(ZenoMotion.glideTween(340)) togetherWith fadeOut(ZenoMotion.glideExitTween(220))
                         },
                         label = "editorPageViewMode",
                         modifier = Modifier.fillMaxSize(),
@@ -707,12 +723,16 @@ fun NoteEditorScreen(
             EditorBottomToolbar(
                 isDark = isDark,
                 isInsertMenuOpen = showInsertMenu,
+                isFontSizeMenuOpen = showFontSizeMenu,
+                isAlignmentMenuOpen = showAlignmentMenu,
                 canUndo = uiState.canUndo,
                 canRedo = uiState.canRedo,
                 formatState = formatState,
                 onToggleInsertMenu = {
                     activeToolbarColorPicker = null
                     showOverflowMenu = false
+                    showFontSizeMenu = false
+                    showAlignmentMenu = false
                     showInsertMenu = !showInsertMenu
                 },
                 onUndo = onUndo,
@@ -720,17 +740,25 @@ fun NoteEditorScreen(
                 onInsertChecklist = { appendLinePrefix("☐ ") },
                 onOpenTextColorPicker = {
                     showInsertMenu = false
+                    showFontSizeMenu = false
+                    showAlignmentMenu = false
                     activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) null else ToolbarColorTarget.TEXT
                 },
                 onOpenHighlightColorPicker = {
                     showInsertMenu = false
+                    showFontSizeMenu = false
+                    showAlignmentMenu = false
                     activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) null else ToolbarColorTarget.HIGHLIGHT
                 },
-                onToggleFontFamily = {
-                    formatState = formatState.copy(isSerifBody = !formatState.isSerifBody)
+                onToggleFontSizeMenu = {
+                    showInsertMenu = false
+                    showOverflowMenu = false
+                    showAlignmentMenu = false
+                    activeToolbarColorPicker = null
+                    showFontSizeMenu = !showFontSizeMenu
                 },
-                onCycleFontSize = {
-                    formatState = formatState.copy(fontSizeSp = formatState.nextFontSize())
+                onFontSizeAnchorCenterX = { centerX ->
+                    fontSizeAnchorCenterXPx = centerX - rootLeftPx
                 },
                 onToggleBold = {
                     formatState = formatState.copy(isBold = !formatState.isBold)
@@ -746,8 +774,15 @@ fun NoteEditorScreen(
                     appendLinePrefix("${existingLines + 1}. ")
                 },
                 onInsertBulletList = { appendLinePrefix("• ") },
-                onCycleAlignment = {
-                    formatState = formatState.copy(textAlign = formatState.nextAlign())
+                onToggleAlignmentMenu = {
+                    showInsertMenu = false
+                    showOverflowMenu = false
+                    showFontSizeMenu = false
+                    activeToolbarColorPicker = null
+                    showAlignmentMenu = !showAlignmentMenu
+                },
+                onAlignmentAnchorCenterX = { centerX ->
+                    alignmentAnchorCenterXPx = centerX - rootLeftPx
                 },
                 onIndent = ::indentLastLine,
                 onOutdent = ::outdentLastLine,
@@ -834,11 +869,43 @@ fun NoteEditorScreen(
                 .zIndex(32f),
         )
 
+        // Layer 4b2: Vertically scrollable Font Size popover anchored directly above the font-size button
+        FontSizePickerPopoverOverlay(
+            expanded = showFontSizeMenu,
+            isDark = isDark,
+            selectedFontSizeSp = formatState.fontSizeSp,
+            anchorCenterXPx = fontSizeAnchorCenterXPx,
+            onSelectFontSize = { chosenSize ->
+                formatState = formatState.copy(fontSizeSp = chosenSize)
+            },
+            onDismiss = { showFontSizeMenu = false },
+            modifier = Modifier
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .zIndex(33f),
+        )
+
+        // Layer 4b3: Floating horizontal Alignment pill popover anchored directly above the alignment button
+        AlignmentPickerPopoverOverlay(
+            expanded = showAlignmentMenu,
+            isDark = isDark,
+            selectedAlignment = formatState.textAlign,
+            anchorCenterXPx = alignmentAnchorCenterXPx,
+            onSelectAlignment = { chosenAlign ->
+                formatState = formatState.copy(textAlign = chosenAlign)
+            },
+            onDismiss = { showAlignmentMenu = false },
+            modifier = Modifier
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .zIndex(33f),
+        )
+
         // Layer 4c: Reusable Swatches / Spectrum Color Picker for Editor text & highlight color
         AnimatedVisibility(
             visible = activeToolbarColorPicker != null,
-            enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(150)),
-            exit = slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(120)),
+            enter = slideInVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER)) { it / 5 } + fadeIn(ZenoMotion.glideTween(280)),
+            exit = slideOutVertically(ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT)) { it / 5 } + fadeOut(ZenoMotion.glideExitTween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
@@ -883,13 +950,13 @@ fun NoteEditorScreen(
         AnimatedVisibility(
             visible = editorToastMessage != null,
             enter = slideInVertically(
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                animationSpec = ZenoMotion.glideTween(340),
                 initialOffsetY = { it / 2 },
-            ) + fadeIn(tween(durationMillis = 160)),
+            ) + fadeIn(ZenoMotion.glideTween(260)),
             exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                animationSpec = ZenoMotion.glideExitTween(240),
                 targetOffsetY = { it / 2 },
-            ) + fadeOut(tween(durationMillis = 140)),
+            ) + fadeOut(ZenoMotion.glideExitTween(190)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .imePadding()
@@ -907,13 +974,13 @@ fun NoteEditorScreen(
         AnimatedVisibility(
             visible = showSketchPad,
             enter = slideInVertically(
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-                initialOffsetY = { (it * 0.08f).toInt() },
-            ) + fadeIn(tween(durationMillis = 200)),
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
+                initialOffsetY = { (it * 0.06f).toInt() },
+            ) + fadeIn(ZenoMotion.glideTween(320)),
             exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                targetOffsetY = { (it * 0.08f).toInt() },
-            ) + fadeOut(tween(durationMillis = 150)),
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
+                targetOffsetY = { (it * 0.06f).toInt() },
+            ) + fadeOut(ZenoMotion.glideExitTween(220)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(50f),
@@ -1231,7 +1298,6 @@ private fun VerticalNotePageContent(
                 fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
                 fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
                 textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
-                fontFamily = if (formatState.isSerifBody) FontFamily.Serif else MaterialTheme.typography.bodyLarge.fontFamily,
                 background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
                 textAlign = formatState.textAlign,
             )
@@ -1246,6 +1312,7 @@ private fun VerticalNotePageContent(
                     Text(
                         text = "Start writing...",
                         style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 BasicTextField(
@@ -1486,7 +1553,6 @@ private fun HorizontalNotePagerContent(
                     fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
                     fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
                     textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
-                    fontFamily = if (formatState.isSerifBody) FontFamily.Serif else MaterialTheme.typography.bodyLarge.fontFamily,
                     background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
                     textAlign = formatState.textAlign,
                 )
@@ -1500,6 +1566,7 @@ private fun HorizontalNotePagerContent(
                         Text(
                             text = "Start writing...",
                             style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     BasicTextField(
@@ -1809,10 +1876,18 @@ private fun EditorCircleAction(
     containerColor: Color,
     content: @Composable () -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val buttonShadow = if (isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF23201D).copy(alpha = 0.14f)
     Surface(
         onClick = onClick,
         modifier = Modifier
             .size(40.dp)
+            .shadow(
+                elevation = 5.dp,
+                shape = CircleShape,
+                ambientColor = buttonShadow,
+                spotColor = buttonShadow,
+            )
             .semantics { this.contentDescription = contentDescription },
         shape = CircleShape,
         color = containerColor,

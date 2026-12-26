@@ -75,6 +75,11 @@ class NoteRepository(private val noteDao: NoteDao) {
         )
     }
 
+    suspend fun permanentlyDeleteNotes(ids: List<String>) {
+        if (ids.isEmpty()) return
+        noteDao.deleteByIds(ids)
+    }
+
     suspend fun setPinned(ids: List<String>, pinned: Boolean) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()

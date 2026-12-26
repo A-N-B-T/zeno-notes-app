@@ -43,6 +43,7 @@ data class PendingUndoDeletion(
 data class HomeUiState(
     val pinnedNotes: List<NoteEntity> = emptyList(),
     val regularNotes: List<NoteEntity> = emptyList(),
+    val trashedNotes: List<NoteEntity> = emptyList(),
     val totalNoteCount: Int = 0,
     val searchQuery: String = "",
     val selectedNoteIds: Set<String> = emptySet(),
@@ -57,6 +58,7 @@ data class HomeUiState(
     val isSelectionMode: Boolean get() = selectedNoteIds.isNotEmpty()
     val filteredCount: Int get() = pinnedNotes.size + regularNotes.size
     val allVisibleNotes: List<NoteEntity> get() = pinnedNotes + regularNotes
+    val trashedCount: Int get() = trashedNotes.size
 }
 
 class HomeViewModel(
@@ -96,17 +98,21 @@ class HomeViewModel(
 
     val uiState: StateFlow<HomeUiState> = combine(
         combine(
-            noteRepository.observeAllNotes(),
+            noteRepository.observeAllNotesIncludingTrash(),
             preferencesRepository.preferencesFlow,
             searchQuery,
             selectedIds,
-        ) { allNotes, prefs, query, selected ->
-            Quad(allNotes, prefs, query, selected)
+        ) { allNotesWithTrash, prefs, query, selected ->
+            Quad(allNotesWithTrash, prefs, query, selected)
         },
         pendingUndo,
         restoreGeneration,
         accountSyncFlow,
-    ) { (allNotes, prefs, query, selected), undo, restoreGen, (authUser, signingIn, syncState) ->
+    ) { (allNotesWithTrash, prefs, query, selected), undo, restoreGen, (authUser, signingIn, syncState) ->
+        val allNotes = allNotesWithTrash.filterNot { it.isTrashed }
+        val trashed = allNotesWithTrash
+            .filter { it.isTrashed }
+            .sortedByDescending { it.deletedAt ?: it.updatedAt }
         val trimmedQuery = query.trim()
         val filtered = if (trimmedQuery.isEmpty()) {
             allNotes
@@ -125,6 +131,7 @@ class HomeViewModel(
         HomeUiState(
             pinnedNotes = pinned,
             regularNotes = regular,
+            trashedNotes = trashed,
             totalNoteCount = allNotes.size,
             searchQuery = query,
             selectedNoteIds = validSelection,
@@ -227,6 +234,41 @@ class HomeViewModel(
     fun setPageViewMode(mode: EditorPageViewMode) {
         viewModelScope.launch {
             preferencesRepository.setPageViewMode(mode)
+        }
+    }
+
+    fun setGroupByDate(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setGroupByDate(enabled)
+        }
+    }
+
+    fun setAccentColor(argb: Long?) {
+        viewModelScope.launch {
+            preferencesRepository.setAccentColor(argb)
+        }
+    }
+
+    fun restoreFromTrash(note: NoteEntity) {
+        viewModelScope.launch {
+            noteRepository.restoreNotes(listOf(note))
+            _messages.tryEmit("Note restored")
+        }
+    }
+
+    fun permanentlyDeleteFromTrash(noteId: String) {
+        viewModelScope.launch {
+            noteRepository.permanentlyDeleteNotes(listOf(noteId))
+            _messages.tryEmit("Deleted permanently")
+        }
+    }
+
+    fun emptyTrash() {
+        val ids = uiState.value.trashedNotes.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            noteRepository.permanentlyDeleteNotes(ids)
+            _messages.tryEmit("Trash emptied")
         }
     }
 
