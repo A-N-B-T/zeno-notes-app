@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +35,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,12 +44,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.example.zenonotes.data.local.AttachmentType
+import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
+import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFormatters
+import java.io.File
 
 @Composable
 fun NoteCard(
@@ -87,15 +99,28 @@ fun NoteCard(
     val shadowColor = if (isDark) Color.Black.copy(alpha = 0.48f) else Color(0xFF23201D).copy(alpha = 0.12f)
     val isFixedHeight = viewMode == NoteViewMode.GRID || viewMode == NoteViewMode.LIST
 
-    val titleMaxLines = when (viewMode) {
-        NoteViewMode.LIST -> 1
-        NoteViewMode.GRID -> 2
-        NoteViewMode.ADAPTIVE -> 3
+    val attachments = remember(note.attachmentsJson) { NoteAttachmentCodec.decode(note.attachmentsJson) }
+    val visualAttachments = remember(attachments) {
+        attachments.filter { it.type == AttachmentType.IMAGE || it.type == AttachmentType.SKETCH }
     }
-    val bodyMaxLines = when (viewMode) {
-        NoteViewMode.ADAPTIVE -> 8
-        NoteViewMode.LIST -> 2
-        NoteViewMode.GRID -> 5
+    val audioAttachments = remember(attachments) {
+        attachments.filter { it.type == AttachmentType.AUDIO }
+    }
+    val primaryVisual = visualAttachments.firstOrNull()
+    val extraVisualCount = (visualAttachments.size - 1).coerceAtLeast(0)
+
+    val titleMaxLines = when {
+        viewMode == NoteViewMode.LIST -> 1
+        viewMode == NoteViewMode.GRID && primaryVisual != null -> 1
+        viewMode == NoteViewMode.GRID -> 2
+        else -> 3
+    }
+    val bodyMaxLines = when {
+        viewMode == NoteViewMode.LIST -> 2
+        viewMode == NoteViewMode.GRID && primaryVisual != null -> 1
+        viewMode == NoteViewMode.GRID -> 5
+        primaryVisual != null -> 5
+        else -> 8
     }
     val sizeModifier = when (viewMode) {
         NoteViewMode.GRID -> Modifier.height(180.dp)
@@ -175,57 +200,85 @@ fun NoteCard(
                         .fillMaxWidth()
                         .then(if (isFixedHeight) Modifier.weight(1f) else Modifier),
                 ) {
-                    if (note.title.isNotBlank()) {
+                    if (viewMode == NoteViewMode.LIST && primaryVisual != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            Text(
-                                text = note.title.trim(),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colorScheme.onSurface,
-                                maxLines = titleMaxLines,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                            Column(modifier = Modifier.weight(1f)) {
+                                NoteCardTextBlock(
+                                    note = note,
+                                    titleMaxLines = titleMaxLines,
+                                    bodyMaxLines = bodyMaxLines,
+                                    titleBodyGap = titleBodyGap,
+                                    hasBackground = hasBackground,
+                                )
+                            }
+                            NoteCardThumbnail(
+                                attachment = primaryVisual,
+                                extraCount = extraVisualCount,
+                                isDark = isDark,
+                                modifier = Modifier
+                                    .size(66.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
                             )
-                            if (note.isPinned) {
+                        }
+                    } else {
+                        if (primaryVisual != null) {
+                            val thumbHeight = if (viewMode == NoteViewMode.GRID) 68.dp else 118.dp
+                            NoteCardThumbnail(
+                                attachment = primaryVisual,
+                                extraCount = extraVisualCount,
+                                isDark = isDark,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(thumbHeight)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            )
+                            Spacer(modifier = Modifier.height(if (viewMode == NoteViewMode.GRID) 6.dp else 10.dp))
+                        }
+
+                        NoteCardTextBlock(
+                            note = note,
+                            titleMaxLines = titleMaxLines,
+                            bodyMaxLines = bodyMaxLines,
+                            titleBodyGap = titleBodyGap,
+                            hasBackground = hasBackground,
+                        )
+
+                        if (audioAttachments.isNotEmpty() && viewMode != NoteViewMode.GRID) {
+                            val firstAudio = audioAttachments.first()
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.72f else 0.85f))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = "Pinned",
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
                                     tint = colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(start = 6.dp, top = 3.dp)
-                                        .size(14.dp),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(firstAudio.displayName.ifBlank { "Audio" })
+                                        if (firstAudio.durationMs > 0L) {
+                                            append(" · ")
+                                            append(NoteAttachmentManager.formatDuration(firstAudio.durationMs))
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        if (note.content.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(titleBodyGap))
-                        }
-                    } else if (note.isPinned) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Pinned",
-                                tint = colorScheme.primary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
-
-                    if (note.content.isNotBlank()) {
-                        Text(
-                            text = note.content.trim(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (hasBackground) colorScheme.onSurface.copy(alpha = 0.86f) else colorScheme.onSurfaceVariant,
-                            maxLines = bodyMaxLines,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
 
@@ -264,6 +317,119 @@ fun NoteCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteCardTextBlock(
+    note: NoteEntity,
+    titleMaxLines: Int,
+    bodyMaxLines: Int,
+    titleBodyGap: androidx.compose.ui.unit.Dp,
+    hasBackground: Boolean,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    if (note.title.isNotBlank()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = note.title.trim(),
+                style = MaterialTheme.typography.titleLarge,
+                color = colorScheme.onSurface,
+                maxLines = titleMaxLines,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (note.isPinned) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = "Pinned",
+                    tint = colorScheme.primary,
+                    modifier = Modifier
+                        .padding(start = 6.dp, top = 3.dp)
+                        .size(14.dp),
+                )
+            }
+        }
+        if (note.content.isNotBlank()) {
+            Spacer(modifier = Modifier.height(titleBodyGap))
+        }
+    } else if (note.isPinned) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = "Pinned",
+                tint = colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+    }
+
+    if (note.content.isNotBlank()) {
+        Text(
+            text = note.content.trim(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (hasBackground) colorScheme.onSurface.copy(alpha = 0.86f) else colorScheme.onSurfaceVariant,
+            maxLines = bodyMaxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun NoteCardThumbnail(
+    attachment: NoteAttachment,
+    extraCount: Int,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val request = remember(attachment.filePath) {
+        ImageRequest.Builder(context)
+            .data(File(attachment.filePath))
+            .size(480, 360)
+            .crossfade(true)
+            .build()
+    }
+    val thumbBg = if (attachment.type == AttachmentType.SKETCH) {
+        if (isDark) Color(0xFF1D1C1A) else Color(0xFFFAF9F4)
+    } else {
+        colorScheme.surfaceContainerLow
+    }
+
+    Box(
+        modifier = modifier.background(thumbBg),
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = if (attachment.type == AttachmentType.SKETCH) "Sketch preview" else "Image thumbnail",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.matchParentSize(),
+        )
+        if (extraCount > 0) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xBD161514),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp),
+            ) {
+                Text(
+                    text = "+$extraCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFAF9F4),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
             }
         }
     }

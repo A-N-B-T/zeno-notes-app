@@ -23,10 +23,13 @@ data class NoteEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "background_uri")
     val backgroundUri: String? = null,
+    @ColumnInfo(name = "attachments_json")
+    val attachmentsJson: String = "[]",
     @ColumnInfo(name = "deleted_at")
     val deletedAt: Long? = null,
     @ColumnInfo(name = "sync_updated_at")
     val syncUpdatedAt: Long = updatedAt,
 ) {
     val isTrashed: Boolean get() = deletedAt != null
+    val attachments: List<NoteAttachment> get() = NoteAttachmentCodec.decode(attachmentsJson)
 }

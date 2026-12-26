@@ -22,7 +22,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -57,17 +56,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -110,19 +106,26 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.preferences.EditorPageViewMode
-import com.example.zenonotes.data.preferences.ThemeMode
+import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -132,18 +135,25 @@ import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.roundToInt
+
+private enum class ToolbarColorTarget {
+    TEXT,
+    HIGHLIGHT,
+}
 
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
-    themeMode: ThemeMode,
     pageViewMode: EditorPageViewMode,
     onTitleChange: (String) -> Unit,
     onContentChange: (String) -> Unit,
-    onColorSelect: (String) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onAddAttachment: (NoteAttachment) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
     onBackgroundChange: (String?) -> Unit,
-    onThemeSelect: (ThemeMode) -> Unit,
     onPageViewSelect: (EditorPageViewMode) -> Unit,
     onTogglePin: () -> Unit,
     onDeleteNote: () -> Unit,
@@ -169,15 +179,19 @@ fun NoteEditorScreen(
         label = "editorAmbientTint",
     )
 
-    var showAppearanceSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showInsertMenu by remember { mutableStateOf(false) }
+    var showSketchPad by remember { mutableStateOf(false) }
+    var activeToolbarColorPicker by remember { mutableStateOf<ToolbarColorTarget?>(null) }
+    var formatState by remember(uiState.noteId) { mutableStateOf(EditorFormatState()) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     // Find in note state
     var isFindBarOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
 
-    // Floating editor toast (e.g. "Background removed")
+    // Floating editor toast (e.g. "Image added", "Sketch added", "Background removed")
     var editorToastMessage by remember { mutableStateOf<String?>(null) }
     var toastJob by remember { mutableStateOf<Job?>(null) }
     fun showEditorToast(message: String) {
@@ -191,8 +205,10 @@ fun NoteEditorScreen(
 
     // Reset transient overlays whenever a different note is opened
     LaunchedEffect(uiState.noteId) {
-        showAppearanceSheet = false
         showOverflowMenu = false
+        showInsertMenu = false
+        showSketchPad = false
+        activeToolbarColorPicker = null
         isFindBarOpen = false
         findQuery = ""
         activeMatchIndex = 0
@@ -245,6 +261,124 @@ fun NoteEditorScreen(
         }
     }
 
+    // Android Photo Picker for inline "Add image"
+    val inlineImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = NoteAttachmentManager.savePickedImage(
+                context = context,
+                noteId = uiState.noteId.ifBlank { "draft" },
+                sourceUri = uri,
+            )
+            saved.onSuccess { attachment ->
+                onAddAttachment(attachment)
+                showEditorToast("Image added")
+            }.onFailure {
+                showEditorToast("Could not add image")
+            }
+        }
+    }
+
+    // Native Camera capture for inline "Camera"
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { captured ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (!captured || file == null) {
+            if (file != null) runCatching { file.delete() }
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val saved = NoteAttachmentManager.finalizeCameraCapture(
+                context = context,
+                noteId = uiState.noteId.ifBlank { "draft" },
+                tempFile = file,
+            )
+            saved.onSuccess { attachment ->
+                onAddAttachment(attachment)
+                showEditorToast("Image added")
+            }.onFailure {
+                showEditorToast("Could not save camera photo")
+            }
+        }
+    }
+
+    // Native Document Picker for inline "Audio file"
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = NoteAttachmentManager.savePickedAudio(
+                context = context,
+                noteId = uiState.noteId.ifBlank { "draft" },
+                sourceUri = uri,
+            )
+            saved.onSuccess { attachment ->
+                onAddAttachment(attachment)
+                showEditorToast("Audio added")
+            }.onFailure {
+                showEditorToast("Could not add audio file")
+            }
+        }
+    }
+
+    fun handleRemoveAttachment(attachment: NoteAttachment) {
+        onRemoveAttachment(attachment.id)
+        scope.launch {
+            NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
+        }
+    }
+
+    val titleFocusRequester = remember { FocusRequester() }
+    val bodyFocusRequester = remember { FocusRequester() }
+    val findFocusRequester = remember { FocusRequester() }
+
+    fun appendLinePrefix(prefix: String) {
+        val current = uiState.content
+        val next = when {
+            current.isEmpty() -> prefix
+            current.endsWith("\n") -> "$current$prefix"
+            else -> "$current\n$prefix"
+        }
+        onContentChange(next)
+        runCatching { bodyFocusRequester.requestFocus() }
+    }
+
+    fun indentLastLine() {
+        val current = uiState.content
+        if (current.isEmpty()) {
+            onContentChange("    ")
+            return
+        }
+        val lastNewline = current.lastIndexOf('\n')
+        val updated = if (lastNewline < 0) {
+            "    $current"
+        } else {
+            current.substring(0, lastNewline + 1) + "    " + current.substring(lastNewline + 1)
+        }
+        onContentChange(updated)
+    }
+
+    fun outdentLastLine() {
+        val current = uiState.content
+        if (current.isEmpty()) return
+        val lastNewline = current.lastIndexOf('\n')
+        val lineStart = if (lastNewline < 0) 0 else lastNewline + 1
+        val line = current.substring(lineStart)
+        val stripped = when {
+            line.startsWith("    ") -> line.removePrefix("    ")
+            line.startsWith("\t") -> line.removePrefix("\t")
+            else -> line.trimStart { it == ' ' }
+        }
+        if (stripped != line) {
+            onContentChange(current.substring(0, lineStart) + stripped)
+        }
+    }
+
     // Compute live Find-in-Note matches
     val findMatches = remember(uiState.title, uiState.content, findQuery, isFindBarOpen) {
         if (isFindBarOpen && findQuery.isNotEmpty()) {
@@ -261,10 +395,6 @@ fun NoteEditorScreen(
     } else {
         null
     }
-
-    val titleFocusRequester = remember { FocusRequester() }
-    val bodyFocusRequester = remember { FocusRequester() }
-    val findFocusRequester = remember { FocusRequester() }
 
     // Auto-save whenever the app pauses/backgrounds
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -294,11 +424,13 @@ fun NoteEditorScreen(
         }
     }
 
-    // Layered BackHandler: popover -> appearance -> find bar -> exit editor
+    // Layered BackHandler: sketch pad -> insert popover -> toolbar picker -> overflow -> find bar -> exit
     BackHandler {
         when {
+            showSketchPad -> showSketchPad = false
+            showInsertMenu -> showInsertMenu = false
+            activeToolbarColorPicker != null -> activeToolbarColorPicker = null
             showOverflowMenu -> showOverflowMenu = false
-            showAppearanceSheet -> showAppearanceSheet = false
             isFindBarOpen -> {
                 isFindBarOpen = false
                 findQuery = ""
@@ -392,27 +524,6 @@ fun NoteEditorScreen(
 
                     EditorCircleAction(
                         onClick = {
-                            showOverflowMenu = false
-                            showAppearanceSheet = !showAppearanceSheet
-                        },
-                        contentDescription = "Note color and theme",
-                        containerColor = if (showAppearanceSheet) {
-                            colorScheme.secondaryContainer
-                        } else {
-                            colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Palette,
-                            contentDescription = null,
-                            tint = if (showAppearanceSheet) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-
-                    EditorCircleAction(
-                        onClick = {
-                            showAppearanceSheet = false
                             showOverflowMenu = !showOverflowMenu
                         },
                         contentDescription = "More note options",
@@ -476,7 +587,7 @@ fun NoteEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                     .shadow(
                         elevation = if (isDark) 12.dp else 8.dp,
                         shape = cardShape,
@@ -557,10 +668,13 @@ fun NoteEditorScreen(
                                     activeMatchBg = activeMatchBg,
                                     activeMatchText = activeMatchText,
                                     hasCustomBackground = hasActiveBackground,
+                                    isDark = isDark,
+                                    formatState = formatState,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
                                     onTitleChange = onTitleChange,
                                     onContentChange = onContentChange,
+                                    onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
                             EditorPageViewMode.HORIZONTAL -> {
@@ -576,40 +690,72 @@ fun NoteEditorScreen(
                                     activeMatchText = activeMatchText,
                                     hasCustomBackground = hasActiveBackground,
                                     isDark = isDark,
+                                    formatState = formatState,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
                                     onTitleChange = onTitleChange,
                                     onContentChange = onContentChange,
+                                    onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Layer 3: Collapsible Paper Color & Theme Panel anchored cleanly below top bar
-        AnimatedVisibility(
-            visible = showAppearanceSheet,
-            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 60.dp)
-                .zIndex(25f),
-        ) {
-            AppearancePanel(
-                selectedColorKey = uiState.colorKey,
-                selectedThemeMode = themeMode,
+            // Floating Pill Bottom Editor Toolbar (lifts cleanly above IME keyboard)
+            EditorBottomToolbar(
                 isDark = isDark,
-                onColorSelect = onColorSelect,
-                onThemeSelect = onThemeSelect,
+                isInsertMenuOpen = showInsertMenu,
+                canUndo = uiState.canUndo,
+                canRedo = uiState.canRedo,
+                formatState = formatState,
+                onToggleInsertMenu = {
+                    activeToolbarColorPicker = null
+                    showOverflowMenu = false
+                    showInsertMenu = !showInsertMenu
+                },
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onInsertChecklist = { appendLinePrefix("☐ ") },
+                onOpenTextColorPicker = {
+                    showInsertMenu = false
+                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) null else ToolbarColorTarget.TEXT
+                },
+                onOpenHighlightColorPicker = {
+                    showInsertMenu = false
+                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) null else ToolbarColorTarget.HIGHLIGHT
+                },
+                onToggleFontFamily = {
+                    formatState = formatState.copy(isSerifBody = !formatState.isSerifBody)
+                },
+                onCycleFontSize = {
+                    formatState = formatState.copy(fontSizeSp = formatState.nextFontSize())
+                },
+                onToggleBold = {
+                    formatState = formatState.copy(isBold = !formatState.isBold)
+                },
+                onToggleItalic = {
+                    formatState = formatState.copy(isItalic = !formatState.isItalic)
+                },
+                onToggleUnderline = {
+                    formatState = formatState.copy(isUnderline = !formatState.isUnderline)
+                },
+                onInsertNumberedList = {
+                    val existingLines = uiState.content.lines().count { it.trimStart().matches(Regex("^\\d+\\.\\s.*")) }
+                    appendLinePrefix("${existingLines + 1}. ")
+                },
+                onInsertBulletList = { appendLinePrefix("• ") },
+                onCycleAlignment = {
+                    formatState = formatState.copy(textAlign = formatState.nextAlign())
+                },
+                onIndent = ::indentLastLine,
+                onOutdent = ::outdentLastLine,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
             )
         }
 
-        // Layer 4: Animated top-right `⋮` Popover Menu
+        // Layer 3: Animated top-right `⋮` Popover Menu
         EditorOverflowMenuOverlay(
             expanded = showOverflowMenu,
             hasBackground = !uiState.backgroundUri.isNullOrBlank(),
@@ -652,7 +798,84 @@ fun NoteEditorScreen(
             modifier = Modifier.zIndex(30f),
         )
 
-        // Layer 5: Floating Editor Toast (e.g. "Background removed")
+        // Layer 4b: Animated `+` Insert Popover Menu above the bottom toolbar
+        InsertAttachmentPopoverOverlay(
+            expanded = showInsertMenu,
+            isDark = isDark,
+            onDismiss = { showInsertMenu = false },
+            onAddImage = {
+                inlineImagePickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+            onOpenDrawing = {
+                focusManager.clearFocus()
+                showSketchPad = true
+            },
+            onAddAudioFile = {
+                audioPickerLauncher.launch(arrayOf("audio/*"))
+            },
+            onOpenCamera = {
+                runCatching {
+                    val (file, uri) = NoteAttachmentManager.createCameraCaptureTarget(
+                        context = context,
+                        noteId = uiState.noteId.ifBlank { "draft" },
+                    )
+                    pendingCameraFile = file
+                    cameraCaptureLauncher.launch(uri)
+                }.onFailure {
+                    pendingCameraFile = null
+                    showEditorToast("Camera unavailable")
+                }
+            },
+            modifier = Modifier
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .zIndex(32f),
+        )
+
+        // Layer 4c: Reusable Swatches / Spectrum Color Picker for Editor text & highlight color
+        AnimatedVisibility(
+            visible = activeToolbarColorPicker != null,
+            enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(150)),
+            exit = slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .imePadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .padding(start = 14.dp, end = 14.dp, bottom = 74.dp)
+                .zIndex(34f),
+        ) {
+            val target = activeToolbarColorPicker
+            if (target != null) {
+                val initialColor = when (target) {
+                    ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
+                    ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFE6C85C)
+                }
+                SwatchesSpectrumColorPicker(
+                    selectedColor = initialColor,
+                    isDark = isDark,
+                    title = if (target == ToolbarColorTarget.TEXT) "Text color" else "Highlight",
+                    showResetOption = true,
+                    onColorSelected = { chosen ->
+                        formatState = when (target) {
+                            ToolbarColorTarget.TEXT -> formatState.copy(textColor = chosen)
+                            ToolbarColorTarget.HIGHLIGHT -> formatState.copy(highlightColor = chosen)
+                        }
+                    },
+                    onResetColor = {
+                        formatState = when (target) {
+                            ToolbarColorTarget.TEXT -> formatState.copy(textColor = null)
+                            ToolbarColorTarget.HIGHLIGHT -> formatState.copy(highlightColor = null)
+                        }
+                        activeToolbarColorPicker = null
+                    },
+                    onDismiss = { activeToolbarColorPicker = null },
+                )
+            }
+        }
+
+        // Layer 5: Floating Editor Toast (e.g. "Image added", "Sketch added", "Background removed")
         var lastToast by remember { mutableStateOf<String?>(null) }
         if (editorToastMessage != null) {
             lastToast = editorToastMessage
@@ -671,13 +894,50 @@ fun NoteEditorScreen(
                 .align(Alignment.BottomCenter)
                 .imePadding()
                 .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
-                .padding(bottom = 26.dp)
+                .padding(bottom = 78.dp)
                 .zIndex(40f),
         ) {
             val text = editorToastMessage ?: lastToast
             if (!text.isNullOrBlank()) {
                 EditorFloatingToast(message = text, isDark = isDark)
             }
+        }
+
+        // Layer 6: Full-Screen Native Sketch Pad Overlay
+        AnimatedVisibility(
+            visible = showSketchPad,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                initialOffsetY = { (it * 0.08f).toInt() },
+            ) + fadeIn(tween(durationMillis = 200)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                targetOffsetY = { (it * 0.08f).toInt() },
+            ) + fadeOut(tween(durationMillis = 150)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(50f),
+        ) {
+            SketchPadScreen(
+                onClose = { showSketchPad = false },
+                onDone = { bitmap ->
+                    showSketchPad = false
+                    scope.launch {
+                        val saved = NoteAttachmentManager.saveSketchBitmap(
+                            context = context,
+                            noteId = uiState.noteId.ifBlank { "draft" },
+                            bitmap = bitmap,
+                        )
+                        bitmap.recycle()
+                        saved.onSuccess { attachment ->
+                            onAddAttachment(attachment)
+                            showEditorToast("Sketch added")
+                        }.onFailure {
+                            showEditorToast("Could not save sketch")
+                        }
+                    }
+                },
+            )
         }
     }
 }
@@ -773,10 +1033,13 @@ private fun VerticalNotePageContent(
     activeMatchBg: Color,
     activeMatchText: Color,
     hasCustomBackground: Boolean,
+    isDark: Boolean,
+    formatState: EditorFormatState,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
     onContentChange: (String) -> Unit,
+    onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -961,23 +1224,34 @@ private fun VerticalNotePageContent(
             Spacer(modifier = Modifier.height(14.dp))
 
             // Body input
+            val bodyTextStyle = MaterialTheme.typography.bodyLarge.copy(
+                color = formatState.textColor ?: colorScheme.onSurface,
+                fontSize = formatState.fontSizeSp.sp,
+                lineHeight = (formatState.fontSizeSp * 1.5f).sp,
+                fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
+                textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                fontFamily = if (formatState.isSerifBody) FontFamily.Serif else MaterialTheme.typography.bodyLarge.fontFamily,
+                background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
+                textAlign = formatState.textAlign,
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 360.dp)
+                    .defaultMinSize(minHeight = if (uiState.attachments.isEmpty()) 320.dp else 140.dp)
                     .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
             ) {
                 if (uiState.content.isEmpty()) {
                     Text(
                         text = "Start writing...",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = metaColor.copy(alpha = 0.65f),
+                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
                     )
                 }
                 BasicTextField(
                     value = uiState.content,
                     onValueChange = onContentChange,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colorScheme.onSurface),
+                    textStyle = bodyTextStyle,
                     cursorBrush = SolidColor(colorScheme.primary),
                     visualTransformation = bodyTransformation,
                     onTextLayout = { bodyLayoutResult = it },
@@ -986,9 +1260,18 @@ private fun VerticalNotePageContent(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 360.dp)
+                        .defaultMinSize(minHeight = if (uiState.attachments.isEmpty()) 320.dp else 140.dp)
                         .focusRequester(bodyFocusRequester)
                         .semantics { contentDescription = "Note body" },
+                )
+            }
+
+            if (uiState.attachments.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                NoteAttachmentsSection(
+                    attachments = uiState.attachments,
+                    isDark = isDark,
+                    onRemoveAttachment = onRemoveAttachment,
                 )
             }
 
@@ -1010,10 +1293,12 @@ private fun HorizontalNotePagerContent(
     activeMatchText: Color,
     hasCustomBackground: Boolean,
     isDark: Boolean,
+    formatState: EditorFormatState,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
     onContentChange: (String) -> Unit,
+    onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -1194,16 +1479,27 @@ private fun HorizontalNotePagerContent(
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
+                val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = formatState.textColor ?: colorScheme.onSurface,
+                    fontSize = formatState.fontSizeSp.sp,
+                    lineHeight = (formatState.fontSizeSp * 1.5f).sp,
+                    fontWeight = if (formatState.isBold) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (formatState.isItalic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (formatState.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                    fontFamily = if (formatState.isSerifBody) FontFamily.Serif else MaterialTheme.typography.bodyLarge.fontFamily,
+                    background = formatState.highlightColor?.copy(alpha = 0.28f) ?: Color.Unspecified,
+                    textAlign = formatState.textAlign,
+                )
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 220.dp),
+                        .defaultMinSize(minHeight = if (page.isFirstPage && uiState.attachments.isNotEmpty()) 120.dp else 220.dp),
                 ) {
                     if (page.isFirstPage && uiState.content.isEmpty()) {
                         Text(
                             text = "Start writing...",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = metaColor.copy(alpha = 0.65f),
+                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f), background = Color.Unspecified),
                         )
                     }
                     BasicTextField(
@@ -1216,7 +1512,7 @@ private fun HorizontalNotePagerContent(
                             )
                             onContentChange(updatedFull)
                         },
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colorScheme.onSurface),
+                        textStyle = pageBodyStyle,
                         cursorBrush = SolidColor(colorScheme.primary),
                         visualTransformation = pageBodyTransformation,
                         keyboardOptions = KeyboardOptions(
@@ -1224,9 +1520,18 @@ private fun HorizontalNotePagerContent(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = 220.dp)
+                            .defaultMinSize(minHeight = if (page.isFirstPage && uiState.attachments.isNotEmpty()) 120.dp else 220.dp)
                             .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
                             .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                    )
+                }
+
+                if (page.isFirstPage && uiState.attachments.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    NoteAttachmentsSection(
+                        attachments = uiState.attachments,
+                        isDark = isDark,
+                        onRemoveAttachment = onRemoveAttachment,
                     )
                 }
             }
@@ -1494,131 +1799,6 @@ private fun EditorFloatingToast(
             color = colorScheme.inverseOnSurface,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
         )
-    }
-}
-
-@Composable
-private fun AppearancePanel(
-    selectedColorKey: String,
-    selectedThemeMode: ThemeMode,
-    isDark: Boolean,
-    onColorSelect: (String) -> Unit,
-    onThemeSelect: (ThemeMode) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val panelSurface = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
-    val panelShadow = if (isDark) Color.Black.copy(alpha = 0.50f) else Color(0xFF23201D).copy(alpha = 0.14f)
-    val panelShape = RoundedCornerShape(16.dp)
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 10.dp,
-                shape = panelShape,
-                ambientColor = panelShadow,
-                spotColor = panelShadow,
-            ),
-        shape = panelShape,
-        color = panelSurface,
-        border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "Paper tone",
-                style = MaterialTheme.typography.labelMedium,
-                color = colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NotePaperTone.entries.forEach { tone ->
-                    val isSelected = tone.key == selectedColorKey
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onColorSelect(tone.key) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(tone.swatchColor(isDark))
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) colorScheme.primary else colorScheme.outlineVariant,
-                                    shape = CircleShape,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "${tone.label} selected",
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = tone.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) colorScheme.onSurface else colorScheme.outline,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Theme",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colorScheme.onSurfaceVariant,
-                )
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colorScheme.surfaceContainer)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        val active = mode == selectedThemeMode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) colorScheme.primary else Color.Transparent)
-                                .clickable { onThemeSelect(mode) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

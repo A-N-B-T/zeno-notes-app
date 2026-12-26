@@ -486,6 +486,11 @@ object SyncReconciler {
                             if (decoded != null) {
                                 localUpserts += decoded.copy(
                                     backgroundUri = decoded.backgroundUri ?: local.backgroundUri,
+                                    attachmentsJson = if (decoded.attachmentsJson == "[]" && local.attachmentsJson != "[]") {
+                                        local.attachmentsJson
+                                    } else {
+                                        decoded.attachmentsJson
+                                    },
                                 )
                             }
                         }

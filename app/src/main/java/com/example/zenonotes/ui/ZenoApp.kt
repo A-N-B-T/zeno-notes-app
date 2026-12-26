@@ -226,13 +226,14 @@ fun ZenoApp(
             ) {
                 NoteEditorScreen(
                     uiState = editorState,
-                    themeMode = homeState.preferences.themeMode,
                     pageViewMode = homeState.preferences.pageViewMode,
                     onTitleChange = editorViewModel::onTitleChange,
                     onContentChange = editorViewModel::onContentChange,
-                    onColorSelect = editorViewModel::onColorSelected,
+                    onUndo = editorViewModel::onUndo,
+                    onRedo = editorViewModel::onRedo,
+                    onAddAttachment = editorViewModel::onAddAttachment,
+                    onRemoveAttachment = editorViewModel::onRemoveAttachment,
                     onBackgroundChange = editorViewModel::onBackgroundSelected,
-                    onThemeSelect = homeViewModel::setThemeMode,
                     onPageViewSelect = homeViewModel::setPageViewMode,
                     onTogglePin = editorViewModel::onTogglePin,
                     onDeleteNote = {

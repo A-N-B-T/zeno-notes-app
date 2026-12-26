@@ -3,4 +3,10 @@
     <files-path
         name="note_backgrounds"
         path="note_backgrounds/" />
+    <files-path
+        name="note_attachments"
+        path="note_attachments/" />
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
 </paths>

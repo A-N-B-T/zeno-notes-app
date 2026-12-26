@@ -1,7 +1,11 @@
 package com.example.zenonotes
 
 import com.example.zenonotes.data.backup.NotesBackupManager
+import com.example.zenonotes.data.local.AttachmentType
+import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteFormatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,5 +67,46 @@ class NotesBackupAndFormatterTest {
         assertEquals("Just now", NoteFormatters.formatRelativeTime(now - 10_000L, now))
         assertEquals("14m ago", NoteFormatters.formatRelativeTime(now - 14 * 60_000L, now))
         assertEquals("3h ago", NoteFormatters.formatRelativeTime(now - 3 * 3_600_000L, now))
+    }
+
+    @Test
+    fun noteAttachmentCodecRoundTripsAllTypesAndFormatsDuration() {
+        val list = listOf(
+            NoteAttachment(
+                id = "att-1",
+                type = AttachmentType.IMAGE,
+                filePath = "/data/files/note_attachments/img_1.jpg",
+                displayName = "Photo",
+                width = 1200,
+                height = 900,
+                createdAt = 1_700_000_000_000L,
+            ),
+            NoteAttachment(
+                id = "att-2",
+                type = AttachmentType.SKETCH,
+                filePath = "/data/files/note_attachments/sketch_1.png",
+                displayName = "Sketch",
+                width = 1080,
+                height = 1440,
+                createdAt = 1_700_000_001_000L,
+            ),
+            NoteAttachment(
+                id = "att-3",
+                type = AttachmentType.AUDIO,
+                filePath = "/data/files/note_attachments/audio_1.m4a",
+                displayName = "Voice memo",
+                durationMs = 75_000L,
+                createdAt = 1_700_000_002_000L,
+            ),
+        )
+
+        val encoded = NoteAttachmentCodec.encode(list)
+        val decoded = NoteAttachmentCodec.decode(encoded)
+
+        assertEquals(list, decoded)
+        assertEquals(emptyList<NoteAttachment>(), NoteAttachmentCodec.decode("[]"))
+        assertEquals(emptyList<NoteAttachment>(), NoteAttachmentCodec.decode("invalid-json"))
+        assertEquals("0:00", NoteAttachmentManager.formatDuration(0L))
+        assertEquals("1:15", NoteAttachmentManager.formatDuration(75_000L))
     }
 }
