@@ -1,0 +1,1039 @@
+package com.example.zenonotes.ui.home
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.data.preferences.NoteSortMode
+import com.example.zenonotes.data.preferences.NoteViewMode
+import com.example.zenonotes.data.preferences.ThemeMode
+import com.example.zenonotes.ui.components.NoteCard
+import com.example.zenonotes.ui.components.SettingsBubbleMenu
+import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.util.NoteFormatters
+import com.example.zenonotes.ui.viewmodel.HomeUiState
+import kotlinx.coroutines.delay
+
+@Composable
+fun HomeScreen(
+    uiState: HomeUiState,
+    onNoteClick: (String) -> Unit,
+    onCreateNote: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onCycleViewMode: () -> Unit,
+    onSelectTheme: (ThemeMode) -> Unit,
+    onSelectSort: (NoteSortMode, Boolean) -> Unit,
+    onToggleSelection: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onTogglePinSelected: () -> Unit,
+    onPersistReorder: (List<NoteEntity>, List<NoteEntity>) -> Unit,
+    onExportJson: () -> Unit,
+    onImportJson: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val colorScheme = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    // Layered BackHandler: close menu -> clear selection -> clear search
+    BackHandler(enabled = menuExpanded || uiState.isSelectionMode || uiState.searchQuery.isNotEmpty()) {
+        when {
+            menuExpanded -> menuExpanded = false
+            uiState.isSelectionMode -> onClearSelection()
+            uiState.searchQuery.isNotEmpty() -> {
+                onClearSearch()
+                focusManager.clearFocus()
+            }
+        }
+    }
+
+    val gridState = rememberLazyStaggeredGridState()
+
+    // Drag-and-drop overlay state: keeps cards visible and 100% glitch-free while Room commits
+    var activeDragId by remember { mutableStateOf<String?>(null) }
+    var activeDragIsPinned by remember { mutableStateOf(false) }
+    var dragInitialCenter by remember { mutableStateOf(Offset.Zero) }
+    var dragTotalDelta by remember { mutableStateOf(Offset.Zero) }
+    var dragPointerY by remember { mutableStateOf(0f) }
+    var lastSwapTimestamp by remember { mutableLongStateOf(0L) }
+
+    var workingPinned by remember { mutableStateOf<List<NoteEntity>?>(null) }
+    var workingRegular by remember { mutableStateOf<List<NoteEntity>?>(null) }
+    var pendingCommitOrder by remember { mutableStateOf<List<String>?>(null) }
+
+    // Reconcile pending commit once Room emits matching order (or if note count changes)
+    LaunchedEffect(uiState.pinnedNotes, uiState.regularNotes, activeDragId) {
+        if (activeDragId == null && pendingCommitOrder != null) {
+            val emittedIds = (uiState.pinnedNotes + uiState.regularNotes).map { it.id }
+            if (emittedIds == pendingCommitOrder || emittedIds.size != pendingCommitOrder?.size) {
+                workingPinned = null
+                workingRegular = null
+                pendingCommitOrder = null
+            }
+        }
+    }
+
+    val displayedPinned = workingPinned ?: uiState.pinnedNotes
+    val displayedRegular = workingRegular ?: uiState.regularNotes
+
+    val latestPinned by rememberUpdatedState(displayedPinned)
+    val latestRegular by rememberUpdatedState(displayedRegular)
+    val latestSelectionMode by rememberUpdatedState(uiState.isSelectionMode)
+    val latestSearchQuery by rememberUpdatedState(uiState.searchQuery)
+    val latestOnToggleSelection by rememberUpdatedState(onToggleSelection)
+    val latestOnPersistReorder by rememberUpdatedState(onPersistReorder)
+
+    // Track visible card bounds in grid container coordinates for exact hit-testing
+    var gridCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+
+    // Smooth edge auto-scroll during active drag
+    LaunchedEffect(activeDragId) {
+        if (activeDragId == null) return@LaunchedEffect
+        val edgeZonePx = with(density) { 88.dp.toPx() }
+        val maxStepPx = with(density) { 12.dp.toPx() }
+        while (activeDragId != null) {
+            val gridHeight = gridCoords?.size?.height?.toFloat() ?: 0f
+            if (gridHeight > 0f) {
+                val scrollAmount = when {
+                    dragPointerY < edgeZonePx -> -maxStepPx * (1f - (dragPointerY / edgeZonePx).coerceIn(0f, 1f))
+                    dragPointerY > gridHeight - edgeZonePx -> maxStepPx * (1f - ((gridHeight - dragPointerY) / edgeZonePx).coerceIn(0f, 1f))
+                    else -> 0f
+                }
+                if (scrollAmount != 0f) {
+                    val consumed = gridState.scrollBy(scrollAmount)
+                    if (consumed != 0f) {
+                        dragInitialCenter = dragInitialCenter.copy(y = dragInitialCenter.y - consumed)
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    val columns = when (uiState.preferences.viewMode) {
+        NoteViewMode.LIST -> 1
+        NoteViewMode.ADAPTIVE, NoteViewMode.GRID -> 2
+    }
+
+    val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val headerContentHeight = 76.dp
+    val bottomDockClearance = 108.dp
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colorScheme.surface),
+    ) {
+        if (!uiState.isLoading && displayedPinned.isEmpty() && displayedRegular.isEmpty()) {
+            EmptyNotesState(
+                isSearchActive = uiState.searchQuery.isNotBlank(),
+                searchQuery = uiState.searchQuery,
+                onClearSearch = onClearSearch,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 32.dp),
+            )
+        } else {
+            val dragThresholdPx = with(density) { 10.dp.toPx() }
+            val touchSlopPx = with(density) { 14.dp.toPx() }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { gridCoords = it }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val downPos = down.position
+                            val pointerId = down.id
+
+                            // Wait for long press (~380ms) without breaking normal clicks or scrolling
+                            var movedEarly = false
+                            var liftedEarly = false
+                            withTimeoutOrNull(380L) {
+                                while (true) {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (change.changedToUpIgnoreConsumed()) {
+                                        liftedEarly = true
+                                        break
+                                    }
+                                    if ((change.position - downPos).getDistance() > touchSlopPx) {
+                                        movedEarly = true
+                                        break
+                                    }
+                                }
+                            }
+
+                            if (movedEarly || liftedEarly) return@awaitEachGesture
+
+                            // Determine which note card was long-pressed
+                            val hitEntry = itemBounds.entries.firstOrNull { (_, rect) ->
+                                rect.contains(downPos)
+                            } ?: return@awaitEachGesture
+
+                            val hitNoteId = hitEntry.key
+                            val hitRect = hitEntry.value
+                            val isPinnedSection = latestPinned.any { it.id == hitNoteId }
+                            val inRegularSection = latestRegular.any { it.id == hitNoteId }
+                            if (!isPinnedSection && !inRegularSection) return@awaitEachGesture
+
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                            val canReorder = !latestSelectionMode && latestSearchQuery.isBlank()
+                            var startedDragging = false
+                            var accumulatedDrag = Offset.Zero
+
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    change.consume()
+                                    break
+                                }
+
+                                val delta = change.positionChange()
+                                if (delta != Offset.Zero) {
+                                    accumulatedDrag += delta
+                                    if (!startedDragging && canReorder && accumulatedDrag.getDistance() > dragThresholdPx) {
+                                        startedDragging = true
+                                        activeDragId = hitNoteId
+                                        activeDragIsPinned = isPinnedSection
+                                        dragInitialCenter = hitRect.center
+                                        dragTotalDelta = accumulatedDrag
+                                        dragPointerY = change.position.y
+                                        workingPinned = latestPinned
+                                        workingRegular = latestRegular
+                                        lastSwapTimestamp = 0L
+                                    }
+
+                                    if (startedDragging) {
+                                        change.consume()
+                                        dragTotalDelta = accumulatedDrag
+                                        dragPointerY = change.position.y
+
+                                        val visualCenter = dragInitialCenter + dragTotalDelta
+                                        val nowMs = System.currentTimeMillis()
+                                        if (nowMs - lastSwapTimestamp >= 90L) {
+                                            val sectionList = if (activeDragIsPinned) {
+                                                workingPinned ?: latestPinned
+                                            } else {
+                                                workingRegular ?: latestRegular
+                                            }
+                                            val fromIndex = sectionList.indexOfFirst { it.id == hitNoteId }
+                                            val targetId = itemBounds.entries.firstOrNull { (candidateId, rect) ->
+                                                candidateId != hitNoteId &&
+                                                    sectionList.any { it.id == candidateId } &&
+                                                    rect.contains(visualCenter)
+                                            }?.key
+
+                                            if (targetId != null && fromIndex >= 0) {
+                                                val toIndex = sectionList.indexOfFirst { it.id == targetId }
+                                                if (toIndex >= 0 && toIndex != fromIndex) {
+                                                    val mutable = sectionList.toMutableList()
+                                                    val movedItem = mutable.removeAt(fromIndex)
+                                                    mutable.add(toIndex, movedItem)
+                                                    if (activeDragIsPinned) {
+                                                        workingPinned = mutable
+                                                    } else {
+                                                        workingRegular = mutable
+                                                    }
+                                                    lastSwapTimestamp = nowMs
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (startedDragging) {
+                                val finalPinned = workingPinned ?: latestPinned
+                                val finalRegular = workingRegular ?: latestRegular
+                                pendingCommitOrder = (finalPinned + finalRegular).map { it.id }
+                                activeDragId = null
+                                dragTotalDelta = Offset.Zero
+                                latestOnPersistReorder(finalPinned, finalRegular)
+                            } else {
+                                // Long press without drag toggles contextual selection mode
+                                latestOnToggleSelection(hitNoteId)
+                            }
+                        }
+                    },
+            ) {
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(columns),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = statusTopPadding + headerContentHeight + 12.dp,
+                        bottom = navBottomPadding + bottomDockClearance,
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalItemSpacing = 12.dp,
+                ) {
+                    if (displayedPinned.isNotEmpty()) {
+                        item(
+                            key = "section_header_pinned",
+                            span = StaggeredGridItemSpan.FullLine,
+                        ) {
+                            SectionHeader(
+                                label = "Pinned",
+                                showPinIcon = true,
+                            )
+                        }
+
+                        items(
+                            items = displayedPinned,
+                            key = { it.id },
+                        ) { note ->
+                            val isDragging = activeDragId == note.id
+                            val currentRect = itemBounds[note.id]
+                            val translation = if (isDragging && currentRect != null) {
+                                (dragInitialCenter + dragTotalDelta) - currentRect.center
+                            } else {
+                                Offset.Zero
+                            }
+
+                            NoteCard(
+                                note = note,
+                                viewMode = uiState.preferences.viewMode,
+                                isSelected = note.id in uiState.selectedNoteIds,
+                                isDragging = isDragging,
+                                onClick = {
+                                    if (uiState.isSelectionMode) {
+                                        onToggleSelection(note.id)
+                                    } else {
+                                        onNoteClick(note.id)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .then(if (!isDragging) Modifier.animateItem() else Modifier)
+                                    .zIndex(if (isDragging) 12f else 0f)
+                                    .onGloballyPositioned { coords ->
+                                        val parent = gridCoords
+                                        if (parent != null && parent.isAttached && coords.isAttached) {
+                                            itemBounds[note.id] = parent.localBoundingBoxOf(coords, clipBounds = false)
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        translationX = translation.x
+                                        translationY = translation.y
+                                    },
+                            )
+                        }
+                    }
+
+                    if (displayedRegular.isNotEmpty()) {
+                        if (displayedPinned.isNotEmpty()) {
+                            item(
+                                key = "section_header_notes",
+                                span = StaggeredGridItemSpan.FullLine,
+                            ) {
+                                SectionHeader(
+                                    label = "Notes",
+                                    showPinIcon = false,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                            }
+                        }
+
+                        items(
+                            items = displayedRegular,
+                            key = { it.id },
+                        ) { note ->
+                            val isDragging = activeDragId == note.id
+                            val currentRect = itemBounds[note.id]
+                            val translation = if (isDragging && currentRect != null) {
+                                (dragInitialCenter + dragTotalDelta) - currentRect.center
+                            } else {
+                                Offset.Zero
+                            }
+
+                            NoteCard(
+                                note = note,
+                                viewMode = uiState.preferences.viewMode,
+                                isSelected = note.id in uiState.selectedNoteIds,
+                                isDragging = isDragging,
+                                onClick = {
+                                    if (uiState.isSelectionMode) {
+                                        onToggleSelection(note.id)
+                                    } else {
+                                        onNoteClick(note.id)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .then(if (!isDragging) Modifier.animateItem() else Modifier)
+                                    .zIndex(if (isDragging) 12f else 0f)
+                                    .onGloballyPositioned { coords ->
+                                        val parent = gridCoords
+                                        if (parent != null && parent.isAttached && coords.isAttached) {
+                                            itemBounds[note.id] = parent.localBoundingBoxOf(coords, clipBounds = false)
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        translationX = translation.x
+                                        translationY = translation.y
+                                    },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subtle top vertical scroll edge fade + Sticky Header (DESIGN.md)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to colorScheme.surface,
+                            0.55f to colorScheme.surface.copy(alpha = 0.94f),
+                            0.82f to colorScheme.surface.copy(alpha = 0.62f),
+                            1.0f to colorScheme.surface.copy(alpha = 0.0f),
+                        ),
+                    ),
+                )
+                .statusBarsPadding()
+                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 22.dp),
+        ) {
+            AnimatedContent(
+                targetState = uiState.isSelectionMode,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "topBarTransition",
+            ) { selectionMode ->
+                if (selectionMode) {
+                    SelectionTopBar(
+                        selectedCount = uiState.selectedNoteIds.size,
+                        onSelectAll = onSelectAll,
+                        onCancel = onClearSelection,
+                    )
+                } else {
+                    HomeTopBar(
+                        noteCount = uiState.totalNoteCount,
+                        viewMode = uiState.preferences.viewMode,
+                        onCycleViewMode = onCycleViewMode,
+                        onOpenMenu = { menuExpanded = true },
+                    )
+                }
+            }
+
+            // Anchored top-right bubble menu
+            val popupOffsetY = with(density) { 52.dp.roundToPx() }
+            SettingsBubbleMenu(
+                expanded = menuExpanded,
+                sortMode = uiState.preferences.sortMode,
+                sortAscending = uiState.preferences.sortAscending,
+                themeMode = uiState.preferences.themeMode,
+                onDismiss = { menuExpanded = false },
+                onSelectSort = onSelectSort,
+                onSelectTheme = onSelectTheme,
+                onExportJson = onExportJson,
+                onImportJson = onImportJson,
+                anchorOffset = IntOffset(0, popupOffsetY),
+            )
+        }
+
+        // Subtle bottom vertical scroll edge fade + Floating Bottom Dock (DESIGN.md)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to colorScheme.surface.copy(alpha = 0.0f),
+                            0.38f to colorScheme.surface.copy(alpha = 0.72f),
+                            0.78f to colorScheme.surface.copy(alpha = 0.96f),
+                            1.0f to colorScheme.surface,
+                        ),
+                    ),
+                )
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 18.dp),
+        ) {
+            AnimatedContent(
+                targetState = uiState.isSelectionMode,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "bottomDockTransition",
+            ) { selectionMode ->
+                if (selectionMode) {
+                    val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
+                    val allPinned = selectedNotes.isNotEmpty() && selectedNotes.all { it.isPinned }
+                    SelectionBottomBar(
+                        allPinned = allPinned,
+                        onTogglePin = onTogglePinSelected,
+                        onDelete = { showDeleteConfirm = true },
+                    )
+                } else {
+                    FloatingSearchAndCreateDock(
+                        searchQuery = uiState.searchQuery,
+                        isDark = isDark,
+                        onSearchQueryChange = onSearchQueryChange,
+                        onClearSearch = onClearSearch,
+                        onCreateNote = onCreateNote,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        val count = uiState.selectedNoteIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
+            title = {
+                Text(
+                    text = if (count == 1) "Delete note?" else "Delete $count notes?",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the selected notes from your device.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteSelected()
+                    },
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = colorScheme.error,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text(
+                        text = "Cancel",
+                        color = colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun HomeTopBar(
+    noteCount: Int,
+    viewMode: NoteViewMode,
+    onCycleViewMode: () -> Unit,
+    onOpenMenu: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Zeno",
+                style = MaterialTheme.typography.displayLarge,
+                color = colorScheme.onSurface,
+            )
+            Text(
+                text = NoteFormatters.formatNoteCount(noteCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val viewIcon = when (viewMode) {
+                NoteViewMode.ADAPTIVE -> Icons.Rounded.Dashboard
+                NoteViewMode.LIST -> Icons.Rounded.ViewAgenda
+                NoteViewMode.GRID -> Icons.Rounded.GridView
+            }
+            CircleIconButton(
+                onClick = onCycleViewMode,
+                contentDescription = "Switch view mode (${viewMode.label})",
+            ) {
+                Icon(
+                    imageVector = viewIcon,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            CircleIconButton(
+                onClick = onOpenMenu,
+                contentDescription = "Open settings menu",
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionTopBar(
+    selectedCount: Int,
+    onSelectAll: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Surface(
+            onClick = onSelectAll,
+            shape = CircleShape,
+            color = colorScheme.surfaceContainer,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DoneAll,
+                    contentDescription = "Select all",
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "$selectedCount selected",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.onSurface,
+                )
+            }
+        }
+
+        Surface(
+            onClick = onCancel,
+            shape = CircleShape,
+            color = colorScheme.surfaceContainer,
+        ) {
+            Text(
+                text = "Cancel",
+                style = MaterialTheme.typography.labelLarge,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingSearchAndCreateDock(
+    searchQuery: String,
+    isDark: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onCreateNote: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
+    val searchBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .height(52.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = dockShadow,
+                    spotColor = dockShadow,
+                ),
+            shape = CircleShape,
+            color = searchBg,
+            border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search notes",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.outline,
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Search notes" },
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearSearch),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Circular icon-only "New Note" button
+        Surface(
+            onClick = onCreateNote,
+            modifier = Modifier
+                .size(52.dp)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = CircleShape,
+                    ambientColor = dockShadow,
+                    spotColor = dockShadow,
+                )
+                .semantics { contentDescription = "New note" },
+            shape = CircleShape,
+            color = colorScheme.primary,
+            contentColor = colorScheme.onPrimary,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "New note",
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionBottomBar(
+    allPinned: Boolean,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val colorScheme = MaterialTheme.colorScheme
+    val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
+    val dockBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .shadow(
+                elevation = 10.dp,
+                shape = CircleShape,
+                ambientColor = dockShadow,
+                spotColor = dockShadow,
+            ),
+        shape = CircleShape,
+        color = dockBg,
+        border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .clickable(onClick = onTogglePin)
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (allPinned) "Unpin" else "Pin",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.onSurface,
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDelete)
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = colorScheme.error,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Delete",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    label: String,
+    showPinIcon: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (showPinIcon) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CircleIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    content: @Composable () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .size(40.dp)
+            .semantics { this.contentDescription = contentDescription },
+        shape = CircleShape,
+        color = colorScheme.surfaceContainer,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun EmptyNotesState(
+    isSearchActive: Boolean,
+    searchQuery: String,
+    onClearSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = if (isSearchActive) "No matching notes" else "A quiet page",
+            style = MaterialTheme.typography.headlineMedium,
+            color = colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (isSearchActive) {
+                "Nothing matched \"$searchQuery\"."
+            } else {
+                "Tap + below to capture a thought, sketch an outline, or start a list."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (isSearchActive) {
+            Spacer(modifier = Modifier.height(14.dp))
+            TextButton(onClick = onClearSearch) {
+                Text(
+                    text = "Clear search",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colorScheme.primary,
+                )
+            }
+        }
+    }
+}

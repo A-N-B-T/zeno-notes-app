@@ -1,0 +1,230 @@
+package com.example.zenonotes.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.zenonotes.di.AppContainer
+import com.example.zenonotes.ui.editor.NoteEditorScreen
+import com.example.zenonotes.ui.home.HomeScreen
+import com.example.zenonotes.ui.viewmodel.EditorViewModel
+import com.example.zenonotes.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ZenoApp(
+    appContainer: AppContainer,
+    onResolvedDarkTheme: (Boolean) -> Unit,
+) {
+    val homeViewModel: HomeViewModel = viewModel(
+        factory = HomeViewModel.Factory(
+            noteRepository = appContainer.noteRepository,
+            preferencesRepository = appContainer.userPreferencesRepository,
+        ),
+    )
+    val editorViewModel: EditorViewModel = viewModel(
+        factory = EditorViewModel.Factory(
+            noteRepository = appContainer.noteRepository,
+        ),
+    )
+
+    val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
+    val editorState by editorViewModel.uiState.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var isEditorVisible by rememberSaveable { mutableStateOf(false) }
+
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = runCatching {
+                val (json, count) = homeViewModel.exportBackupJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Unable to open destination file.")
+                }
+                count
+            }
+            result.onSuccess { count ->
+                showMessage(if (count == 1) "Exported 1 note to JSON" else "Exported $count notes to JSON")
+            }.onFailure { err ->
+                showMessage("Export failed: ${err.localizedMessage ?: "unknown error"}")
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val readResult = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Unable to read selected file.")
+                }
+            }
+            readResult.onSuccess { rawJson ->
+                val importResult = homeViewModel.importBackupJson(rawJson)
+                importResult.onSuccess { count ->
+                    showMessage(if (count == 1) "Imported 1 note" else "Imported $count notes")
+                }.onFailure {
+                    showMessage("Invalid backup JSON file")
+                }
+            }.onFailure { err ->
+                showMessage("Import failed: ${err.localizedMessage ?: "unknown error"}")
+            }
+        }
+    }
+
+    com.example.zenonotes.ui.theme.ZenoTheme(
+        themeMode = homeState.preferences.themeMode,
+    ) {
+        val isDark = com.example.zenonotes.ui.theme.LocalIsDarkTheme.current
+        androidx.compose.runtime.LaunchedEffect(isDark) {
+            onResolvedDarkTheme(isDark)
+        }
+
+        val enterEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
+        val exitEasing = remember { CubicBezierEasing(0.3f, 0f, 1f, 1f) }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            HomeScreen(
+                uiState = homeState,
+                modifier = if (isEditorVisible) {
+                    Modifier.semantics { hideFromAccessibility() }
+                } else {
+                    Modifier
+                },
+                onNoteClick = { noteId ->
+                    editorViewModel.openNote(noteId)
+                    isEditorVisible = true
+                },
+                onCreateNote = {
+                    editorViewModel.openNote(null)
+                    isEditorVisible = true
+                },
+                onSearchQueryChange = homeViewModel::onSearchQueryChange,
+                onClearSearch = homeViewModel::clearSearch,
+                onCycleViewMode = homeViewModel::cycleViewMode,
+                onSelectTheme = homeViewModel::setThemeMode,
+                onSelectSort = homeViewModel::setSort,
+                onToggleSelection = homeViewModel::toggleSelection,
+                onSelectAll = homeViewModel::selectAllVisible,
+                onClearSelection = homeViewModel::clearSelection,
+                onDeleteSelected = homeViewModel::deleteSelectedNotes,
+                onTogglePinSelected = homeViewModel::togglePinSelectedNotes,
+                onPersistReorder = homeViewModel::persistReorderedNotes,
+                onExportJson = {
+                    val dateStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    exportLauncher.launch("zeno-notes-$dateStamp.json")
+                },
+                onImportJson = {
+                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+            )
+
+            AnimatedVisibility(
+                visible = isEditorVisible,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 260, easing = enterEasing),
+                    initialOffsetY = { (it * 0.08f).toInt() },
+                ) + fadeIn(tween(durationMillis = 220, easing = enterEasing)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 180, easing = exitEasing),
+                    targetOffsetY = { (it * 0.08f).toInt() },
+                ) + fadeOut(tween(durationMillis = 160, easing = exitEasing)),
+            ) {
+                NoteEditorScreen(
+                    uiState = editorState,
+                    themeMode = homeState.preferences.themeMode,
+                    onTitleChange = editorViewModel::onTitleChange,
+                    onContentChange = editorViewModel::onContentChange,
+                    onColorSelect = editorViewModel::onColorSelected,
+                    onThemeSelect = homeViewModel::setThemeMode,
+                    onTogglePin = editorViewModel::onTogglePin,
+                    onDeleteNote = {
+                        editorViewModel.deleteCurrentNote {
+                            isEditorVisible = false
+                            showMessage("Note deleted")
+                        }
+                    },
+                    onSaveImmediately = editorViewModel::saveImmediately,
+                    onBack = {
+                        editorViewModel.flushOnExit {
+                            isEditorVisible = false
+                        }
+                    },
+                )
+            }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 86.dp),
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                )
+            }
+        }
+    }
+}

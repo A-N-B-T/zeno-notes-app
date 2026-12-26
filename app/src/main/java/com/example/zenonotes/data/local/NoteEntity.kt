@@ -1,0 +1,24 @@
+package com.example.zenonotes.data.local
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import java.util.UUID
+
+@Entity(tableName = "notes")
+data class NoteEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val title: String = "",
+    val content: String = "",
+    @ColumnInfo(name = "color_key")
+    val colorKey: String = "default",
+    @ColumnInfo(name = "is_pinned")
+    val isPinned: Boolean = false,
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int = 0,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Long = System.currentTimeMillis(),
+)

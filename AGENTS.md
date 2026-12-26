@@ -1,0 +1,24 @@
+# Zeno Notes (Kotlin) Agent Rules
+
+## Native Kotlin + Jetpack Compose Only
+- Keep this project 100% native Android (Kotlin + Jetpack Compose + Material 3). Never add WebView, Capacitor, npm, HTML, or CSS workarounds.
+- Follow `DESIGN.md` for visual styling, paper tones, spacing, and light/dark themes.
+
+## Always-On Pixel 10 Pro XL Verification After Edits
+After finishing any code, UI, or config edit, **never stop after editing files**:
+1. Build and install via Gradle (`.\gradlew.bat installDebug`) and launch the app on the running **Pixel 10 Pro XL** emulator using `adb`.
+2. **Visually inspect** the live screen/screenshots for overlap, clipping, or broken layout in **both dark mode and light mode**.
+3. **Interact with the changed feature** on the emulator (taps, typing, keyboard open/close, scrolling, drag/reorder, back navigation) to confirm smooth native behavior.
+4. **Check `adb logcat`** for crashes, exceptions, or Compose runtime errors.
+5. If the Pixel 10 Pro XL emulator is not running or unreachable, **stop and tell the user** instead of skipping verification.
+
+## Safe Local Git Commits
+After verification passes:
+- Run unit tests (`.\gradlew.bat testDebugUnitTest`) if tests exist and check `git status` / `git diff`.
+- Never stage or commit secrets, API keys, keystores (`*.jks`, `*.keystore`), `google-services.json`, `local.properties`, or build artifacts.
+- Commit locally with a clear message and report the commit hash. Do **not** push to any remote repository unless the user explicitly configures a new Zeno Kotlin remote and asks to push.
+
+## UI & Data Invariants
+- Use native Compose edge-to-edge `imePadding()` / `WindowInsets` for smooth keyboard open/close animations with zero layout jumps.
+- Use Compose `BackHandler` for layered back navigation (close popovers, dialogs, selection mode, or editor before exiting).
+- If Firestore is added later, respect `firestore.rules`: keep `'system'` theme local and sync only resolved `'light'` or `'dark'` to Firestore.

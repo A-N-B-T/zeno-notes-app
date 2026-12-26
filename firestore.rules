@@ -1,0 +1,199 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Ostracon is an offline-first personal notes application using Firebase Auth
+// (Google Sign-In) and Cloud Firestore. All user data is strictly private and
+// scoped to the authenticated user's UID; there are no public collections, no
+// shared/collaborative documents, and no client-managed roles.
+//
+// Collection: users
+// Document ID: {uid} (must match request.auth.uid)
+// Fields:
+//   - view: string (required, enum: 'adaptive' | 'list' | 'grid') - active notes layout mode
+//   - sortKey: string (required, enum: 'custom' | 'created' | 'modified' | 'name') - active sort key
+//   - sortDirs: map (required, exact keys: 'created', 'modified', 'name'; each value 'asc' | 'desc') - per-key sort directions
+//   - theme: string (required, enum: 'light' | 'dark') - UI theme preference
+//   - updatedAt: int|float (required, > 0 and <= 253402300799999) - client Unix epoch ms timestamp
+//
+// Collection: users/{uid}/notes
+// Document ID: {noteId} (1..128 chars, must equal document `id` field)
+// Fields:
+//   - id: string (required, immutable, 1..128 chars/bytes, non-blank, == noteId) - note identifier
+//   - payload: string (required, 1..500000 chars and <= 500000 UTF-8 bytes) - JSON-serialized note data
+//   - modifiedAt: int|float (required, >= 0 and <= 253402300799999) - note last-modified epoch ms
+//   - updatedAt: int|float (required, > 0 and <= 253402300799999) - sync update epoch ms
+//
+// Collection: users/{uid}/trash
+// Document ID: {trashId} (1..128 chars, must equal document `id` field)
+// Fields:
+//   - id: string (required, immutable, 1..128 chars/bytes, non-blank, == trashId) - trashed note identifier
+//   - payload: string (required, 1..500000 chars and <= 500000 UTF-8 bytes) - JSON-serialized trashed note data
+//   - deletedAt: int|float (required, >= 0 and <= 253402300799999) - note deletion epoch ms
+//   - updatedAt: int|float (required, > 0 and <= 253402300799999) - sync update epoch ms
+//
+// Assumptions & Offline-First Notes:
+//   - Numeric epoch timestamps (rather than request.time freshness windows) are used so
+//     offline edits and deletions created hours or days earlier sync cleanly on reconnect.
+//   - Upper numeric bound 253402300799999 (9999-12-31T23:59:59.999Z) rejects NaN/Infinity/overflow.
+//   - Subcollections `notes` and `trash` are scoped strictly by `isOwner(uid)` and do not
+//     require `exists(/databases/$(database)/documents/users/$(uid))`, allowing parallel initial
+//     sync, first-sign-in reads, offline writes, and account cleanup without extra read costs.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target user path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify uid field (if ever present) matches the caller on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field (if ever present) is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required top-level fields exist after the write
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate document contains only allowed top-level fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields are not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a string's character and UTF-8 byte length bounds
+    function isValidBoundedString(val, minLen, maxLen) {
+      return val is string &&
+             val.size() >= minLen &&
+             val.size() <= maxLen &&
+             val.toUtf8().size() <= maxLen;
+    }
+
+    // Validate a document ID string matching its path wildcard
+    function isValidDocumentId(val, docId) {
+      return isValidBoundedString(val, 1, 128) &&
+             val.trim().size() > 0 &&
+             val == docId;
+    }
+
+    // Validate that a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate a positive numeric epoch timestamp (> 0, bounded against Infinity/overflow)
+    function isValidPositiveEpoch(val) {
+      return (val is int || val is float) &&
+             val > 0 &&
+             val <= 253402300799999;
+    }
+
+    // Validate a non-negative numeric epoch timestamp (>= 0, bounded against Infinity/overflow)
+    function isValidNonNegativeEpoch(val) {
+      return (val is int || val is float) &&
+             val >= 0 &&
+             val <= 253402300799999;
+    }
+
+    // Validate sortDirs map schema and enum values
+    function isValidSortDirs(sortDirs) {
+      return isValidMap(sortDirs, ['created', 'modified', 'name']) &&
+             sortDirs.keys().hasAll(['created', 'modified', 'name']) &&
+             sortDirs.created is string && sortDirs.created in ['asc', 'desc'] &&
+             sortDirs.modified is string && sortDirs.modified in ['asc', 'desc'] &&
+             sortDirs.name is string && sortDirs.name in ['asc', 'desc'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['view', 'sortKey', 'sortDirs', 'theme', 'updatedAt']) &&
+             hasOnlyAllowedFields(['view', 'sortKey', 'sortDirs', 'theme', 'updatedAt']) &&
+             data.view is string && data.view in ['adaptive', 'list', 'grid'] &&
+             data.sortKey is string && data.sortKey in ['custom', 'created', 'modified', 'name'] &&
+             isValidSortDirs(data.sortDirs) &&
+             data.theme is string && data.theme in ['light', 'dark'] &&
+             isValidPositiveEpoch(data.updatedAt);
+    }
+
+    function isValidNote(data, noteId) {
+      return hasRequiredFields(['id', 'payload', 'modifiedAt', 'updatedAt']) &&
+             hasOnlyAllowedFields(['id', 'payload', 'modifiedAt', 'updatedAt']) &&
+             isValidDocumentId(data.id, noteId) &&
+             isValidBoundedString(data.payload, 1, 500000) &&
+             isValidNonNegativeEpoch(data.modifiedAt) &&
+             isValidPositiveEpoch(data.updatedAt);
+    }
+
+    function isValidTrashNote(data, trashId) {
+      return hasRequiredFields(['id', 'payload', 'deletedAt', 'updatedAt']) &&
+             hasOnlyAllowedFields(['id', 'payload', 'deletedAt', 'updatedAt']) &&
+             isValidDocumentId(data.id, trashId) &&
+             isValidBoundedString(data.payload, 1, 500000) &&
+             isValidNonNegativeEpoch(data.deletedAt) &&
+             isValidPositiveEpoch(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Strictly private per-user preferences, layout, sort, and theme state
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && uidUnchanged() && isValidUser(request.resource.data);
+      allow update: if isOwner(uid) && uidNotModified() && isValidUser(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      // Strictly private active note documents
+      match /notes/{noteId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && uidUnchanged() && isValidNote(request.resource.data, noteId);
+        allow update: if isOwner(uid) && uidNotModified() && areImmutableFieldsUnchanged(['id']) && isValidNote(request.resource.data, noteId);
+        allow delete: if isOwner(uid);
+      }
+
+      // Strictly private trashed note documents
+      match /trash/{trashId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && uidUnchanged() && isValidTrashNote(request.resource.data, trashId);
+        allow update: if isOwner(uid) && uidNotModified() && areImmutableFieldsUnchanged(['id']) && isValidTrashNote(request.resource.data, trashId);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Default deny-all fallback for every other document path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
