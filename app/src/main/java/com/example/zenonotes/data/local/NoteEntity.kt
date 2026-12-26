@@ -27,6 +27,8 @@ data class NoteEntity(
     val attachmentsJson: String = "[]",
     @ColumnInfo(name = "formatting_json")
     val formattingJson: String = "[]",
+    @ColumnInfo(name = "checklist_json")
+    val checklistJson: String = "[]",
     @ColumnInfo(name = "deleted_at")
     val deletedAt: Long? = null,
     @ColumnInfo(name = "sync_updated_at")
@@ -35,4 +37,5 @@ data class NoteEntity(
     val isTrashed: Boolean get() = deletedAt != null
     val attachments: List<NoteAttachment> get() = NoteAttachmentCodec.decode(attachmentsJson)
     val richTextSpans: List<RichTextSpan> get() = RichTextCodec.decode(formattingJson)
+    val checklistItems: List<ChecklistItem> get() = ChecklistCodec.decode(checklistJson)
 }

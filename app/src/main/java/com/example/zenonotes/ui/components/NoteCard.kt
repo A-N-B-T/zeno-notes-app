@@ -6,8 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PushPin
@@ -32,25 +33,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.zenonotes.data.local.AttachmentType
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
+import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
@@ -61,7 +63,6 @@ import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteAttachmentManager
-import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFormatters
 import java.io.File
 
@@ -73,6 +74,7 @@ fun NoteCard(
     isDragging: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    clickEnabled: Boolean = true,
 ) {
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
@@ -80,15 +82,30 @@ fun NoteCard(
     val paperTone = NotePaperTone.fromKey(note.colorKey)
     val cardColor = paperTone.cardColor(isDark)
 
-    val backgroundBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = note.backgroundUri) {
-        value = NoteBackgroundManager.loadCardBitmap(context, note.backgroundUri, thumbnail = true)
+    val bgUri = note.backgroundUri?.takeIf { it.isNotBlank() }
+    val hasBackground = bgUri != null
+    val backgroundRequest = remember(bgUri) {
+        bgUri?.let { uri ->
+            val model: Any = if (
+                uri.startsWith("content://") ||
+                uri.startsWith("file://") ||
+                uri.startsWith("http://") ||
+                uri.startsWith("https://")
+            ) {
+                uri
+            } else {
+                File(uri)
+            }
+            val cacheKey = "note_bg_card_$uri"
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(520, 520)
+                .memoryCacheKey(cacheKey)
+                .placeholderMemoryCacheKey(cacheKey)
+                .crossfade(false)
+                .build()
+        }
     }
-    val hasBackground = backgroundBitmap != null
-    val bgAlpha by animateFloatAsState(
-        targetValue = if (hasBackground) 1f else 0f,
-        animationSpec = ZenoMotion.glideTween(360),
-        label = "cardBgAlpha",
-    )
 
     val elevation by animateDpAsState(
         targetValue = when {
@@ -141,6 +158,12 @@ fun NoteCard(
     }
     val primaryVisual = visualAttachments.firstOrNull()
     val extraVisualCount = (visualAttachments.size - 1).coerceAtLeast(0)
+    val checklistPreviewItems = remember(note.checklistJson) {
+        ChecklistOperations.previewOrdered(ChecklistCodec.decode(note.checklistJson))
+            .filter { it.text.isNotBlank() }
+    }
+    val hasChecklist = checklistPreviewItems.isNotEmpty()
+    val hasBody = note.content.isNotBlank()
 
     val titleMaxLines = when {
         viewMode == NoteViewMode.LIST -> 1
@@ -149,11 +172,24 @@ fun NoteCard(
         else -> 3
     }
     val bodyMaxLines = when {
+        viewMode == NoteViewMode.LIST && hasChecklist -> 1
         viewMode == NoteViewMode.LIST -> 2
         viewMode == NoteViewMode.GRID && primaryVisual != null -> 1
+        viewMode == NoteViewMode.GRID && hasChecklist -> 2
         viewMode == NoteViewMode.GRID -> 5
+        hasChecklist -> 3
         primaryVisual != null -> 5
         else -> 8
+    }
+    val maxChecklistItems = when {
+        viewMode == NoteViewMode.LIST && hasBody -> 1
+        viewMode == NoteViewMode.LIST -> 2
+        viewMode == NoteViewMode.GRID && (primaryVisual != null || hasBody) -> 2
+        viewMode == NoteViewMode.GRID -> 4
+        primaryVisual != null && hasBody -> 3
+        primaryVisual != null -> 4
+        hasBody -> 4
+        else -> 6
     }
     val sizeModifier = when (viewMode) {
         NoteViewMode.GRID -> Modifier.height(180.dp)
@@ -190,16 +226,14 @@ fun NoteCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick),
+                .then(if (clickEnabled) Modifier.clickable(onClick = onClick) else Modifier),
         ) {
-            if (backgroundBitmap != null) {
+            if (backgroundRequest != null) {
                 Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .alpha(bgAlpha),
+                    modifier = Modifier.matchParentSize(),
                 ) {
-                    Image(
-                        bitmap = backgroundBitmap!!,
+                    AsyncImage(
+                        model = backgroundRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.matchParentSize(),
@@ -252,6 +286,8 @@ fun NoteCard(
                             Column(modifier = Modifier.weight(1f)) {
                                 NoteCardTextBlock(
                                     note = note,
+                                    checklistItems = checklistPreviewItems,
+                                    maxChecklistItems = maxChecklistItems,
                                     titleMaxLines = titleMaxLines,
                                     bodyMaxLines = bodyMaxLines,
                                     titleBodyGap = titleBodyGap,
@@ -284,6 +320,8 @@ fun NoteCard(
 
                         NoteCardTextBlock(
                             note = note,
+                            checklistItems = checklistPreviewItems,
+                            maxChecklistItems = maxChecklistItems,
                             titleMaxLines = titleMaxLines,
                             bodyMaxLines = bodyMaxLines,
                             titleBodyGap = titleBodyGap,
@@ -368,6 +406,8 @@ fun NoteCard(
 @Composable
 private fun NoteCardTextBlock(
     note: NoteEntity,
+    checklistItems: List<ChecklistItem>,
+    maxChecklistItems: Int,
     titleMaxLines: Int,
     bodyMaxLines: Int,
     titleBodyGap: androidx.compose.ui.unit.Dp,
@@ -399,7 +439,7 @@ private fun NoteCardTextBlock(
                 )
             }
         }
-        if (note.content.isNotBlank()) {
+        if (note.content.isNotBlank() || checklistItems.isNotEmpty()) {
             Spacer(modifier = Modifier.height(titleBodyGap))
         }
     } else if (note.isPinned) {
@@ -440,6 +480,96 @@ private fun NoteCardTextBlock(
             overflow = TextOverflow.Ellipsis,
         )
     }
+
+    if (checklistItems.isNotEmpty()) {
+        if (note.content.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+        NoteCardChecklistPreview(
+            items = checklistItems,
+            maxItems = maxChecklistItems,
+            hasBackground = hasBackground,
+        )
+    }
+}
+
+@Composable
+private fun NoteCardChecklistPreview(
+    items: List<ChecklistItem>,
+    maxItems: Int,
+    hasBackground: Boolean,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val visible = items.take(maxItems.coerceAtLeast(1))
+    val remaining = (items.size - visible.size).coerceAtLeast(0)
+    val miniBoxShape = RoundedCornerShape(3.5.dp)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        visible.forEach { item ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(miniBoxShape)
+                        .then(
+                            if (item.isChecked) {
+                                Modifier.background(colorScheme.primary)
+                            } else {
+                                Modifier.border(
+                                    width = 1.25.dp,
+                                    color = if (hasBackground) {
+                                        colorScheme.onSurface.copy(alpha = 0.72f)
+                                    } else {
+                                        colorScheme.outline
+                                    },
+                                    shape = miniBoxShape,
+                                )
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (item.isChecked) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(9.5.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = item.text.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        item.isChecked && hasBackground -> colorScheme.onSurface.copy(alpha = 0.56f)
+                        item.isChecked -> colorScheme.outline.copy(alpha = 0.86f)
+                        hasBackground -> colorScheme.onSurface.copy(alpha = 0.88f)
+                        else -> colorScheme.onSurfaceVariant
+                    },
+                    textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (remaining > 0) {
+            Text(
+                text = "+$remaining more",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (hasBackground) colorScheme.onSurfaceVariant else colorScheme.outline,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 20.dp),
+            )
+        }
+    }
 }
 
 @Composable
@@ -452,10 +582,13 @@ private fun NoteCardThumbnail(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val request = remember(attachment.filePath) {
+        val cacheKey = "note_thumb_${attachment.filePath}"
         ImageRequest.Builder(context)
             .data(File(attachment.filePath))
             .size(480, 360)
-            .crossfade(true)
+            .memoryCacheKey(cacheKey)
+            .placeholderMemoryCacheKey(cacheKey)
+            .crossfade(false)
             .build()
     }
     val thumbBg = if (attachment.type == AttachmentType.SKETCH) {

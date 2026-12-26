@@ -119,7 +119,8 @@ class HomeViewModel(
         } else {
             allNotes.filter { note ->
                 note.title.contains(trimmedQuery, ignoreCase = true) ||
-                    note.content.contains(trimmedQuery, ignoreCase = true)
+                    note.content.contains(trimmedQuery, ignoreCase = true) ||
+                    note.checklistItems.any { it.text.contains(trimmedQuery, ignoreCase = true) }
             }
         }
 
@@ -373,15 +374,16 @@ class HomeViewModel(
 
     /**
      * Persists reordered note lists immediately to Room in a single atomic transaction
-     * and switches sort mode to MANUAL so the user's arrangement stays sticky.
+     * and then switches sort mode to MANUAL so DataStore never emits a stale sort order
+     * before Room commits the new sortOrder values.
      */
     fun persistReorderedNotes(pinnedOrdered: List<NoteEntity>, regularOrdered: List<NoteEntity>) {
         val combinedIds = (pinnedOrdered + regularOrdered).map { it.id }
         viewModelScope.launch {
+            noteRepository.persistOrder(combinedIds)
             if (uiState.value.preferences.sortMode != NoteSortMode.MANUAL) {
                 preferencesRepository.setSort(NoteSortMode.MANUAL, ascending = false)
             }
-            noteRepository.persistOrder(combinedIds)
         }
     }
 

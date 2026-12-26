@@ -8,8 +8,9 @@ import kotlin.math.abs
 
 object NoteFormatters {
 
-    fun countWords(title: String, content: String): Int {
-        val combined = "$title $content".trim()
+    fun countWords(title: String, content: String, checklistTexts: List<String> = emptyList()): Int {
+        val extra = if (checklistTexts.isEmpty()) "" else checklistTexts.joinToString(" ")
+        val combined = "$title $content $extra".trim()
         if (combined.isEmpty()) return 0
         return combined.split(Regex("\\s+")).count { it.isNotEmpty() }
     }

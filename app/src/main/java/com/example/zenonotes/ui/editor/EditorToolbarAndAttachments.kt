@@ -131,6 +131,7 @@ data class EditorFormatState(
 fun EditorBottomToolbar(
     isDark: Boolean,
     isInsertMenuOpen: Boolean,
+    isChecklistActive: Boolean,
     isTextColorMenuOpen: Boolean,
     isHighlightColorMenuOpen: Boolean,
     isFontSizeMenuOpen: Boolean,
@@ -231,7 +232,8 @@ fun EditorBottomToolbar(
             // Checklist
             ToolbarIconButton(
                 icon = Icons.Outlined.CheckBox,
-                contentDescription = "Insert checklist item",
+                contentDescription = "Checklist",
+                active = isChecklistActive,
                 onClick = onInsertChecklist,
             )
 

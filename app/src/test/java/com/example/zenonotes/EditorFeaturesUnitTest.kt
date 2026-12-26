@@ -1,5 +1,8 @@
 package com.example.zenonotes
 
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
+import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.RichTextCodec
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
@@ -181,5 +184,39 @@ class EditorFeaturesUnitTest {
         assertEquals(6, spans[0].start)
         assertEquals(11, spans[0].end)
         assertNull(RichTextSpanEngine.resolveStyleAt(spans, 11, text.length, text.length).textColorArgb)
+    }
+
+    @Test
+    fun checklistOperationsOrderToggleSplitAndCodecRoundTrip() {
+        val (list1, first) = ChecklistOperations.addItem(emptyList(), text = "Milk", id = "c1")
+        val (list2, second) = ChecklistOperations.addItem(list1, text = "Eggs", afterItemId = first.id, id = "c2")
+        val (list3, third) = ChecklistOperations.addItem(list2, text = "Bread", afterItemId = second.id, id = "c3")
+
+        assertEquals(listOf("Milk", "Eggs", "Bread"), ChecklistOperations.activeItems(list3).map { it.text })
+        assertTrue(ChecklistOperations.completedItems(list3).isEmpty())
+
+        // Check first and third -> active has Eggs, completed has Milk + Bread
+        val afterChecks = ChecklistOperations.toggleChecked(
+            ChecklistOperations.toggleChecked(list3, first.id),
+            third.id,
+        )
+        assertEquals(listOf("Eggs"), ChecklistOperations.activeItems(afterChecks).map { it.text })
+        assertEquals(listOf("Milk", "Bread"), ChecklistOperations.completedItems(afterChecks).map { it.text })
+        assertEquals(listOf("Eggs", "Milk", "Bread"), ChecklistOperations.previewOrdered(afterChecks).map { it.text })
+
+        // Uncheck Milk -> returns to active list in its original relative position before Eggs
+        val afterUncheck = ChecklistOperations.toggleChecked(afterChecks, first.id)
+        assertEquals(listOf("Milk", "Eggs"), ChecklistOperations.activeItems(afterUncheck).map { it.text })
+        assertEquals(listOf("Bread"), ChecklistOperations.completedItems(afterUncheck).map { it.text })
+
+        // Codec round-trip preserves id, text, isChecked, order
+        val encoded = ChecklistCodec.encode(afterUncheck)
+        val decoded = ChecklistCodec.decode(encoded)
+        assertEquals(afterUncheck, decoded)
+
+        // Converting a regular body line extracts it cleanly without stray newlines
+        val extracted = ChecklistOperations.extractCurrentLineForChecklist("Intro note\nBuy coffee\nOutro", 15)
+        assertEquals("Buy coffee", extracted?.itemText)
+        assertEquals("Intro note\nOutro", extracted?.remainingBody)
     }
 }

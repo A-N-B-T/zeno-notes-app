@@ -1,5 +1,7 @@
 package com.example.zenonotes.data.sync
 
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
@@ -188,6 +190,8 @@ data class FirestoreNotePayload(
     val updatedAt: Long = 0L,
     val deletedAt: Long? = null,
     val formattingJson: String = "[]",
+    val checklist: List<ChecklistItem> = emptyList(),
+    val checklistJson: String? = null,
     // Optional compatibility fields if notes were created by Ostracon web client
     val body: String? = null,
     val pinned: Boolean? = null,
@@ -317,6 +321,7 @@ object FirestoreNoteCodec {
             updatedAt = FirestoreRuleLimits.clampNonNegativeEpoch(note.updatedAt),
             deletedAt = note.deletedAt?.let { FirestoreRuleLimits.clampNonNegativeEpoch(it) },
             formattingJson = note.formattingJson.ifBlank { "[]" },
+            checklist = note.checklistItems,
         )
         val serialized = json.encodeToString(dto)
         if (FirestoreRuleLimits.isValidPayload(serialized)) return serialized
@@ -349,6 +354,13 @@ object FirestoreNoteCodec {
         val resolvedContent = dto.content.ifEmpty { dto.body.orEmpty() }
         val resolvedPinned = dto.isPinned || (dto.pinned == true)
         val resolvedOrder = if (dto.sortOrder != 0) dto.sortOrder else (dto.order ?: 0)
+        val resolvedChecklistJson = when {
+            dto.checklist.isNotEmpty() -> ChecklistCodec.encode(dto.checklist)
+            !dto.checklistJson.isNullOrBlank() && dto.checklistJson != "[]" -> {
+                ChecklistCodec.encode(ChecklistCodec.decode(dto.checklistJson))
+            }
+            else -> "[]"
+        }
 
         return NoteEntity(
             id = docId,
@@ -360,6 +372,7 @@ object FirestoreNoteCodec {
             createdAt = resolvedCreatedAt,
             updatedAt = resolvedUpdatedAt,
             formattingJson = dto.formattingJson.ifBlank { "[]" },
+            checklistJson = resolvedChecklistJson,
             deletedAt = forcedDeletedAt,
             syncUpdatedAt = FirestoreRuleLimits.clampPositiveEpoch(syncUpdatedAt),
         )

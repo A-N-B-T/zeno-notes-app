@@ -1,5 +1,7 @@
 package com.example.zenonotes
 
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
@@ -81,6 +83,12 @@ class FirestoreSyncSchemaAndMergeTest {
             sortOrder = 2,
             createdAt = 1_700_000_100_000L,
             updatedAt = 1_700_000_200_000L,
+            checklistJson = ChecklistCodec.encode(
+                listOf(
+                    ChecklistItem(id = "chk-1", text = "Steep oolong tea", isChecked = true, order = 0),
+                    ChecklistItem(id = "chk-2", text = "Write reflection", isChecked = false, order = 1),
+                ),
+            ),
             deletedAt = null,
             syncUpdatedAt = 1_700_000_250_000L,
         )

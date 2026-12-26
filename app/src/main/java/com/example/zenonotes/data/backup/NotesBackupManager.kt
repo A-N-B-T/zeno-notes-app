@@ -1,5 +1,7 @@
 package com.example.zenonotes.data.backup
 
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.NoteEntity
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -19,6 +21,8 @@ data class BackupNoteDto(
     val backgroundUri: String? = null,
     val attachmentsJson: String = "[]",
     val formattingJson: String = "[]",
+    val checklist: List<ChecklistItem> = emptyList(),
+    val checklistJson: String = "[]",
 )
 
 @Serializable
@@ -58,6 +62,8 @@ object NotesBackupManager {
                     backgroundUri = note.backgroundUri,
                     attachmentsJson = note.attachmentsJson,
                     formattingJson = note.formattingJson,
+                    checklist = note.checklistItems,
+                    checklistJson = note.checklistJson,
                 )
             },
         )
@@ -93,6 +99,13 @@ object NotesBackupManager {
                     backgroundUri = dto.backgroundUri?.takeIf { it.isNotBlank() },
                     attachmentsJson = dto.attachmentsJson.ifBlank { "[]" },
                     formattingJson = dto.formattingJson.ifBlank { "[]" },
+                    checklistJson = when {
+                        dto.checklist.isNotEmpty() -> ChecklistCodec.encode(dto.checklist)
+                        dto.checklistJson.isNotBlank() && dto.checklistJson != "[]" -> {
+                            ChecklistCodec.encode(ChecklistCodec.decode(dto.checklistJson))
+                        }
+                        else -> "[]"
+                    },
                 )
             }
         }

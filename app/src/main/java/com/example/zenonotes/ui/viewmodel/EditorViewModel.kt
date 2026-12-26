@@ -3,6 +3,9 @@ package com.example.zenonotes.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
+import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
@@ -25,6 +28,7 @@ data class EditorUiState(
     val title: String = "",
     val content: String = "",
     val spans: List<RichTextSpan> = emptyList(),
+    val checklistItems: List<ChecklistItem> = emptyList(),
     val colorKey: String = "default",
     val backgroundUri: String? = null,
     val attachments: List<NoteAttachment> = emptyList(),
@@ -41,13 +45,18 @@ data class EditorUiState(
     val externalContentVersion: Int = 0,
 ) {
     val isBlankNote: Boolean
-        get() = title.isBlank() && content.isBlank() && backgroundUri.isNullOrBlank() && attachments.isEmpty()
+        get() = title.isBlank() &&
+            content.isBlank() &&
+            checklistItems.none { it.text.isNotBlank() } &&
+            backgroundUri.isNullOrBlank() &&
+            attachments.isEmpty()
 }
 
 private data class EditorSnapshot(
     val title: String,
     val content: String,
     val spans: List<RichTextSpan>,
+    val checklistItems: List<ChecklistItem>,
 )
 
 class EditorViewModel(
@@ -75,6 +84,7 @@ class EditorViewModel(
                     title = "",
                     content = "",
                     spans = emptyList(),
+                    checklistItems = emptyList(),
                     colorKey = draft.colorKey,
                     backgroundUri = null,
                     attachments = emptyList(),
@@ -94,6 +104,7 @@ class EditorViewModel(
                         title = existing.title,
                         content = existing.content,
                         spans = RichTextSpanEngine.normalize(existing.richTextSpans, existing.content.length),
+                        checklistItems = existing.checklistItems,
                         colorKey = existing.colorKey,
                         backgroundUri = existing.backgroundUri,
                         attachments = existing.attachments,
@@ -126,6 +137,7 @@ class EditorViewModel(
             title = current.title,
             content = current.content,
             spans = current.spans,
+            checklistItems = current.checklistItems,
         )
         if (undoStack.lastOrNull() != snapshot) {
             undoStack.addLast(snapshot)
@@ -191,13 +203,14 @@ class EditorViewModel(
     fun onUndo() {
         val previous = undoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        redoStack.addLast(EditorSnapshot(current.title, current.content, current.spans))
+        redoStack.addLast(EditorSnapshot(current.title, current.content, current.spans, current.checklistItems))
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
                 title = previous.title,
                 content = previous.content,
                 spans = previous.spans,
+                checklistItems = previous.checklistItems,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
@@ -211,13 +224,14 @@ class EditorViewModel(
     fun onRedo() {
         val next = redoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        undoStack.addLast(EditorSnapshot(current.title, current.content, current.spans))
+        undoStack.addLast(EditorSnapshot(current.title, current.content, current.spans, current.checklistItems))
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
                 title = next.title,
                 content = next.content,
                 spans = next.spans,
+                checklistItems = next.checklistItems,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
@@ -226,6 +240,111 @@ class EditorViewModel(
             )
         }
         scheduleAutoSave()
+    }
+
+    fun onAddChecklistItem(text: String = "", afterItemId: String? = null): String {
+        val now = System.currentTimeMillis()
+        var createdId = ""
+        _uiState.update { current ->
+            pushUndoSnapshot(current)
+            val (nextItems, created) = ChecklistOperations.addItem(
+                items = current.checklistItems,
+                text = text,
+                afterItemId = afterItemId,
+            )
+            createdId = created.id
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        scheduleAutoSave()
+        return createdId
+    }
+
+    fun onConvertBodyLineToChecklist(
+        updatedContent: String,
+        updatedSpans: List<RichTextSpan>,
+        lineText: String,
+    ): String {
+        val now = System.currentTimeMillis()
+        var createdId = ""
+        _uiState.update { current ->
+            pushUndoSnapshot(current)
+            val normalizedSpans = RichTextSpanEngine.normalize(updatedSpans, updatedContent.length)
+            val (nextItems, created) = ChecklistOperations.addItem(
+                items = current.checklistItems,
+                text = lineText,
+                afterItemId = null,
+            )
+            createdId = created.id
+            current.copy(
+                content = updatedContent,
+                spans = normalizedSpans,
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        saveImmediately()
+        return createdId
+    }
+
+    fun onChecklistItemTextChange(itemId: String, newText: String) {
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            val existing = current.checklistItems.firstOrNull { it.id == itemId } ?: return@update current
+            if (existing.text == newText) return@update current
+            pushUndoSnapshot(current)
+            val nextItems = ChecklistOperations.updateText(current.checklistItems, itemId, newText)
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun onToggleChecklistItem(itemId: String) {
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            if (current.checklistItems.none { it.id == itemId }) return@update current
+            pushUndoSnapshot(current)
+            val nextItems = ChecklistOperations.toggleChecked(current.checklistItems, itemId)
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        saveImmediately()
+    }
+
+    fun onRemoveChecklistItem(itemId: String) {
+        val now = System.currentTimeMillis()
+        _uiState.update { current ->
+            if (current.checklistItems.none { it.id == itemId }) return@update current
+            pushUndoSnapshot(current)
+            val nextItems = ChecklistOperations.removeItem(current.checklistItems, itemId)
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        saveImmediately()
     }
 
     fun onAddAttachment(attachment: NoteAttachment) {
@@ -320,6 +439,7 @@ class EditorViewModel(
                 backgroundUri = state.backgroundUri,
                 attachmentsJson = NoteAttachmentCodec.encode(state.attachments),
                 formattingJson = RichTextCodec.encode(state.spans),
+                checklistJson = ChecklistCodec.encode(state.checklistItems),
                 deletedAt = System.currentTimeMillis(),
             )
         } else {
@@ -357,6 +477,7 @@ class EditorViewModel(
             backgroundUri = state.backgroundUri,
             attachmentsJson = NoteAttachmentCodec.encode(state.attachments),
             formattingJson = RichTextCodec.encode(state.spans),
+            checklistJson = ChecklistCodec.encode(state.checklistItems),
             deletedAt = null,
         )
         noteRepository.saveNote(entity)

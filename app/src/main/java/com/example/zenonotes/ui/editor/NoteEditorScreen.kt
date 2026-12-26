@@ -88,6 +88,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -119,6 +120,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.RichTextSpan
 import com.example.zenonotes.data.local.RichTextSpanEngine
@@ -155,6 +157,11 @@ fun NoteEditorScreen(
     onTitleChange: (String) -> Unit,
     onContentChange: (String, List<RichTextSpan>?) -> Unit,
     onSpansChange: (List<RichTextSpan>) -> Unit,
+    onAddChecklistItem: (text: String, afterItemId: String?) -> String,
+    onConvertBodyLineToChecklist: (updatedContent: String, updatedSpans: List<RichTextSpan>, lineText: String) -> String,
+    onChecklistItemTextChange: (String, String) -> Unit,
+    onToggleChecklistItem: (String) -> Unit,
+    onRemoveChecklistItem: (String) -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddAttachment: (NoteAttachment) -> Unit,
@@ -207,6 +214,10 @@ fun NoteEditorScreen(
     var rootLeftPx by remember { mutableFloatStateOf(0f) }
     var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
     var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
+    var isBodyFocused by remember(uiState.noteId) { mutableStateOf(false) }
+    var focusedChecklistItemId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
+    var pendingChecklistFocusId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
+    var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
 
     fun closeAllToolbarPopovers(
         keepInsert: Boolean = false,
@@ -657,7 +668,100 @@ fun NoteEditorScreen(
         }
     }
 
-    val wordCount = NoteFormatters.countWords(uiState.title, uiState.content)
+    fun handleChecklistToolbarTap() {
+        val currentFocusedId = focusedChecklistItemId
+        if (currentFocusedId != null) {
+            val focusedItem = uiState.checklistItems.firstOrNull { it.id == currentFocusedId }
+            if (focusedItem != null && focusedItem.text.isEmpty()) {
+                val prevId = ChecklistOperations.previousVisualItemId(uiState.checklistItems, currentFocusedId)
+                focusedChecklistItemId = null
+                onRemoveChecklistItem(currentFocusedId)
+                if (prevId != null) {
+                    pendingChecklistFocusId = prevId
+                } else {
+                    runCatching { bodyFocusRequester.requestFocus() }
+                }
+                return
+            }
+            val newId = onAddChecklistItem("", currentFocusedId)
+            pendingChecklistFocusId = newId
+            return
+        }
+
+        // Convert the active non-empty body line into a real interactive checklist item when possible
+        val bodyText = bodyTextFieldValue.text
+        val shouldTryExtractLine = bodyText.isNotBlank() && (isBodyFocused || uiState.checklistItems.isEmpty())
+        val extracted = if (shouldTryExtractLine) {
+            ChecklistOperations.extractCurrentLineForChecklist(bodyText, globalBodySelection.end)
+        } else {
+            null
+        }
+        if (extracted != null) {
+            val nextCursor = extracted.removeStart.coerceIn(0, extracted.remainingBody.length)
+            val nextSpans = RichTextSpanEngine.applyTextEdit(
+                oldText = bodyText,
+                newText = extracted.remainingBody,
+                oldSpans = localSpans,
+                oldSelectionStart = extracted.removeStart,
+                oldSelectionEnd = extracted.removeEnd,
+                newSelectionStart = nextCursor,
+                newSelectionEnd = nextCursor,
+                typingStyle = RichTextStyle(),
+            )
+            bodyTextFieldValue = TextFieldValue(extracted.remainingBody, TextRange(nextCursor))
+            localSpans = nextSpans
+            globalBodySelection = TextRange(nextCursor)
+            val newId = onConvertBodyLineToChecklist(
+                extracted.remainingBody,
+                nextSpans,
+                extracted.itemText,
+            )
+            pendingChecklistFocusId = newId
+        } else {
+            val anchorId = ChecklistOperations.activeItems(uiState.checklistItems).lastOrNull()?.id
+            val newId = onAddChecklistItem("", anchorId)
+            pendingChecklistFocusId = newId
+        }
+    }
+
+    fun handleAddChecklistItemAfter(afterItemId: String?, initialText: String) {
+        val newId = onAddChecklistItem(initialText, afterItemId)
+        pendingChecklistFocusId = newId
+    }
+
+    fun handleBackspaceEmptyChecklistItem(itemId: String) {
+        val prevId = ChecklistOperations.previousVisualItemId(uiState.checklistItems, itemId)
+        if (focusedChecklistItemId == itemId) {
+            focusedChecklistItemId = null
+        }
+        onRemoveChecklistItem(itemId)
+        if (prevId != null) {
+            pendingChecklistFocusId = prevId
+        } else {
+            runCatching { bodyFocusRequester.requestFocus() }
+        }
+    }
+
+    fun handleRemoveChecklistItem(itemId: String) {
+        if (focusedChecklistItemId == itemId) {
+            focusedChecklistItemId = null
+        }
+        onRemoveChecklistItem(itemId)
+    }
+
+    fun handleToggleChecklistItem(itemId: String) {
+        val target = uiState.checklistItems.firstOrNull { it.id == itemId }
+        if (target != null && !target.isChecked && !isCompletedExpanded && focusedChecklistItemId == itemId) {
+            focusedChecklistItemId = null
+        }
+        onToggleChecklistItem(itemId)
+    }
+
+    val wordCount = NoteFormatters.countWords(
+        title = uiState.title,
+        content = uiState.content,
+        checklistTexts = uiState.checklistItems.map { it.text },
+    )
     val editedLabel = NoteFormatters.formatRelativeTime(uiState.updatedAt)
 
     val cardShape = RoundedCornerShape(24.dp)
@@ -891,12 +995,35 @@ fun NoteEditorScreen(
                                     textAlign = textAlign,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
+                                    focusedChecklistItemId = focusedChecklistItemId,
+                                    pendingChecklistFocusId = pendingChecklistFocusId,
+                                    isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
                                     onOverflowIntoBody = { overflow ->
                                         val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
                                         applyProgrammaticBodyEdit(nextBody, overflow.length)
                                     },
                                     onBodyValueChange = ::handleVerticalBodyValueChange,
+                                    onBodyFocusChanged = { focused ->
+                                        isBodyFocused = focused
+                                        if (focused) focusedChecklistItemId = null
+                                    },
+                                    onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
+                                    onToggleChecklistItem = ::handleToggleChecklistItem,
+                                    onChecklistItemTextChange = onChecklistItemTextChange,
+                                    onAddChecklistItemAfter = ::handleAddChecklistItemAfter,
+                                    onRemoveChecklistItem = ::handleRemoveChecklistItem,
+                                    onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
+                                    onChecklistRowFocused = { id ->
+                                        focusedChecklistItemId = id
+                                        isBodyFocused = false
+                                    },
+                                    onChecklistRowBlurred = { id ->
+                                        if (focusedChecklistItemId == id) focusedChecklistItemId = null
+                                    },
+                                    onPendingChecklistFocusConsumed = { id ->
+                                        if (pendingChecklistFocusId == id) pendingChecklistFocusId = null
+                                    },
                                     onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
@@ -918,12 +1045,35 @@ fun NoteEditorScreen(
                                     textAlign = textAlign,
                                     titleFocusRequester = titleFocusRequester,
                                     bodyFocusRequester = bodyFocusRequester,
+                                    focusedChecklistItemId = focusedChecklistItemId,
+                                    pendingChecklistFocusId = pendingChecklistFocusId,
+                                    isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
                                     onOverflowIntoBody = { overflow ->
                                         val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
                                         applyProgrammaticBodyEdit(nextBody, overflow.length)
                                     },
                                     onPageBodyValueChange = ::handleHorizontalPageEdit,
+                                    onBodyFocusChanged = { focused ->
+                                        isBodyFocused = focused
+                                        if (focused) focusedChecklistItemId = null
+                                    },
+                                    onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
+                                    onToggleChecklistItem = ::handleToggleChecklistItem,
+                                    onChecklistItemTextChange = onChecklistItemTextChange,
+                                    onAddChecklistItemAfter = ::handleAddChecklistItemAfter,
+                                    onRemoveChecklistItem = ::handleRemoveChecklistItem,
+                                    onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
+                                    onChecklistRowFocused = { id ->
+                                        focusedChecklistItemId = id
+                                        isBodyFocused = false
+                                    },
+                                    onChecklistRowBlurred = { id ->
+                                        if (focusedChecklistItemId == id) focusedChecklistItemId = null
+                                    },
+                                    onPendingChecklistFocusConsumed = { id ->
+                                        if (pendingChecklistFocusId == id) pendingChecklistFocusId = null
+                                    },
                                     onRemoveAttachment = ::handleRemoveAttachment,
                                 )
                             }
@@ -936,6 +1086,7 @@ fun NoteEditorScreen(
             EditorBottomToolbar(
                 isDark = isDark,
                 isInsertMenuOpen = showInsertMenu,
+                isChecklistActive = focusedChecklistItemId != null || uiState.checklistItems.isNotEmpty(),
                 isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
                 isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
                 isFontSizeMenuOpen = showFontSizeMenu,
@@ -958,7 +1109,7 @@ fun NoteEditorScreen(
                 },
                 onInsertChecklist = {
                     closeAllToolbarPopovers()
-                    appendLinePrefix("☐ ")
+                    handleChecklistToolbarTap()
                 },
                 onOpenTextColorPicker = {
                     closeAllToolbarPopovers(keepColorPicker = true)
@@ -1044,10 +1195,14 @@ fun NoteEditorScreen(
                 isFindBarOpen = true
             },
             onShare = {
+                val checklistShare = ChecklistOperations.formatForShare(uiState.checklistItems)
+                val combinedShareBody = listOf(uiState.content.trim(), checklistShare)
+                    .filter { it.isNotEmpty() }
+                    .joinToString("\n\n")
                 val shareIntent = NoteBackgroundManager.buildShareIntent(
                     context = context,
                     title = uiState.title,
-                    content = uiState.content,
+                    content = combinedShareBody,
                     backgroundPath = uiState.backgroundUri,
                 )
                 if (shareIntent != null) {
@@ -1389,9 +1544,22 @@ private fun VerticalNotePageContent(
     textAlign: TextAlign,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
+    focusedChecklistItemId: String?,
+    pendingChecklistFocusId: String?,
+    isCompletedExpanded: Boolean,
     onTitleChange: (String) -> Unit,
     onOverflowIntoBody: (String) -> Unit,
     onBodyValueChange: (TextFieldValue) -> Unit,
+    onBodyFocusChanged: (Boolean) -> Unit,
+    onToggleCompletedExpanded: () -> Unit,
+    onToggleChecklistItem: (String) -> Unit,
+    onChecklistItemTextChange: (String, String) -> Unit,
+    onAddChecklistItemAfter: (afterItemId: String?, initialText: String) -> Unit,
+    onRemoveChecklistItem: (String) -> Unit,
+    onBackspaceEmptyChecklistItem: (String) -> Unit,
+    onChecklistRowFocused: (String) -> Unit,
+    onChecklistRowBlurred: (String) -> Unit,
+    onPendingChecklistFocusConsumed: (String) -> Unit,
     onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1512,7 +1680,9 @@ private fun VerticalNotePageContent(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) {
-                    runCatching { bodyFocusRequester.requestFocus() }
+                    if (uiState.checklistItems.isEmpty()) {
+                        runCatching { bodyFocusRequester.requestFocus() }
+                    }
                 }
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
@@ -1586,17 +1756,24 @@ private fun VerticalNotePageContent(
                 lineHeight = (fontSizeSp * 1.5f).sp,
                 textAlign = textAlign,
             )
+            val hasChecklist = uiState.checklistItems.isNotEmpty()
+            val bodyMinHeight = when {
+                hasChecklist && bodyTextFieldValue.text.isEmpty() -> 28.dp
+                hasChecklist -> 40.dp
+                uiState.attachments.isNotEmpty() -> 140.dp
+                else -> 320.dp
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = if (uiState.attachments.isEmpty()) 320.dp else 140.dp)
+                    .defaultMinSize(minHeight = bodyMinHeight)
                     .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
             ) {
                 if (bodyTextFieldValue.text.isEmpty()) {
                     Text(
-                        text = "Start writing...",
-                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f)),
+                        text = if (hasChecklist) "Add a note..." else "Start writing...",
+                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = if (hasChecklist) 0.50f else 0.65f)),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1612,9 +1789,31 @@ private fun VerticalNotePageContent(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = if (uiState.attachments.isEmpty()) 320.dp else 140.dp)
+                        .defaultMinSize(minHeight = bodyMinHeight)
                         .focusRequester(bodyFocusRequester)
+                        .onFocusChanged { onBodyFocusChanged(it.isFocused) }
                         .semantics { contentDescription = "Note body" },
+                )
+            }
+
+            if (hasChecklist) {
+                Spacer(modifier = Modifier.height(if (bodyTextFieldValue.text.isEmpty()) 6.dp else 12.dp))
+                NoteChecklistSection(
+                    items = uiState.checklistItems,
+                    isDark = isDark,
+                    fontSizeSp = fontSizeSp,
+                    focusedItemId = focusedChecklistItemId,
+                    pendingFocusItemId = pendingChecklistFocusId,
+                    isCompletedExpanded = isCompletedExpanded,
+                    onToggleCompletedExpanded = onToggleCompletedExpanded,
+                    onToggleItem = onToggleChecklistItem,
+                    onTextChange = onChecklistItemTextChange,
+                    onAddItemAfter = onAddChecklistItemAfter,
+                    onRemoveItem = onRemoveChecklistItem,
+                    onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
+                    onRowFocused = onChecklistRowFocused,
+                    onRowBlurred = onChecklistRowBlurred,
+                    onPendingFocusConsumed = onPendingChecklistFocusConsumed,
                 )
             }
 
@@ -1650,9 +1849,22 @@ private fun HorizontalNotePagerContent(
     textAlign: TextAlign,
     titleFocusRequester: FocusRequester,
     bodyFocusRequester: FocusRequester,
+    focusedChecklistItemId: String?,
+    pendingChecklistFocusId: String?,
+    isCompletedExpanded: Boolean,
     onTitleChange: (String) -> Unit,
     onOverflowIntoBody: (String) -> Unit,
     onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> Unit,
+    onBodyFocusChanged: (Boolean) -> Unit,
+    onToggleCompletedExpanded: () -> Unit,
+    onToggleChecklistItem: (String) -> Unit,
+    onChecklistItemTextChange: (String, String) -> Unit,
+    onAddChecklistItemAfter: (afterItemId: String?, initialText: String) -> Unit,
+    onRemoveChecklistItem: (String) -> Unit,
+    onBackspaceEmptyChecklistItem: (String) -> Unit,
+    onChecklistRowFocused: (String) -> Unit,
+    onChecklistRowBlurred: (String) -> Unit,
+    onPendingChecklistFocusConsumed: (String) -> Unit,
     onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1849,15 +2061,23 @@ private fun HorizontalNotePagerContent(
                     textAlign = textAlign,
                 )
 
+                val pageHasChecklist = page.isFirstPage && uiState.checklistItems.isNotEmpty()
+                val pageBodyMinHeight = when {
+                    pageHasChecklist && uiState.content.isEmpty() -> 28.dp
+                    pageHasChecklist -> 40.dp
+                    page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
+                    else -> 220.dp
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = if (page.isFirstPage && uiState.attachments.isNotEmpty()) 120.dp else 220.dp),
+                        .defaultMinSize(minHeight = pageBodyMinHeight),
                 ) {
                     if (page.isFirstPage && uiState.content.isEmpty()) {
                         Text(
-                            text = "Start writing...",
-                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
+                            text = if (pageHasChecklist) "Add a note..." else "Start writing...",
+                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = if (pageHasChecklist) 0.50f else 0.65f)),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -1876,9 +2096,31 @@ private fun HorizontalNotePagerContent(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = if (page.isFirstPage && uiState.attachments.isNotEmpty()) 120.dp else 220.dp)
+                            .defaultMinSize(minHeight = pageBodyMinHeight)
                             .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
+                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
                             .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                    )
+                }
+
+                if (pageHasChecklist) {
+                    Spacer(modifier = Modifier.height(if (uiState.content.isEmpty()) 6.dp else 12.dp))
+                    NoteChecklistSection(
+                        items = uiState.checklistItems,
+                        isDark = isDark,
+                        fontSizeSp = fontSizeSp,
+                        focusedItemId = focusedChecklistItemId,
+                        pendingFocusItemId = pendingChecklistFocusId,
+                        isCompletedExpanded = isCompletedExpanded,
+                        onToggleCompletedExpanded = onToggleCompletedExpanded,
+                        onToggleItem = onToggleChecklistItem,
+                        onTextChange = onChecklistItemTextChange,
+                        onAddItemAfter = onAddChecklistItemAfter,
+                        onRemoveItem = onRemoveChecklistItem,
+                        onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
+                        onRowFocused = onChecklistRowFocused,
+                        onRowBlurred = onChecklistRowBlurred,
+                        onPendingFocusConsumed = onPendingChecklistFocusConsumed,
                     )
                 }
 

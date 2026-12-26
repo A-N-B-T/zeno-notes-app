@@ -2,6 +2,8 @@ package com.example.zenonotes
 
 import com.example.zenonotes.data.backup.NotesBackupManager
 import com.example.zenonotes.data.local.AttachmentType
+import com.example.zenonotes.data.local.ChecklistCodec
+import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.NoteAttachmentCodec
 import com.example.zenonotes.data.local.NoteEntity
@@ -36,6 +38,12 @@ class NotesBackupAndFormatterTest {
                 sortOrder = 1,
                 createdAt = 1_700_000_200_000L,
                 updatedAt = 1_700_000_300_000L,
+                checklistJson = ChecklistCodec.encode(
+                    listOf(
+                        ChecklistItem(id = "i1", text = "Buy oat milk", isChecked = false, order = 0),
+                        ChecklistItem(id = "i2", text = "Walk dog", isChecked = true, order = 1),
+                    ),
+                ),
             ),
         )
 
