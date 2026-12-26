@@ -56,6 +56,7 @@ data class UserPreferences(
     val viewMode: NoteViewMode = NoteViewMode.ADAPTIVE,
     val sortMode: NoteSortMode = NoteSortMode.MANUAL,
     val sortAscending: Boolean = false,
+    val hasSeededSamples: Boolean = false,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -64,6 +65,7 @@ class UserPreferencesRepository(private val context: Context) {
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val SORT_MODE = stringPreferencesKey("sort_mode")
         val SORT_ASCENDING = booleanPreferencesKey("sort_ascending")
+        val HAS_SEEDED_SAMPLES = booleanPreferencesKey("has_seeded_samples")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.zenoPreferencesDataStore.data.map { prefs ->
@@ -72,6 +74,7 @@ class UserPreferencesRepository(private val context: Context) {
             viewMode = NoteViewMode.fromKey(prefs[Keys.VIEW_MODE]),
             sortMode = NoteSortMode.fromKey(prefs[Keys.SORT_MODE]),
             sortAscending = prefs[Keys.SORT_ASCENDING] ?: false,
+            hasSeededSamples = prefs[Keys.HAS_SEEDED_SAMPLES] ?: false,
         )
     }
 
@@ -87,6 +90,12 @@ class UserPreferencesRepository(private val context: Context) {
         context.zenoPreferencesDataStore.edit {
             it[Keys.SORT_MODE] = mode.key
             it[Keys.SORT_ASCENDING] = ascending
+        }
+    }
+
+    suspend fun markSamplesSeeded() {
+        context.zenoPreferencesDataStore.edit {
+            it[Keys.HAS_SEEDED_SAMPLES] = true
         }
     }
 }

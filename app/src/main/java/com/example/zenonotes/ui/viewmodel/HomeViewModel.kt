@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +40,16 @@ class HomeViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedIds = MutableStateFlow<Set<String>>(emptySet())
+
+    init {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.preferencesFlow.first()
+            if (!prefs.hasSeededSamples) {
+                noteRepository.seedSampleNotesIfEmpty()
+                preferencesRepository.markSamplesSeeded()
+            }
+        }
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         noteRepository.observeAllNotes(),

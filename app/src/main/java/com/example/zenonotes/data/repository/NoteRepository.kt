@@ -3,6 +3,7 @@ package com.example.zenonotes.data.repository
 import com.example.zenonotes.data.backup.NotesBackupManager
 import com.example.zenonotes.data.local.NoteDao
 import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.data.local.SampleNotes
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -13,6 +14,12 @@ class NoteRepository(private val noteDao: NoteDao) {
     fun observeNoteById(id: String): Flow<NoteEntity?> = noteDao.observeNoteById(id)
 
     suspend fun getNoteById(id: String): NoteEntity? = noteDao.getNoteById(id)
+
+    suspend fun seedSampleNotesIfEmpty() {
+        if (noteDao.getAllNotesOnce().isEmpty()) {
+            noteDao.upsertNotes(SampleNotes.create())
+        }
+    }
 
     suspend fun createEmptyDraft(): NoteEntity {
         val now = System.currentTimeMillis()

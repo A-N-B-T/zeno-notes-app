@@ -179,6 +179,7 @@ fun HomeScreen(
     val latestSelectionMode by rememberUpdatedState(uiState.isSelectionMode)
     val latestSearchQuery by rememberUpdatedState(uiState.searchQuery)
     val latestOnToggleSelection by rememberUpdatedState(onToggleSelection)
+    val latestOnClearSelection by rememberUpdatedState(onClearSelection)
     val latestOnPersistReorder by rememberUpdatedState(onPersistReorder)
 
     // Track visible card bounds in grid container coordinates for exact hit-testing
@@ -280,7 +281,11 @@ fun HomeScreen(
 
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
-                            val canReorder = !latestSelectionMode && latestSearchQuery.isBlank()
+                            val wasAlreadyInSelectionMode = latestSelectionMode
+                            // Immediately enter selection mode (or toggle selection) on hold — before finger release
+                            latestOnToggleSelection(hitNoteId)
+
+                            val canReorder = !wasAlreadyInSelectionMode && latestSearchQuery.isBlank()
                             var startedDragging = false
                             var accumulatedDrag = Offset.Zero
 
@@ -297,6 +302,7 @@ fun HomeScreen(
                                     accumulatedDrag += delta
                                     if (!startedDragging && canReorder && accumulatedDrag.getDistance() > dragThresholdPx) {
                                         startedDragging = true
+                                        latestOnClearSelection()
                                         activeDragId = hitNoteId
                                         activeDragIsPinned = isPinnedSection
                                         dragInitialCenter = hitRect.center
@@ -354,9 +360,6 @@ fun HomeScreen(
                                 activeDragId = null
                                 dragTotalDelta = Offset.Zero
                                 latestOnPersistReorder(finalPinned, finalRegular)
-                            } else {
-                                // Long press without drag toggles contextual selection mode
-                                latestOnToggleSelection(hitNoteId)
                             }
                         }
                     },
@@ -493,14 +496,14 @@ fun HomeScreen(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to colorScheme.surface,
-                            0.55f to colorScheme.surface.copy(alpha = 0.94f),
-                            0.82f to colorScheme.surface.copy(alpha = 0.62f),
+                            0.74f to colorScheme.surface,
+                            0.88f to colorScheme.surface.copy(alpha = 0.72f),
                             1.0f to colorScheme.surface.copy(alpha = 0.0f),
                         ),
                     ),
                 )
                 .statusBarsPadding()
-                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 22.dp),
+                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
@@ -548,15 +551,15 @@ fun HomeScreen(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to colorScheme.surface.copy(alpha = 0.0f),
-                            0.38f to colorScheme.surface.copy(alpha = 0.72f),
-                            0.78f to colorScheme.surface.copy(alpha = 0.96f),
+                            0.28f to colorScheme.surface.copy(alpha = 0.75f),
+                            0.55f to colorScheme.surface,
                             1.0f to colorScheme.surface,
                         ),
                     ),
                 )
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 18.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 18.dp),
         ) {
             AnimatedContent(
                 targetState = uiState.isSelectionMode,
