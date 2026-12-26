@@ -3,6 +3,8 @@ package com.example.zenonotes.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,19 +68,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,6 +96,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,6 +121,9 @@ import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
 @Composable
 fun HomeScreen(
@@ -1191,85 +1195,147 @@ private fun SwipeToDeleteNoteCard(
     onSwipeDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val latestOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
-    var hasTriggeredDelete by remember(note.id, restoreGeneration) { mutableStateOf(false) }
 
-    val dismissState = key(restoreGeneration) {
-        rememberSwipeToDismissBoxState(
-            positionalThreshold = { totalDistance -> totalDistance * 0.42f },
-        )
+    val offsetX = remember(note.id, restoreGeneration) { Animatable(0f) }
+    var cardWidthPx by remember { mutableFloatStateOf(0f) }
+    var hasPassedThreshold by remember(note.id, restoreGeneration) { mutableStateOf(false) }
+    var isDeleting by remember(note.id, restoreGeneration) { mutableStateOf(false) }
+
+    val minThresholdPx = with(density) { 68.dp.toPx() }
+    fun currentThresholdPx(): Float = if (cardWidthPx > 0f) {
+        (cardWidthPx * 0.40f).coerceAtLeast(minThresholdPx)
+    } else {
+        minThresholdPx
     }
 
-    LaunchedEffect(dismissState, dismissState.currentValue) {
-        if (!hasTriggeredDelete &&
-            (dismissState.currentValue == SwipeToDismissBoxValue.StartToEnd ||
-                dismissState.currentValue == SwipeToDismissBoxValue.EndToStart)
-        ) {
-            hasTriggeredDelete = true
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            latestOnSwipeDelete()
-        }
-    }
+    val currentOffset = offsetX.value
+    val isSwiping = abs(currentOffset) > 0.5f
 
-    val isSwiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
+    // Coral red matching the reference delete button (#E06C68)
+    val coralRed = Color(0xFFE06C68)
+    val armedBackdrop = coralRed
+    val unarmedBackdrop = coralRed.copy(alpha = if (isDark) 0.28f else 0.20f)
+    val backdropColor by animateColorAsState(
+        targetValue = if (hasPassedThreshold) armedBackdrop else unarmedBackdrop,
+        animationSpec = tween(durationMillis = 140),
+        label = "swipeBackdropColor",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (hasPassedThreshold) Color(0xFF1C1515) else coralRed,
+        animationSpec = tween(durationMillis = 140),
+        label = "swipeIconTint",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (hasPassedThreshold) 1.15f else 0.92f,
+        animationSpec = tween(durationMillis = 140),
+        label = "swipeDeleteIconScale",
+    )
 
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier.zIndex(if (isSwiping && !isDragging) 6f else 0f),
-        gesturesEnabled = swipeEnabled && !hasTriggeredDelete,
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
-            if (!isSwiping) {
-                Box(modifier = Modifier.fillMaxSize())
-            } else {
-                val alignment = when (dismissState.dismissDirection) {
-                    SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
-                    else -> Alignment.CenterEnd
-                }
-                val targetPassed = dismissState.targetValue != SwipeToDismissBoxValue.Settled
-                val iconScale by animateFloatAsState(
-                    targetValue = if (targetPassed) 1.15f else 0.92f,
-                    animationSpec = tween(durationMillis = 140),
-                    label = "swipeDeleteIconScale",
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { cardWidthPx = it.width.toFloat() }
+            .zIndex(if (isSwiping && !isDragging) 6f else 0f)
+            .pointerInput(swipeEnabled, note.id, restoreGeneration, isDeleting) {
+                if (!swipeEnabled || isDeleting) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        hasPassedThreshold = abs(offsetX.value) >= currentThresholdPx()
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val maxTravel = if (cardWidthPx > 0f) cardWidthPx * 0.92f else 900f
+                        val nextOffset = (offsetX.value + dragAmount).coerceIn(-maxTravel, maxTravel)
+                        val passed = abs(nextOffset) >= currentThresholdPx()
+                        if (passed != hasPassedThreshold) {
+                            hasPassedThreshold = passed
+                            if (passed) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                        scope.launch {
+                            offsetX.snapTo(nextOffset)
+                        }
+                    },
+                    onDragCancel = {
+                        hasPassedThreshold = false
+                        scope.launch {
+                            offsetX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                            )
+                        }
+                    },
+                    onDragEnd = {
+                        val releasedOffset = offsetX.value
+                        if (abs(releasedOffset) >= currentThresholdPx() && !isDeleting) {
+                            isDeleting = true
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val exitTarget = sign(releasedOffset) * (if (cardWidthPx > 0f) cardWidthPx * 1.15f else 1000f)
+                            scope.launch {
+                                offsetX.animateTo(
+                                    targetValue = exitTarget,
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                )
+                                latestOnSwipeDelete()
+                            }
+                        } else {
+                            hasPassedThreshold = false
+                            scope.launch {
+                                offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
+                        }
+                    },
                 )
-                val backdropColor = if (targetPassed) {
-                    colorScheme.errorContainer
-                } else {
-                    colorScheme.errorContainer.copy(alpha = 0.72f)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(backdropColor)
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = alignment,
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Delete note",
-                        tint = if (targetPassed) colorScheme.error else colorScheme.onErrorContainer,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .graphicsLayer {
-                                scaleX = iconScale
-                                scaleY = iconScale
-                            },
-                    )
-                }
-            }
-        },
+            },
     ) {
+        if (isSwiping) {
+            val alignment = if (currentOffset > 0f) Alignment.CenterStart else Alignment.CenterEnd
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(backdropColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = alignment,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete note",
+                    tint = iconTint,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        },
+                )
+            }
+        }
+
         NoteCard(
             note = note,
             viewMode = viewMode,
             isSelected = isSelected,
             isDragging = isDragging,
             onClick = onClick,
+            modifier = Modifier.graphicsLayer {
+                translationX = currentOffset
+            },
         )
     }
 }
