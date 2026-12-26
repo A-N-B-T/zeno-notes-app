@@ -54,7 +54,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.BorderColor
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatBold
@@ -83,8 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -280,7 +282,7 @@ fun EditorBottomToolbar(
 
             // Highlight
             ToolbarIconButton(
-                icon = Icons.Rounded.BorderColor,
+                icon = HighlighterPenIcon,
                 contentDescription = "Highlight color",
                 active = isHighlightColorMenuOpen || formatState.highlightColor != null,
                 tintOverride = formatState.highlightColor ?: if (isHighlightColorMenuOpen) colorScheme.primary else null,
@@ -404,6 +406,69 @@ fun EditorBottomToolbar(
             )
         }
     }
+}
+
+/**
+ * Custom chisel-tip highlighter marker icon matching a classic angled highlighter silhouette
+ * (rounded barrel, flared concave collar, and slanted chisel nib).
+ */
+private val HighlighterPenIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "HighlighterPen",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        group(
+            rotate = 45f,
+            pivotX = 12f,
+            pivotY = 12f,
+            translationX = 0.25f,
+            translationY = 0.25f,
+        ) {
+            // 1. Marker barrel (rounded cap at top, clean flat edge at bottom)
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.1f, 3.4f)
+                quadTo(8.1f, 1.1f, 10.4f, 1.1f)
+                lineTo(13.6f, 1.1f)
+                quadTo(15.9f, 1.1f, 15.9f, 3.4f)
+                lineTo(15.9f, 12.9f)
+                quadTo(15.9f, 13.4f, 15.4f, 13.4f)
+                lineTo(8.6f, 13.4f)
+                quadTo(8.1f, 13.4f, 8.1f, 12.9f)
+                close()
+            }
+
+            // 2. Flared concave collar / neck tapering toward the nib
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(8.5f, 14.6f)
+                lineTo(15.5f, 14.6f)
+                quadTo(15.95f, 14.6f, 15.7f, 15.0f)
+                curveTo(14.15f, 16.05f, 13.85f, 17.35f, 13.85f, 18.85f)
+                quadTo(13.85f, 19.25f, 13.45f, 19.25f)
+                lineTo(10.55f, 19.25f)
+                quadTo(10.15f, 19.25f, 10.15f, 18.85f)
+                curveTo(10.15f, 17.35f, 9.85f, 16.05f, 8.3f, 15.0f)
+                quadTo(8.05f, 14.6f, 8.5f, 14.6f)
+                close()
+            }
+
+            // 3. Slanted chisel nib at the bottom-left
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10.7f, 20.45f)
+                lineTo(13.3f, 20.45f)
+                quadTo(13.65f, 20.45f, 13.65f, 20.8f)
+                lineTo(13.65f, 21.85f)
+                quadTo(13.65f, 22.15f, 13.35f, 22.3f)
+                lineTo(10.85f, 23.55f)
+                quadTo(10.35f, 23.8f, 10.35f, 23.25f)
+                lineTo(10.35f, 20.8f)
+                quadTo(10.35f, 20.45f, 10.7f, 20.45f)
+                close()
+            }
+        }
+    }.build()
 }
 
 @Composable
