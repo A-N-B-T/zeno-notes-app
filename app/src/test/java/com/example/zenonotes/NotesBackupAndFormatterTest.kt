@@ -21,6 +21,7 @@ class NotesBackupAndFormatterTest {
                 sortOrder = 0,
                 createdAt = 1_700_000_000_000L,
                 updatedAt = 1_700_000_120_000L,
+                backgroundUri = "/data/user/0/com.example.zenonotes/files/note_backgrounds/note-1.jpg",
             ),
             NoteEntity(
                 id = "note-2",

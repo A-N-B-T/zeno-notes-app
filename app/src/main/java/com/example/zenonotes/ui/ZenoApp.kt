@@ -1,5 +1,8 @@
 package com.example.zenonotes.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +24,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +51,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun ZenoApp(
     appContainer: AppContainer,
@@ -56,6 +66,8 @@ fun ZenoApp(
         factory = HomeViewModel.Factory(
             noteRepository = appContainer.noteRepository,
             preferencesRepository = appContainer.userPreferencesRepository,
+            authManager = appContainer.googleAuthManager,
+            syncManager = appContainer.firestoreSyncManager,
         ),
     )
     val editorViewModel: EditorViewModel = viewModel(
@@ -75,6 +87,16 @@ fun ZenoApp(
 
     fun showMessage(message: String) {
         scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
+    LaunchedEffect(homeViewModel) {
+        homeViewModel.messages.collect { message ->
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
@@ -134,8 +156,9 @@ fun ZenoApp(
         themeMode = homeState.preferences.themeMode,
     ) {
         val isDark = com.example.zenonotes.ui.theme.LocalIsDarkTheme.current
-        androidx.compose.runtime.LaunchedEffect(isDark) {
+        LaunchedEffect(isDark) {
             onResolvedDarkTheme(isDark)
+            homeViewModel.onResolvedDarkThemeChanged(isDark)
         }
 
         val enterEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
@@ -162,6 +185,17 @@ fun ZenoApp(
                 onCycleViewMode = homeViewModel::cycleViewMode,
                 onSelectTheme = homeViewModel::setThemeMode,
                 onSelectSort = homeViewModel::setSort,
+                onSignInWithGoogle = {
+                    val activity = context.findActivity()
+                    if (activity != null) {
+                        homeViewModel.signInWithGoogle(activity)
+                    } else {
+                        showMessage("Unable to launch Google Sign-In")
+                    }
+                },
+                onSignOut = homeViewModel::signOut,
+                onSyncNow = homeViewModel::syncNow,
+                onToggleAutoSync = homeViewModel::setAutoSyncEnabled,
                 onToggleSelection = homeViewModel::toggleSelection,
                 onSelectAll = homeViewModel::selectAllVisible,
                 onClearSelection = homeViewModel::clearSelection,
@@ -193,16 +227,21 @@ fun ZenoApp(
                 NoteEditorScreen(
                     uiState = editorState,
                     themeMode = homeState.preferences.themeMode,
+                    pageViewMode = homeState.preferences.pageViewMode,
                     onTitleChange = editorViewModel::onTitleChange,
                     onContentChange = editorViewModel::onContentChange,
                     onColorSelect = editorViewModel::onColorSelected,
+                    onBackgroundChange = editorViewModel::onBackgroundSelected,
                     onThemeSelect = homeViewModel::setThemeMode,
+                    onPageViewSelect = homeViewModel::setPageViewMode,
                     onTogglePin = editorViewModel::onTogglePin,
                     onDeleteNote = {
                         editorViewModel.deleteCurrentNote { deletedNote ->
                             isEditorVisible = false
                             if (deletedNote != null) {
-                                homeViewModel.recordExternalDeletion(deletedNote)
+                                homeViewModel.recordExternalDeletion(deletedNote, "Moved to Trash")
+                            } else {
+                                showMessage("Moved to Trash")
                             }
                         }
                     },

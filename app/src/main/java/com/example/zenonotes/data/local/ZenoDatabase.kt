@@ -4,10 +4,12 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [NoteEntity::class],
-    version = 1,
+    version = 3,
     exportSchema = false,
 )
 abstract class ZenoDatabase : RoomDatabase() {
@@ -15,6 +17,22 @@ abstract class ZenoDatabase : RoomDatabase() {
 
     companion object {
         private const val DATABASE_NAME = "zeno_notes.db"
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN deleted_at INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE notes ADD COLUMN sync_updated_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE notes SET sync_updated_at = CASE WHEN updated_at > 0 THEN updated_at ELSE 1 END",
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN background_uri TEXT DEFAULT NULL")
+            }
+        }
 
         @Volatile
         private var instance: ZenoDatabase? = null
@@ -25,7 +43,10 @@ abstract class ZenoDatabase : RoomDatabase() {
                     context.applicationContext,
                     ZenoDatabase::class.java,
                     DATABASE_NAME,
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

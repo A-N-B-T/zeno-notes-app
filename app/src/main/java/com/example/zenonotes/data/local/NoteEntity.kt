@@ -21,4 +21,12 @@ data class NoteEntity(
     val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long = System.currentTimeMillis(),
-)
+    @ColumnInfo(name = "background_uri")
+    val backgroundUri: String? = null,
+    @ColumnInfo(name = "deleted_at")
+    val deletedAt: Long? = null,
+    @ColumnInfo(name = "sync_updated_at")
+    val syncUpdatedAt: Long = updatedAt,
+) {
+    val isTrashed: Boolean get() = deletedAt != null
+}

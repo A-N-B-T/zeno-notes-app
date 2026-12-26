@@ -1,0 +1,188 @@
+package com.example.zenonotes.ui.util
+
+import kotlin.math.ceil
+
+data class NotePage(
+    val pageIndex: Int,
+    val startIndex: Int,
+    val endIndex: Int,
+    val text: String,
+    val isFirstPage: Boolean,
+)
+
+/**
+ * Splits note body text into balanced horizontal book-style pages while tracking
+ * exact character offsets into the full note string for lossless editing and
+ * accurate Find-in-note page navigation.
+ */
+object NotePaginator {
+
+    fun paginate(
+        content: String,
+        charsPerLine: Int = 38,
+        firstPageLines: Int = 14,
+        subsequentPageLines: Int = 19,
+    ): List<NotePage> {
+        val safeCharsPerLine = charsPerLine.coerceAtLeast(16)
+        val safeFirstLines = firstPageLines.coerceAtLeast(5)
+        val safeNextLines = subsequentPageLines.coerceAtLeast(8)
+
+        if (content.isEmpty()) {
+            return listOf(
+                NotePage(
+                    pageIndex = 0,
+                    startIndex = 0,
+                    endIndex = 0,
+                    text = "",
+                    isFirstPage = true,
+                ),
+            )
+        }
+
+        val pages = mutableListOf<NotePage>()
+        var cursor = 0
+        val totalLength = content.length
+
+        while (cursor < totalLength) {
+            val isFirst = pages.isEmpty()
+            val maxLines = if (isFirst) safeFirstLines else safeNextLines
+
+            // Skip inter-page leading whitespace on pages 2..N so each page starts cleanly
+            var pageStart = cursor
+            if (!isFirst) {
+                while (pageStart < totalLength && (content[pageStart] == '\n' || content[pageStart] == ' ')) {
+                    pageStart++
+                }
+                if (pageStart >= totalLength) break
+            }
+
+            val end = findPageEnd(
+                content = content,
+                start = pageStart,
+                charsPerLine = safeCharsPerLine,
+                maxLines = maxLines,
+            )
+
+            // Trim trailing separator whitespace at the split boundary (only when another page follows)
+            var visibleEnd = end
+            if (end < totalLength) {
+                while (visibleEnd > pageStart && (content[visibleEnd - 1] == '\n' || content[visibleEnd - 1] == ' ')) {
+                    visibleEnd--
+                }
+                if (visibleEnd == pageStart) {
+                    visibleEnd = end
+                }
+            }
+
+            pages.add(
+                NotePage(
+                    pageIndex = pages.size,
+                    startIndex = pageStart,
+                    endIndex = visibleEnd,
+                    text = content.substring(pageStart, visibleEnd),
+                    isFirstPage = isFirst,
+                ),
+            )
+
+            cursor = end
+        }
+
+        if (pages.isEmpty()) {
+            pages.add(
+                NotePage(
+                    pageIndex = 0,
+                    startIndex = 0,
+                    endIndex = content.length,
+                    text = content,
+                    isFirstPage = true,
+                ),
+            )
+        }
+
+        return pages
+    }
+
+    /**
+     * Splices an edit made on [page] back into [fullContent] without disturbing
+     * surrounding pages or paragraph separators.
+     */
+    fun applyPageEdit(
+        fullContent: String,
+        page: NotePage,
+        updatedPageText: String,
+    ): String {
+        val safeStart = page.startIndex.coerceIn(0, fullContent.length)
+        val safeEnd = page.endIndex.coerceIn(safeStart, fullContent.length)
+        return buildString(fullContent.length - (safeEnd - safeStart) + updatedPageText.length) {
+            append(fullContent, 0, safeStart)
+            append(updatedPageText)
+            append(fullContent, safeEnd, fullContent.length)
+        }
+    }
+
+    fun pageIndexForContentOffset(pages: List<NotePage>, offset: Int): Int {
+        if (pages.isEmpty()) return 0
+        val direct = pages.indexOfFirst { offset >= it.startIndex && offset < it.endIndex }
+        if (direct >= 0) return direct
+        val lastBefore = pages.indexOfLast { offset >= it.startIndex }
+        return if (lastBefore >= 0) lastBefore else 0
+    }
+
+    private fun findPageEnd(
+        content: String,
+        start: Int,
+        charsPerLine: Int,
+        maxLines: Int,
+    ): Int {
+        val total = content.length
+        var index = start
+        var usedLines = 0
+        var lastParagraphBreak = -1
+        var lastLineBreak = -1
+
+        while (index < total) {
+            val nextNewline = content.indexOf('\n', startIndex = index)
+            val lineEnd = if (nextNewline >= 0) nextNewline else total
+            val lineLen = lineEnd - index
+            val visualLines = if (lineLen == 0) 1 else ceil(lineLen.toDouble() / charsPerLine.toDouble()).toInt()
+
+            if (usedLines + visualLines <= maxLines) {
+                usedLines += visualLines
+                index = if (nextNewline >= 0) nextNewline + 1 else total
+                if (nextNewline >= 0) {
+                    lastLineBreak = index
+                    if (lineLen == 0 || (index < total && content[index] == '\n')) {
+                        lastParagraphBreak = index
+                    }
+                }
+                if (usedLines == maxLines) {
+                    return index
+                }
+            } else {
+                val remainingLines = maxLines - usedLines
+                // If we already filled most of the page and have a clean paragraph break, use it
+                if (lastParagraphBreak > start && usedLines >= (maxLines * 0.68f).toInt()) {
+                    return lastParagraphBreak
+                }
+                if (remainingLines <= 0) {
+                    return if (lastLineBreak > start) lastLineBreak else index.coerceAtLeast(start + 1)
+                }
+
+                // Fit as many whole words from the current paragraph as fit in remainingLines
+                val maxCharsFit = (remainingLines * charsPerLine).coerceAtLeast(1)
+                val hardLimit = (index + maxCharsFit).coerceAtMost(lineEnd)
+                if (hardLimit >= lineEnd) {
+                    return if (nextNewline >= 0) nextNewline + 1 else total
+                }
+
+                val wordBreak = content.lastIndexOf(' ', startIndex = hardLimit)
+                return when {
+                    wordBreak > index -> wordBreak + 1
+                    lastLineBreak > start -> lastLineBreak
+                    else -> hardLimit.coerceAtLeast(start + 1)
+                }
+            }
+        }
+        return total
+    }
+}

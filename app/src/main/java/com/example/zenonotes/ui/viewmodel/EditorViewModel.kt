@@ -20,6 +20,7 @@ data class EditorUiState(
     val title: String = "",
     val content: String = "",
     val colorKey: String = "default",
+    val backgroundUri: String? = null,
     val isPinned: Boolean = false,
     val sortOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
@@ -29,7 +30,8 @@ data class EditorUiState(
     val isSaving: Boolean = false,
     val hasPersistedOnce: Boolean = false,
 ) {
-    val isBlankNote: Boolean get() = title.isBlank() && content.isBlank()
+    val isBlankNote: Boolean
+        get() = title.isBlank() && content.isBlank() && backgroundUri.isNullOrBlank()
 }
 
 class EditorViewModel(
@@ -53,6 +55,7 @@ class EditorViewModel(
                     title = "",
                     content = "",
                     colorKey = draft.colorKey,
+                    backgroundUri = null,
                     isPinned = false,
                     sortOrder = draft.sortOrder,
                     createdAt = draft.createdAt,
@@ -69,6 +72,7 @@ class EditorViewModel(
                         title = existing.title,
                         content = existing.content,
                         colorKey = existing.colorKey,
+                        backgroundUri = existing.backgroundUri,
                         isPinned = existing.isPinned,
                         sortOrder = existing.sortOrder,
                         createdAt = existing.createdAt,
@@ -108,6 +112,12 @@ class EditorViewModel(
     fun onColorSelected(colorKey: String) {
         val now = System.currentTimeMillis()
         _uiState.update { it.copy(colorKey = colorKey, updatedAt = now) }
+        saveImmediately()
+    }
+
+    fun onBackgroundSelected(backgroundUri: String?) {
+        val now = System.currentTimeMillis()
+        _uiState.update { it.copy(backgroundUri = backgroundUri, updatedAt = now) }
         saveImmediately()
     }
 
@@ -153,7 +163,8 @@ class EditorViewModel(
     fun deleteCurrentNote(onDeleted: (NoteEntity?) -> Unit) {
         autoSaveJob?.cancel()
         val state = _uiState.value
-        val deletedSnapshot = if (state.hasPersistedOnce && state.noteId.isNotBlank()) {
+        val shouldTrash = state.noteId.isNotBlank() && (state.hasPersistedOnce || !state.isBlankNote)
+        val deletedSnapshot = if (shouldTrash) {
             NoteEntity(
                 id = state.noteId,
                 title = state.title,
@@ -163,6 +174,8 @@ class EditorViewModel(
                 sortOrder = state.sortOrder,
                 createdAt = state.createdAt,
                 updatedAt = state.updatedAt,
+                backgroundUri = state.backgroundUri,
+                deletedAt = System.currentTimeMillis(),
             )
         } else {
             null
@@ -170,6 +183,9 @@ class EditorViewModel(
         viewModelScope.launch {
             withContext(NonCancellable) {
                 if (deletedSnapshot != null) {
+                    if (!state.hasPersistedOnce) {
+                        noteRepository.saveNote(deletedSnapshot.copy(deletedAt = null))
+                    }
                     noteRepository.deleteNotes(listOf(deletedSnapshot.id))
                 }
             }
@@ -193,6 +209,8 @@ class EditorViewModel(
             sortOrder = state.sortOrder,
             createdAt = state.createdAt,
             updatedAt = state.updatedAt,
+            backgroundUri = state.backgroundUri,
+            deletedAt = null,
         )
         noteRepository.saveNote(entity)
         _uiState.update { it.copy(isSaving = false, hasPersistedOnce = true, isNewNote = false) }

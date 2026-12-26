@@ -16,6 +16,7 @@ data class BackupNoteDto(
     val sortOrder: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
+    val backgroundUri: String? = null,
 )
 
 @Serializable
@@ -52,6 +53,7 @@ object NotesBackupManager {
                     sortOrder = note.sortOrder,
                     createdAt = note.createdAt,
                     updatedAt = note.updatedAt,
+                    backgroundUri = note.backgroundUri,
                 )
             },
         )
@@ -84,6 +86,7 @@ object NotesBackupManager {
                     sortOrder = if (dto.sortOrder >= 0) dto.sortOrder else index,
                     createdAt = created,
                     updatedAt = updated,
+                    backgroundUri = dto.backgroundUri?.takeIf { it.isNotBlank() },
                 )
             }
         }

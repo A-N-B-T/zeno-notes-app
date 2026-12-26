@@ -1,20 +1,30 @@
 package com.example.zenonotes.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.zenonotes.data.auth.AuthUser
+import com.example.zenonotes.data.auth.GoogleAuthManager
+import com.example.zenonotes.data.auth.GoogleSignInResult
 import com.example.zenonotes.data.local.NoteEntity
+import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.data.preferences.UserPreferences
 import com.example.zenonotes.data.preferences.UserPreferencesRepository
 import com.example.zenonotes.data.repository.NoteRepository
+import com.example.zenonotes.data.sync.FirestoreSyncManager
+import com.example.zenonotes.data.sync.SyncUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -23,10 +33,11 @@ import kotlinx.coroutines.launch
 
 data class PendingUndoDeletion(
     val notes: List<NoteEntity>,
+    val customMessage: String? = null,
     val token: Long = System.nanoTime(),
 ) {
     val message: String
-        get() = if (notes.size == 1) "Note deleted" else "${notes.size} notes deleted"
+        get() = customMessage ?: if (notes.size == 1) "Moved to Trash" else "${notes.size} notes moved to Trash"
 }
 
 data class HomeUiState(
@@ -38,6 +49,9 @@ data class HomeUiState(
     val preferences: UserPreferences = UserPreferences(),
     val pendingUndo: PendingUndoDeletion? = null,
     val restoreGeneration: Int = 0,
+    val authUser: AuthUser? = null,
+    val isSigningIn: Boolean = false,
+    val syncState: SyncUiState = SyncUiState(),
     val isLoading: Boolean = true,
 ) {
     val isSelectionMode: Boolean get() = selectedNoteIds.isNotEmpty()
@@ -48,13 +62,19 @@ data class HomeUiState(
 class HomeViewModel(
     private val noteRepository: NoteRepository,
     private val preferencesRepository: UserPreferencesRepository,
+    private val authManager: GoogleAuthManager,
+    private val syncManager: FirestoreSyncManager,
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
     private val selectedIds = MutableStateFlow<Set<String>>(emptySet())
     private val pendingUndo = MutableStateFlow<PendingUndoDeletion?>(null)
     private val restoreGeneration = MutableStateFlow(0)
+    private val isSigningIn = MutableStateFlow(false)
     private var undoDismissJob: Job? = null
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -64,6 +84,14 @@ class HomeViewModel(
                 preferencesRepository.markSamplesSeeded()
             }
         }
+    }
+
+    private val accountSyncFlow = combine(
+        authManager.currentUser,
+        isSigningIn,
+        syncManager.syncState,
+    ) { user, signingIn, sync ->
+        Triple(user, signingIn, sync)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -77,7 +105,8 @@ class HomeViewModel(
         },
         pendingUndo,
         restoreGeneration,
-    ) { (allNotes, prefs, query, selected), undo, restoreGen ->
+        accountSyncFlow,
+    ) { (allNotes, prefs, query, selected), undo, restoreGen, (authUser, signingIn, syncState) ->
         val trimmedQuery = query.trim()
         val filtered = if (trimmedQuery.isEmpty()) {
             allNotes
@@ -102,6 +131,9 @@ class HomeViewModel(
             preferences = prefs,
             pendingUndo = undo,
             restoreGeneration = restoreGen,
+            authUser = authUser,
+            isSigningIn = signingIn,
+            syncState = syncState,
             isLoading = false,
         )
     }.stateIn(
@@ -109,6 +141,61 @@ class HomeViewModel(
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState(),
     )
+
+    fun onResolvedDarkThemeChanged(isDark: Boolean) {
+        syncManager.updateResolvedSystemDark(isDark)
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        if (isSigningIn.value) return
+        viewModelScope.launch {
+            isSigningIn.value = true
+            try {
+                when (val result = authManager.signInWithGoogle(activityContext)) {
+                    is GoogleSignInResult.Success -> {
+                        _messages.tryEmit("Signed in as ${result.user.resolvedName}")
+                        if (!uiState.value.syncState.autoSyncEnabled) {
+                            syncManager.syncNow()
+                        }
+                    }
+                    is GoogleSignInResult.Cancelled -> Unit
+                    is GoogleSignInResult.Error -> {
+                        _messages.tryEmit(result.message)
+                    }
+                }
+            } finally {
+                isSigningIn.value = false
+            }
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            authManager.signOut()
+            _messages.tryEmit("Signed out")
+        }
+    }
+
+    fun syncNow() {
+        if (uiState.value.authUser == null) {
+            _messages.tryEmit("Sign in with Google to sync notes")
+            return
+        }
+        if (uiState.value.syncState.isSyncing) return
+        viewModelScope.launch {
+            syncManager.syncNow()
+                .onSuccess { _messages.tryEmit("Notes synced") }
+                .onFailure { err ->
+                    _messages.tryEmit(err.localizedMessage ?: "Sync failed")
+                }
+        }
+    }
+
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            syncManager.setAutoSyncEnabled(enabled)
+        }
+    }
 
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
@@ -134,6 +221,12 @@ class HomeViewModel(
     fun setSort(mode: NoteSortMode, ascending: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setSort(mode, ascending)
+        }
+    }
+
+    fun setPageViewMode(mode: EditorPageViewMode) {
+        viewModelScope.launch {
+            preferencesRepository.setPageViewMode(mode)
         }
     }
 
@@ -175,8 +268,8 @@ class HomeViewModel(
         }
     }
 
-    fun recordExternalDeletion(note: NoteEntity) {
-        showUndoFor(listOf(note))
+    fun recordExternalDeletion(note: NoteEntity, customMessage: String? = "Moved to Trash") {
+        showUndoFor(listOf(note), customMessage = customMessage)
     }
 
     fun undoPendingDeletion() {
@@ -194,9 +287,9 @@ class HomeViewModel(
         pendingUndo.value = null
     }
 
-    private fun showUndoFor(notes: List<NoteEntity>) {
+    private fun showUndoFor(notes: List<NoteEntity>, customMessage: String? = null) {
         if (notes.isEmpty()) return
-        val pending = PendingUndoDeletion(notes = notes)
+        val pending = PendingUndoDeletion(notes = notes, customMessage = customMessage)
         pendingUndo.value = pending
         undoDismissJob?.cancel()
         undoDismissJob = viewModelScope.launch {
@@ -272,10 +365,17 @@ class HomeViewModel(
     class Factory(
         private val noteRepository: NoteRepository,
         private val preferencesRepository: UserPreferencesRepository,
+        private val authManager: GoogleAuthManager,
+        private val syncManager: FirestoreSyncManager,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return HomeViewModel(noteRepository, preferencesRepository) as T
+            return HomeViewModel(
+                noteRepository = noteRepository,
+                preferencesRepository = preferencesRepository,
+                authManager = authManager,
+                syncManager = syncManager,
+            ) as T
         }
     }
 }

@@ -11,12 +11,16 @@ class NoteRepository(private val noteDao: NoteDao) {
 
     fun observeAllNotes(): Flow<List<NoteEntity>> = noteDao.observeAllNotes()
 
+    fun observeAllNotesIncludingTrash(): Flow<List<NoteEntity>> = noteDao.observeAllNotesIncludingTrash()
+
     fun observeNoteById(id: String): Flow<NoteEntity?> = noteDao.observeNoteById(id)
 
     suspend fun getNoteById(id: String): NoteEntity? = noteDao.getNoteById(id)
 
+    suspend fun getAllNotesIncludingTrashOnce(): List<NoteEntity> = noteDao.getAllNotesIncludingTrashOnce()
+
     suspend fun seedSampleNotesIfEmpty() {
-        if (noteDao.getAllNotesOnce().isEmpty()) {
+        if (noteDao.getAllNotesIncludingTrashOnce().isEmpty()) {
             noteDao.upsertNotes(SampleNotes.create())
         }
     }
@@ -33,40 +37,67 @@ class NoteRepository(private val noteDao: NoteDao) {
             sortOrder = minOrder - 1,
             createdAt = now,
             updatedAt = now,
+            deletedAt = null,
+            syncUpdatedAt = now,
         )
     }
 
     suspend fun saveNote(note: NoteEntity) {
-        noteDao.upsertNote(note)
+        val now = System.currentTimeMillis()
+        noteDao.upsertNote(
+            note.copy(
+                deletedAt = null,
+                syncUpdatedAt = maxOf(note.updatedAt, now),
+            ),
+        )
     }
 
+    /**
+     * Soft-deletes notes into local trash state so deletion syncs cleanly
+     * with Firestore `users/{uid}/trash/{trashId}` and supports Undo restore.
+     */
     suspend fun deleteNotes(ids: List<String>) {
         if (ids.isEmpty()) return
-        noteDao.deleteByIds(ids)
+        val now = System.currentTimeMillis()
+        noteDao.softDeleteByIds(ids = ids, deletedAt = now, syncUpdatedAt = now)
     }
 
     suspend fun restoreNotes(notes: List<NoteEntity>) {
         if (notes.isEmpty()) return
-        noteDao.upsertNotes(notes)
+        val now = System.currentTimeMillis()
+        noteDao.upsertNotes(
+            notes.map { note ->
+                note.copy(
+                    deletedAt = null,
+                    syncUpdatedAt = now,
+                )
+            },
+        )
     }
 
     suspend fun setPinned(ids: List<String>, pinned: Boolean) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
-        noteDao.updatePinned(ids = ids, pinned = pinned, updatedAt = now)
-        normalizeSortOrders()
+        noteDao.updatePinned(ids = ids, pinned = pinned, updatedAt = now, syncUpdatedAt = now)
+        normalizeSortOrders(syncUpdatedAt = now)
     }
 
     suspend fun persistOrder(orderedNoteIds: List<String>) {
         if (orderedNoteIds.isEmpty()) return
-        noteDao.updateSortOrders(orderedNoteIds)
+        val now = System.currentTimeMillis()
+        noteDao.updateSortOrders(orderedIds = orderedNoteIds, syncUpdatedAt = now)
     }
 
-    private suspend fun normalizeSortOrders() {
+    suspend fun applyRemoteSync(toUpsert: List<NoteEntity>, toHardDeleteIds: List<String>) {
+        if (toUpsert.isEmpty() && toHardDeleteIds.isEmpty()) return
+        noteDao.applyRemoteSync(toUpsert = toUpsert, toHardDeleteIds = toHardDeleteIds)
+    }
+
+    private suspend fun normalizeSortOrders(syncUpdatedAt: Long = System.currentTimeMillis()) {
         val all = noteDao.getAllNotesOnce()
         val pinnedIds = all.filter { it.isPinned }.map { it.id }
         val regularIds = all.filterNot { it.isPinned }.map { it.id }
-        noteDao.updateSortOrders(pinnedIds + regularIds)
+        noteDao.updateSortOrders(orderedIds = pinnedIds + regularIds, syncUpdatedAt = syncUpdatedAt)
     }
 
     suspend fun exportNotesJson(): Pair<String, Int> {
@@ -78,8 +109,11 @@ class NoteRepository(private val noteDao: NoteDao) {
     suspend fun importNotesJson(rawJson: String): Result<Int> {
         return NotesBackupManager.parseFromJson(rawJson).mapCatching { imported ->
             if (imported.isNotEmpty()) {
-                noteDao.upsertNotes(imported)
-                normalizeSortOrders()
+                val now = System.currentTimeMillis()
+                noteDao.upsertNotes(
+                    imported.map { it.copy(deletedAt = null, syncUpdatedAt = maxOf(it.updatedAt, now)) },
+                )
+                normalizeSortOrders(syncUpdatedAt = now)
             }
             imported.size
         }

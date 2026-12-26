@@ -109,6 +109,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.zenonotes.R
+import com.example.zenonotes.data.auth.AuthUser
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
@@ -116,6 +117,7 @@ import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.ui.components.NoteCard
 import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.components.SettingsBubbleMenu
+import com.example.zenonotes.ui.components.UserAvatarCircle
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
@@ -135,6 +137,10 @@ fun HomeScreen(
     onCycleViewMode: () -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectSort: (NoteSortMode, Boolean) -> Unit,
+    onSignInWithGoogle: () -> Unit,
+    onSignOut: () -> Unit,
+    onSyncNow: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
@@ -637,6 +643,7 @@ fun HomeScreen(
                     HomeTopBar(
                         noteCount = uiState.totalNoteCount,
                         viewMode = uiState.preferences.viewMode,
+                        authUser = uiState.authUser,
                         onCycleViewMode = onCycleViewMode,
                         onOpenMenu = { menuExpanded = true },
                     )
@@ -647,10 +654,17 @@ fun HomeScreen(
             val popupOffsetY = with(density) { 52.dp.roundToPx() }
             SettingsBubbleMenu(
                 expanded = menuExpanded,
+                authUser = uiState.authUser,
+                isSigningIn = uiState.isSigningIn,
+                syncState = uiState.syncState,
                 sortMode = uiState.preferences.sortMode,
                 sortAscending = uiState.preferences.sortAscending,
                 themeMode = uiState.preferences.themeMode,
                 onDismiss = { menuExpanded = false },
+                onSignInWithGoogle = onSignInWithGoogle,
+                onSignOut = onSignOut,
+                onSyncNow = onSyncNow,
+                onToggleAutoSync = onToggleAutoSync,
                 onSelectSort = onSelectSort,
                 onSelectTheme = onSelectTheme,
                 onExportJson = onExportJson,
@@ -778,6 +792,7 @@ fun HomeScreen(
 private fun HomeTopBar(
     noteCount: Int,
     viewMode: NoteViewMode,
+    authUser: AuthUser?,
     onCycleViewMode: () -> Unit,
     onOpenMenu: () -> Unit,
 ) {
@@ -827,14 +842,32 @@ private fun HomeTopBar(
 
             CircleIconButton(
                 onClick = onOpenMenu,
-                contentDescription = "Open settings menu",
+                contentDescription = if (authUser != null) {
+                    "Open account and settings menu (${authUser.resolvedName})"
+                } else {
+                    "Open settings menu"
+                },
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
+                AnimatedContent(
+                    targetState = authUser,
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                    label = "accountAvatarButton",
+                ) { user ->
+                    if (user != null) {
+                        UserAvatarCircle(
+                            user = user,
+                            size = 40.dp,
+                            borderWidth = 1.5.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
         }
     }
