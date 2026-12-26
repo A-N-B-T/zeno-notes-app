@@ -41,8 +41,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DoneAll
@@ -857,9 +857,9 @@ private fun FloatingSearchAndCreateDock(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.Add,
+                    imageVector = Icons.AutoMirrored.Outlined.NoteAdd,
                     contentDescription = "New note",
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(23.dp),
                 )
             }
         }
@@ -1022,7 +1022,7 @@ private fun EmptyNotesState(
             text = if (isSearchActive) {
                 "Nothing matched \"$searchQuery\"."
             } else {
-                "Tap + below to capture a thought, sketch an outline, or start a list."
+                "Tap the new note button below to capture a thought, sketch an outline, or start a list."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = colorScheme.onSurfaceVariant,
