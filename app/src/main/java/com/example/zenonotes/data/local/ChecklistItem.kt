@@ -112,6 +112,79 @@ object ChecklistOperations {
     }
 
     /**
+     * Picks the best remaining checklist item ID to receive focus after removing [itemId]:
+     * 1. Previous row in the same visual section (active or completed)
+     * 2. Next row in the same visual section
+     * 3. Fallback row in the other section (when [includeCompletedFallback] allows focusing completed)
+     * Returns null when no focusable checklist rows remain (so focus returns to the body editor).
+     */
+    fun adjacentVisualItemIdAfterRemoval(
+        items: List<ChecklistItem>,
+        itemId: String,
+        includeCompletedFallback: Boolean = true,
+    ): String? {
+        val target = items.firstOrNull { it.id == itemId } ?: return null
+        val active = activeItems(items)
+        val completed = completedItems(items)
+        val sameSection = if (target.isChecked) completed else active
+        val idx = sameSection.indexOfFirst { it.id == itemId }
+        if (idx > 0) return sameSection[idx - 1].id
+        if (idx >= 0 && idx + 1 < sameSection.size) return sameSection[idx + 1].id
+
+        return if (target.isChecked) {
+            active.lastOrNull()?.id
+        } else if (includeCompletedFallback) {
+            completed.firstOrNull()?.id
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Converts body text lines into unchecked checklist items when turning checkboxes ON.
+     * Blank text yields a single empty checklist item ready for typing.
+     */
+    fun fromBodyText(bodyText: String): List<ChecklistItem> {
+        val lines = bodyText
+            .split('\n')
+            .map { stripCheckboxPrefix(it) }
+            .filter { it.isNotEmpty() }
+
+        if (lines.isEmpty()) {
+            return listOf(ChecklistItem(text = "", isChecked = false, order = 0))
+        }
+        return lines.mapIndexed { index, line ->
+            ChecklistItem(
+                text = line,
+                isChecked = false,
+                order = index,
+            )
+        }
+    }
+
+    /**
+     * Converts checklist items (active first, then completed) back into clean plain-text body lines
+     * without checkbox symbols or strikethrough markers when turning checkboxes OFF.
+     */
+    fun toPlainBodyLines(items: List<ChecklistItem>): List<String> {
+        return previewOrdered(items)
+            .map { stripCheckboxPrefix(it.text) }
+            .filter { it.isNotEmpty() }
+    }
+
+    private fun stripCheckboxPrefix(rawLine: String): String {
+        return rawLine.trim()
+            .removePrefix("☐ ")
+            .removePrefix("☑ ")
+            .removePrefix("☐")
+            .removePrefix("☑")
+            .removePrefix("[ ] ")
+            .removePrefix("[x] ")
+            .removePrefix("[X] ")
+            .trim()
+    }
+
+    /**
      * Extracts the non-empty line containing [cursorOffset] from [bodyText] so tapping the
      * toolbar Checklist button converts that regular line into a real checklist item.
      */

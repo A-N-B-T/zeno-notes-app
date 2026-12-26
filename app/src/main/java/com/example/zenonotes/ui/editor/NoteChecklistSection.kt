@@ -60,6 +60,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -90,6 +91,7 @@ fun NoteChecklistSection(
     fontSizeSp: Int,
     focusedItemId: String?,
     pendingFocusItemId: String?,
+    focusRequestNonce: Int,
     isCompletedExpanded: Boolean,
     onToggleCompletedExpanded: () -> Unit,
     onToggleItem: (String) -> Unit,
@@ -109,14 +111,7 @@ fun NoteChecklistSection(
     val completedItems = remember(items) { ChecklistOperations.completedItems(items) }
 
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                // Consume background clicks inside checklist area so body focus isn't stolen
-            },
+        modifier = modifier.fillMaxWidth(),
     ) {
         // Active unchecked items
         Column(
@@ -131,6 +126,7 @@ fun NoteChecklistSection(
                         fontSizeSp = fontSizeSp,
                         isFocused = focusedItemId == item.id,
                         shouldRequestFocus = pendingFocusItemId == item.id,
+                        focusRequestNonce = focusRequestNonce,
                         onToggleChecked = { onToggleItem(item.id) },
                         onTextChange = { text -> onTextChange(item.id, text) },
                         onEnterSplit = { trailingText ->
@@ -251,6 +247,7 @@ fun NoteChecklistSection(
                                     fontSizeSp = fontSizeSp,
                                     isFocused = focusedItemId == item.id,
                                     shouldRequestFocus = pendingFocusItemId == item.id,
+                                    focusRequestNonce = focusRequestNonce,
                                     onToggleChecked = { onToggleItem(item.id) },
                                     onTextChange = { text -> onTextChange(item.id, text) },
                                     onEnterSplit = { trailingText ->
@@ -278,6 +275,7 @@ private fun InteractiveChecklistRow(
     fontSizeSp: Int,
     isFocused: Boolean,
     shouldRequestFocus: Boolean,
+    focusRequestNonce: Int,
     onToggleChecked: () -> Unit,
     onTextChange: (String) -> Unit,
     onEnterSplit: (String) -> Unit,
@@ -288,6 +286,7 @@ private fun InteractiveChecklistRow(
     onFocusRequestHandled: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember(item.id) { FocusRequester() }
     var localFocused by remember(item.id) { mutableStateOf(false) }
 
@@ -306,10 +305,11 @@ private fun InteractiveChecklistRow(
         }
     }
 
-    LaunchedEffect(shouldRequestFocus) {
+    LaunchedEffect(shouldRequestFocus, focusRequestNonce) {
         if (shouldRequestFocus) {
             delay(40L)
             runCatching { focusRequester.requestFocus() }
+            keyboardController?.show()
             onFocusRequestHandled()
         }
     }

@@ -117,6 +117,8 @@ data class EditorFormatState(
     val isBold: Boolean = false,
     val isItalic: Boolean = false,
     val isUnderline: Boolean = false,
+    val isBulletListActive: Boolean = false,
+    val isNumberedListActive: Boolean = false,
     val fontSizeSp: Int = 16,
     val textColor: Color? = null,
     val highlightColor: Color? = null,
@@ -342,11 +344,13 @@ fun EditorBottomToolbar(
             ToolbarIconButton(
                 icon = Icons.Rounded.FormatListNumbered,
                 contentDescription = "Numbered list",
+                active = formatState.isNumberedListActive,
                 onClick = onInsertNumberedList,
             )
             ToolbarIconButton(
                 icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
                 contentDescription = "Bullet list",
+                active = formatState.isBulletListActive,
                 onClick = onInsertBulletList,
             )
 

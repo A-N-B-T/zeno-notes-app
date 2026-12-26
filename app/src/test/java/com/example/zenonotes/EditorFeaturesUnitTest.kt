@@ -1,11 +1,14 @@
 package com.example.zenonotes
 
+import androidx.compose.ui.text.TextRange
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.RichTextCodec
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
+import com.example.zenonotes.ui.util.ActiveListKind
+import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NotePaginator
@@ -218,5 +221,137 @@ class EditorFeaturesUnitTest {
         val extracted = ChecklistOperations.extractCurrentLineForChecklist("Intro note\nBuy coffee\nOutro", 15)
         assertEquals("Buy coffee", extracted?.itemText)
         assertEquals("Intro note\nOutro", extracted?.remainingBody)
+    }
+
+    @Test
+    fun checklistToggleConversionAndAdjacentFocusSelectionWorkCleanly() {
+        // Blank body -> single empty checklist item
+        val fromBlank = ChecklistOperations.fromBodyText("")
+        assertEquals(1, fromBlank.size)
+        assertEquals("", fromBlank[0].text)
+        assertFalse(fromBlank[0].isChecked)
+
+        // Multi-line body -> unchecked items with checkbox symbols stripped
+        val items = ChecklistOperations.fromBodyText("Buy milk\n\n☐ Call mom\n[x] Send report")
+        assertEquals(listOf("Buy milk", "Call mom", "Send report"), items.map { it.text })
+        assertTrue(items.all { !it.isChecked })
+
+        // Check two items -> converting back to plain body lines keeps all non-empty items cleanly
+        val checked = ChecklistOperations.toggleChecked(
+            ChecklistOperations.toggleChecked(items, items[0].id),
+            items[1].id,
+        )
+        val plainLines = ChecklistOperations.toPlainBodyLines(checked)
+        assertEquals(listOf("Send report", "Buy milk", "Call mom"), plainLines)
+
+        // All empty checklist items -> empty plain body lines
+        val emptyItems = listOf(ChecklistItem(id = "e1", text = "   ", isChecked = false, order = 0))
+        assertTrue(ChecklistOperations.toPlainBodyLines(emptyItems).isEmpty())
+
+        // Adjacent focus selection when deleting rows via `×`
+        val rows = listOf(
+            ChecklistItem(id = "a", text = "First", isChecked = false, order = 0),
+            ChecklistItem(id = "b", text = "Second", isChecked = false, order = 1),
+            ChecklistItem(id = "c", text = "Third", isChecked = false, order = 2),
+        )
+        assertEquals("a", ChecklistOperations.adjacentVisualItemIdAfterRemoval(rows, "b"))
+        assertEquals("b", ChecklistOperations.adjacentVisualItemIdAfterRemoval(rows, "a"))
+        assertNull(ChecklistOperations.adjacentVisualItemIdAfterRemoval(listOf(rows[0]), "a"))
+    }
+
+    @Test
+    fun bulletListAutoContinuesExitsOnEmptyAndTogglesCleanly() {
+        // Toggle ON on blank note
+        val started = EditorListHelper.toggleBulletList("", TextRange(0))
+        assertEquals("• ", started.text)
+        assertEquals(TextRange(2), started.selection)
+        assertEquals(ActiveListKind.BULLET, EditorListHelper.detectActiveListKind(started.text, started.selection.end))
+
+        // Enter on non-empty bullet line -> auto-insert `\n• `
+        val typed = "• Coffee"
+        val afterEnter = EditorListHelper.handleEnterContinuation(
+            oldText = typed,
+            oldSelection = TextRange(typed.length),
+            newText = "$typed\n",
+            newSelection = TextRange(typed.length + 1),
+        )
+        assertEquals("• Coffee\n• ", afterEnter?.text)
+        assertEquals(TextRange(11), afterEnter?.selection)
+        assertEquals(ActiveListKind.BULLET, EditorListHelper.detectActiveListKind(afterEnter!!.text, afterEnter.selection.end))
+
+        // Enter on empty bullet line -> remove empty bullet and exit to plain line
+        val afterSecondEnter = EditorListHelper.handleEnterContinuation(
+            oldText = afterEnter.text,
+            oldSelection = afterEnter.selection,
+            newText = "${afterEnter.text}\n",
+            newSelection = TextRange(afterEnter.text.length + 1),
+        )
+        assertEquals("• Coffee\n", afterSecondEnter?.text)
+        assertEquals(TextRange(9), afterSecondEnter?.selection)
+        assertEquals(ActiveListKind.NONE, EditorListHelper.detectActiveListKind(afterSecondEnter!!.text, afterSecondEnter.selection.end))
+
+        // Toggle OFF on existing bulleted line
+        val toggledOff = EditorListHelper.toggleBulletList("• Coffee", TextRange(8))
+        assertEquals("Coffee", toggledOff.text)
+        assertEquals(TextRange(6), toggledOff.selection)
+        assertEquals(ActiveListKind.NONE, EditorListHelper.detectActiveListKind(toggledOff.text, toggledOff.selection.end))
+    }
+
+    @Test
+    fun numberedListAutoIncrementsExitsOnEmptyAndTogglesCleanly() {
+        // Toggle ON on blank note
+        val started = EditorListHelper.toggleNumberedList("", TextRange(0))
+        assertEquals("1. ", started.text)
+        assertEquals(TextRange(3), started.selection)
+        assertEquals(ActiveListKind.NUMBERED, EditorListHelper.detectActiveListKind(started.text, started.selection.end))
+
+        // Enter on `1. First` -> `2. `
+        val line1 = "1. First"
+        val after1 = EditorListHelper.handleEnterContinuation(
+            oldText = line1,
+            oldSelection = TextRange(line1.length),
+            newText = "$line1\n",
+            newSelection = TextRange(line1.length + 1),
+        )
+        assertEquals("1. First\n2. ", after1?.text)
+        assertEquals(TextRange(12), after1?.selection)
+        assertEquals(ActiveListKind.NUMBERED, EditorListHelper.detectActiveListKind(after1!!.text, after1.selection.end))
+
+        // Enter on `2. Second` -> `3. `
+        val line2 = "1. First\n2. Second"
+        val after2 = EditorListHelper.handleEnterContinuation(
+            oldText = line2,
+            oldSelection = TextRange(line2.length),
+            newText = "$line2\n",
+            newSelection = TextRange(line2.length + 1),
+        )
+        assertEquals("1. First\n2. Second\n3. ", after2?.text)
+        assertEquals(TextRange(22), after2?.selection)
+        assertEquals(ActiveListKind.NUMBERED, EditorListHelper.detectActiveListKind(after2!!.text, after2.selection.end))
+
+        // Enter on empty `3. ` -> removes `3. ` and exits numbered list cleanly
+        val after3 = EditorListHelper.handleEnterContinuation(
+            oldText = after2.text,
+            oldSelection = after2.selection,
+            newText = "${after2.text}\n",
+            newSelection = TextRange(after2.text.length + 1),
+        )
+        assertEquals("1. First\n2. Second\n", after3?.text)
+        assertEquals(TextRange(19), after3?.selection)
+        assertEquals(ActiveListKind.NONE, EditorListHelper.detectActiveListKind(after3!!.text, after3.selection.end))
+
+        // Toggle OFF on numbered line
+        val toggledOff = EditorListHelper.toggleNumberedList("2. Second", TextRange(9))
+        assertEquals("Second", toggledOff.text)
+        assertEquals(TextRange(6), toggledOff.selection)
+
+        // Backspace back onto a newline must NOT trigger Enter continuation
+        val backspaceResult = EditorListHelper.handleEnterContinuation(
+            oldText = "1. First\n2",
+            oldSelection = TextRange(10),
+            newText = "1. First\n",
+            newSelection = TextRange(9),
+        )
+        assertNull(backspaceResult)
     }
 }

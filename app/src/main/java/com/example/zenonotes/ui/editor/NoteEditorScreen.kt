@@ -79,6 +79,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -106,6 +107,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -130,6 +132,8 @@ import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.util.ActiveListKind
+import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.NoteAttachmentManager
@@ -158,7 +162,8 @@ fun NoteEditorScreen(
     onContentChange: (String, List<RichTextSpan>?) -> Unit,
     onSpansChange: (List<RichTextSpan>) -> Unit,
     onAddChecklistItem: (text: String, afterItemId: String?) -> String,
-    onConvertBodyLineToChecklist: (updatedContent: String, updatedSpans: List<RichTextSpan>, lineText: String) -> String,
+    onEnableChecklistFromBody: () -> String,
+    onDisableChecklistToBody: () -> String,
     onChecklistItemTextChange: (String, String) -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onRemoveChecklistItem: (String) -> Unit,
@@ -178,6 +183,7 @@ fun NoteEditorScreen(
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     val paperTone = NotePaperTone.fromKey(uiState.colorKey)
@@ -217,7 +223,20 @@ fun NoteEditorScreen(
     var isBodyFocused by remember(uiState.noteId) { mutableStateOf(false) }
     var focusedChecklistItemId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
     var pendingChecklistFocusId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
+    var bodyFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
+    var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
+
+    fun requestBodyFocus() {
+        focusedChecklistItemId = null
+        pendingChecklistFocusId = null
+        bodyFocusRequestNonce++
+    }
+
+    fun requestChecklistFocus(itemId: String) {
+        pendingChecklistFocusId = itemId
+        checklistFocusRequestNonce++
+    }
 
     fun closeAllToolbarPopovers(
         keepInsert: Boolean = false,
@@ -268,11 +287,25 @@ fun NoteEditorScreen(
             typingStyle
         }
     }
-    val formatState = remember(activeRangeStyle, fontSizeSp, textAlign) {
+    val activeListKind = remember(
+        bodyTextFieldValue.text,
+        globalBodySelection,
+        uiState.checklistItems.isEmpty(),
+        isBodyFocused,
+    ) {
+        if (uiState.checklistItems.isEmpty() || isBodyFocused) {
+            EditorListHelper.detectActiveListKind(bodyTextFieldValue.text, globalBodySelection.end)
+        } else {
+            ActiveListKind.NONE
+        }
+    }
+    val formatState = remember(activeRangeStyle, activeListKind, fontSizeSp, textAlign) {
         EditorFormatState(
             isBold = activeRangeStyle.bold,
             isItalic = activeRangeStyle.italic,
             isUnderline = activeRangeStyle.underline,
+            isBulletListActive = activeListKind == ActiveListKind.BULLET,
+            isNumberedListActive = activeListKind == ActiveListKind.NUMBERED,
             fontSizeSp = fontSizeSp,
             textColor = activeRangeStyle.textColorArgb?.let { Color(it.toInt()) },
             highlightColor = activeRangeStyle.highlightColorArgb?.let { Color(it.toInt()) },
@@ -300,36 +333,52 @@ fun NoteEditorScreen(
 
     fun handleVerticalBodyValueChange(incoming: TextFieldValue) {
         val previous = bodyTextFieldValue
-        bodyTextFieldValue = incoming
-        globalBodySelection = incoming.selection
+        val listContinuation = if (incoming.text != previous.text) {
+            EditorListHelper.handleEnterContinuation(
+                oldText = previous.text,
+                oldSelection = previous.selection,
+                newText = incoming.text,
+                newSelection = incoming.selection,
+            )
+        } else {
+            null
+        }
+        val resolved = if (listContinuation != null) {
+            TextFieldValue(listContinuation.text, listContinuation.selection)
+        } else {
+            incoming
+        }
+        bodyTextFieldValue = resolved
+        globalBodySelection = resolved.selection
 
-        if (incoming.text != previous.text) {
+        if (resolved.text != previous.text) {
+            val editTypingStyle = if (listContinuation != null) RichTextStyle() else typingStyle
             val nextSpans = RichTextSpanEngine.applyTextEdit(
                 oldText = previous.text,
-                newText = incoming.text,
+                newText = resolved.text,
                 oldSpans = localSpans,
                 oldSelectionStart = previous.selection.start,
                 oldSelectionEnd = previous.selection.end,
-                newSelectionStart = incoming.selection.start,
-                newSelectionEnd = incoming.selection.end,
-                typingStyle = typingStyle,
+                newSelectionStart = resolved.selection.start,
+                newSelectionEnd = resolved.selection.end,
+                typingStyle = editTypingStyle,
             )
             localSpans = nextSpans
-            onContentChange(incoming.text, nextSpans)
-            if (incoming.text.length < previous.text.length) {
+            onContentChange(resolved.text, nextSpans)
+            if (resolved.text.length < previous.text.length) {
                 typingStyle = RichTextSpanEngine.resolveStyleAt(
                     spans = nextSpans,
-                    selectionStart = incoming.selection.start,
-                    selectionEnd = incoming.selection.end,
-                    textLength = incoming.text.length,
+                    selectionStart = resolved.selection.start,
+                    selectionEnd = resolved.selection.end,
+                    textLength = resolved.text.length,
                 )
             }
-        } else if (incoming.selection != previous.selection) {
+        } else if (resolved.selection != previous.selection) {
             typingStyle = RichTextSpanEngine.resolveStyleAt(
                 spans = localSpans,
-                selectionStart = incoming.selection.start,
-                selectionEnd = incoming.selection.end,
-                textLength = incoming.text.length,
+                selectionStart = resolved.selection.start,
+                selectionEnd = resolved.selection.end,
+                textLength = resolved.text.length,
             )
         }
     }
@@ -338,20 +387,37 @@ fun NoteEditorScreen(
         page: NotePage,
         previousPageValue: TextFieldValue,
         incomingPageValue: TextFieldValue,
-    ) {
+    ): TextFieldValue {
+        val listContinuation = if (incomingPageValue.text != previousPageValue.text) {
+            EditorListHelper.handleEnterContinuation(
+                oldText = previousPageValue.text,
+                oldSelection = previousPageValue.selection,
+                newText = incomingPageValue.text,
+                newSelection = incomingPageValue.selection,
+            )
+        } else {
+            null
+        }
+        val resolvedPageValue = if (listContinuation != null) {
+            TextFieldValue(listContinuation.text, listContinuation.selection)
+        } else {
+            incomingPageValue
+        }
+
         val currentFullText = bodyTextFieldValue.text
         val prevGlobalStart = (page.startIndex + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
         val prevGlobalEnd = (page.startIndex + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
 
-        if (incomingPageValue.text != previousPageValue.text) {
+        if (resolvedPageValue.text != previousPageValue.text) {
             val updatedFull = NotePaginator.applyPageEdit(
                 fullContent = currentFullText,
                 page = page,
-                updatedPageText = incomingPageValue.text,
+                updatedPageText = resolvedPageValue.text,
             )
-            val nextGlobalStart = (page.startIndex + incomingPageValue.selection.start).coerceIn(0, updatedFull.length)
-            val nextGlobalEnd = (page.startIndex + incomingPageValue.selection.end).coerceIn(0, updatedFull.length)
+            val nextGlobalStart = (page.startIndex + resolvedPageValue.selection.start).coerceIn(0, updatedFull.length)
+            val nextGlobalEnd = (page.startIndex + resolvedPageValue.selection.end).coerceIn(0, updatedFull.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
+            val editTypingStyle = if (listContinuation != null) RichTextStyle() else typingStyle
             val nextSpans = RichTextSpanEngine.applyTextEdit(
                 oldText = currentFullText,
                 newText = updatedFull,
@@ -360,7 +426,7 @@ fun NoteEditorScreen(
                 oldSelectionEnd = prevGlobalEnd,
                 newSelectionStart = nextGlobalStart,
                 newSelectionEnd = nextGlobalEnd,
-                typingStyle = typingStyle,
+                typingStyle = editTypingStyle,
             )
             bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
             localSpans = nextSpans
@@ -374,9 +440,9 @@ fun NoteEditorScreen(
                     textLength = updatedFull.length,
                 )
             }
-        } else if (incomingPageValue.selection != previousPageValue.selection) {
-            val nextGlobalStart = (page.startIndex + incomingPageValue.selection.start).coerceIn(0, currentFullText.length)
-            val nextGlobalEnd = (page.startIndex + incomingPageValue.selection.end).coerceIn(0, currentFullText.length)
+        } else if (resolvedPageValue.selection != previousPageValue.selection) {
+            val nextGlobalStart = (page.startIndex + resolvedPageValue.selection.start).coerceIn(0, currentFullText.length)
+            val nextGlobalEnd = (page.startIndex + resolvedPageValue.selection.end).coerceIn(0, currentFullText.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
             bodyTextFieldValue = bodyTextFieldValue.copy(selection = nextGlobalSel)
             globalBodySelection = nextGlobalSel
@@ -387,6 +453,7 @@ fun NoteEditorScreen(
                 textLength = currentFullText.length,
             )
         }
+        return resolvedPageValue
     }
 
     // Find in note state
@@ -542,35 +609,62 @@ fun NoteEditorScreen(
     val bodyFocusRequester = remember { FocusRequester() }
     val findFocusRequester = remember { FocusRequester() }
 
-    fun applyProgrammaticBodyEdit(updatedText: String, newCursor: Int) {
+    fun applyProgrammaticBodyEdit(updatedText: String, newSelection: TextRange) {
         val oldText = bodyTextFieldValue.text
         val oldSel = globalBodySelection
-        val safeCursor = newCursor.coerceIn(0, updatedText.length)
+        val safeSelection = TextRange(
+            newSelection.start.coerceIn(0, updatedText.length),
+            newSelection.end.coerceIn(0, updatedText.length),
+        )
         val nextSpans = RichTextSpanEngine.applyTextEdit(
             oldText = oldText,
             newText = updatedText,
             oldSpans = localSpans,
             oldSelectionStart = oldSel.start,
             oldSelectionEnd = oldSel.end,
-            newSelectionStart = safeCursor,
-            newSelectionEnd = safeCursor,
+            newSelectionStart = safeSelection.start,
+            newSelectionEnd = safeSelection.end,
             typingStyle = RichTextStyle(),
         )
-        bodyTextFieldValue = TextFieldValue(updatedText, TextRange(safeCursor))
+        bodyTextFieldValue = TextFieldValue(updatedText, safeSelection)
         localSpans = nextSpans
-        globalBodySelection = TextRange(safeCursor)
+        globalBodySelection = safeSelection
         onContentChange(updatedText, nextSpans)
     }
 
-    fun appendLinePrefix(prefix: String) {
-        val current = bodyTextFieldValue.text
-        val next = when {
-            current.isEmpty() -> prefix
-            current.endsWith("\n") -> "$current$prefix"
-            else -> "$current\n$prefix"
+    fun applyProgrammaticBodyEdit(updatedText: String, newCursor: Int) {
+        val safeCursor = newCursor.coerceIn(0, updatedText.length)
+        applyProgrammaticBodyEdit(updatedText, TextRange(safeCursor))
+    }
+
+    fun ensureNormalBodyForListAction() {
+        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) {
+            val convertedBody = onDisableChecklistToBody()
+            val endSel = TextRange(convertedBody.length)
+            bodyTextFieldValue = TextFieldValue(convertedBody, endSel)
+            localSpans = RichTextSpanEngine.normalize(localSpans, convertedBody.length)
+            globalBodySelection = endSel
         }
-        applyProgrammaticBodyEdit(next, next.length)
-        runCatching { bodyFocusRequester.requestFocus() }
+    }
+
+    fun handleBulletListToolbarTap() {
+        ensureNormalBodyForListAction()
+        val result = EditorListHelper.toggleBulletList(
+            text = bodyTextFieldValue.text,
+            selection = globalBodySelection,
+        )
+        applyProgrammaticBodyEdit(result.text, result.selection)
+        requestBodyFocus()
+    }
+
+    fun handleNumberedListToolbarTap() {
+        ensureNormalBodyForListAction()
+        val result = EditorListHelper.toggleNumberedList(
+            text = bodyTextFieldValue.text,
+            selection = globalBodySelection,
+        )
+        applyProgrammaticBodyEdit(result.text, result.selection)
+        requestBodyFocus()
     }
 
     fun indentLastLine() {
@@ -634,11 +728,32 @@ fun NoteEditorScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Gently focus title on a brand-new empty note
+    // Gently focus title on a brand-new empty note unless user already interacted with body/checklist
     LaunchedEffect(uiState.isLoaded, uiState.noteId) {
         if (uiState.isLoaded && uiState.isNewNote && uiState.isBlankNote) {
             delay(160L)
-            runCatching { titleFocusRequester.requestFocus() }
+            if (
+                uiState.checklistItems.isEmpty() &&
+                bodyTextFieldValue.text.isEmpty() &&
+                !isBodyFocused &&
+                focusedChecklistItemId == null &&
+                pendingChecklistFocusId == null
+            ) {
+                runCatching { titleFocusRequester.requestFocus() }
+            }
+        }
+    }
+
+    // Reliably focus body field and show IME after checklist exit, list toggle, or empty canvas tap
+    LaunchedEffect(bodyFocusRequestNonce) {
+        if (bodyFocusRequestNonce > 0) {
+            withFrameNanos { }
+            val focused = runCatching { bodyFocusRequester.requestFocus() }.isSuccess
+            if (!focused) {
+                delay(60L)
+                runCatching { bodyFocusRequester.requestFocus() }
+            }
+            keyboardController?.show()
         }
     }
 
@@ -669,84 +784,103 @@ fun NoteEditorScreen(
     }
 
     fun handleChecklistToolbarTap() {
-        val currentFocusedId = focusedChecklistItemId
-        if (currentFocusedId != null) {
-            val focusedItem = uiState.checklistItems.firstOrNull { it.id == currentFocusedId }
-            if (focusedItem != null && focusedItem.text.isEmpty()) {
-                val prevId = ChecklistOperations.previousVisualItemId(uiState.checklistItems, currentFocusedId)
-                focusedChecklistItemId = null
-                onRemoveChecklistItem(currentFocusedId)
-                if (prevId != null) {
-                    pendingChecklistFocusId = prevId
-                } else {
-                    runCatching { bodyFocusRequester.requestFocus() }
-                }
-                return
-            }
-            val newId = onAddChecklistItem("", currentFocusedId)
-            pendingChecklistFocusId = newId
-            return
-        }
-
-        // Convert the active non-empty body line into a real interactive checklist item when possible
-        val bodyText = bodyTextFieldValue.text
-        val shouldTryExtractLine = bodyText.isNotBlank() && (isBodyFocused || uiState.checklistItems.isEmpty())
-        val extracted = if (shouldTryExtractLine) {
-            ChecklistOperations.extractCurrentLineForChecklist(bodyText, globalBodySelection.end)
+        if (uiState.checklistItems.isNotEmpty()) {
+            // True toggle OFF: remove checkboxes, hide + List item & Completed (N),
+            // convert non-empty items back into normal body text lines, and focus body.
+            focusedChecklistItemId = null
+            pendingChecklistFocusId = null
+            val restoredBody = onDisableChecklistToBody()
+            val endSel = TextRange(restoredBody.length)
+            bodyTextFieldValue = TextFieldValue(restoredBody, endSel)
+            localSpans = RichTextSpanEngine.normalize(localSpans, restoredBody.length)
+            globalBodySelection = endSel
+            requestBodyFocus()
         } else {
-            null
-        }
-        if (extracted != null) {
-            val nextCursor = extracted.removeStart.coerceIn(0, extracted.remainingBody.length)
-            val nextSpans = RichTextSpanEngine.applyTextEdit(
-                oldText = bodyText,
-                newText = extracted.remainingBody,
-                oldSpans = localSpans,
-                oldSelectionStart = extracted.removeStart,
-                oldSelectionEnd = extracted.removeEnd,
-                newSelectionStart = nextCursor,
-                newSelectionEnd = nextCursor,
-                typingStyle = RichTextStyle(),
-            )
-            bodyTextFieldValue = TextFieldValue(extracted.remainingBody, TextRange(nextCursor))
-            localSpans = nextSpans
-            globalBodySelection = TextRange(nextCursor)
-            val newId = onConvertBodyLineToChecklist(
-                extracted.remainingBody,
-                nextSpans,
-                extracted.itemText,
-            )
-            pendingChecklistFocusId = newId
-        } else {
-            val anchorId = ChecklistOperations.activeItems(uiState.checklistItems).lastOrNull()?.id
-            val newId = onAddChecklistItem("", anchorId)
-            pendingChecklistFocusId = newId
+            // True toggle ON: convert current body lines (or start an empty row if blank) and focus it.
+            val focusItemId = onEnableChecklistFromBody()
+            bodyTextFieldValue = TextFieldValue("", TextRange(0))
+            localSpans = emptyList()
+            globalBodySelection = TextRange(0)
+            isBodyFocused = false
+            requestChecklistFocus(focusItemId)
         }
     }
 
     fun handleAddChecklistItemAfter(afterItemId: String?, initialText: String) {
         val newId = onAddChecklistItem(initialText, afterItemId)
-        pendingChecklistFocusId = newId
+        requestChecklistFocus(newId)
+    }
+
+    fun removeChecklistItemAndMoveFocus(itemId: String) {
+        val remainingCount = uiState.checklistItems.count { it.id != itemId }
+        val nextChecklistFocusId = if (remainingCount > 0) {
+            ChecklistOperations.adjacentVisualItemIdAfterRemoval(
+                items = uiState.checklistItems,
+                itemId = itemId,
+                includeCompletedFallback = isCompletedExpanded,
+            ) ?: run {
+                val fallback = ChecklistOperations.completedItems(uiState.checklistItems)
+                    .firstOrNull { it.id != itemId }?.id
+                if (fallback != null) isCompletedExpanded = true
+                fallback
+            }
+        } else {
+            null
+        }
+        if (focusedChecklistItemId == itemId) {
+            focusedChecklistItemId = null
+        }
+        onRemoveChecklistItem(itemId)
+        if (nextChecklistFocusId != null) {
+            requestChecklistFocus(nextChecklistFocusId)
+        } else {
+            requestBodyFocus()
+        }
     }
 
     fun handleBackspaceEmptyChecklistItem(itemId: String) {
-        val prevId = ChecklistOperations.previousVisualItemId(uiState.checklistItems, itemId)
-        if (focusedChecklistItemId == itemId) {
-            focusedChecklistItemId = null
-        }
-        onRemoveChecklistItem(itemId)
-        if (prevId != null) {
-            pendingChecklistFocusId = prevId
-        } else {
-            runCatching { bodyFocusRequester.requestFocus() }
-        }
+        removeChecklistItemAndMoveFocus(itemId)
     }
 
     fun handleRemoveChecklistItem(itemId: String) {
-        if (focusedChecklistItemId == itemId) {
-            focusedChecklistItemId = null
+        removeChecklistItemAndMoveFocus(itemId)
+    }
+
+    fun handleEmptyCanvasTap() {
+        closeAllToolbarPopovers()
+        if (uiState.checklistItems.isEmpty()) {
+            val endCursor = bodyTextFieldValue.text.length
+            if (!isBodyFocused) {
+                val endSel = TextRange(endCursor)
+                bodyTextFieldValue = bodyTextFieldValue.copy(selection = endSel)
+                globalBodySelection = endSel
+            }
+            requestBodyFocus()
+        } else {
+            val active = ChecklistOperations.activeItems(uiState.checklistItems)
+            val lastEmptyActive = active.lastOrNull { it.text.isEmpty() }
+            if (lastEmptyActive != null) {
+                requestChecklistFocus(lastEmptyActive.id)
+            } else {
+                val newId = onAddChecklistItem("", active.lastOrNull()?.id)
+                requestChecklistFocus(newId)
+            }
         }
-        onRemoveChecklistItem(itemId)
+    }
+
+    fun handleTitleNext() {
+        if (uiState.checklistItems.isEmpty() || bodyTextFieldValue.text.isNotEmpty()) {
+            requestBodyFocus()
+        } else {
+            val active = ChecklistOperations.activeItems(uiState.checklistItems)
+            val firstActive = active.firstOrNull()
+            if (firstActive != null) {
+                requestChecklistFocus(firstActive.id)
+            } else {
+                val newId = onAddChecklistItem("", null)
+                requestChecklistFocus(newId)
+            }
+        }
     }
 
     fun handleToggleChecklistItem(itemId: String) {
@@ -997,8 +1131,10 @@ fun NoteEditorScreen(
                                     bodyFocusRequester = bodyFocusRequester,
                                     focusedChecklistItemId = focusedChecklistItemId,
                                     pendingChecklistFocusId = pendingChecklistFocusId,
+                                    checklistFocusRequestNonce = checklistFocusRequestNonce,
                                     isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
+                                    onTitleNext = ::handleTitleNext,
                                     onOverflowIntoBody = { overflow ->
                                         val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
                                         applyProgrammaticBodyEdit(nextBody, overflow.length)
@@ -1008,6 +1144,7 @@ fun NoteEditorScreen(
                                         isBodyFocused = focused
                                         if (focused) focusedChecklistItemId = null
                                     },
+                                    onEmptyCanvasTap = ::handleEmptyCanvasTap,
                                     onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
                                     onToggleChecklistItem = ::handleToggleChecklistItem,
                                     onChecklistItemTextChange = onChecklistItemTextChange,
@@ -1047,8 +1184,10 @@ fun NoteEditorScreen(
                                     bodyFocusRequester = bodyFocusRequester,
                                     focusedChecklistItemId = focusedChecklistItemId,
                                     pendingChecklistFocusId = pendingChecklistFocusId,
+                                    checklistFocusRequestNonce = checklistFocusRequestNonce,
                                     isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
+                                    onTitleNext = ::handleTitleNext,
                                     onOverflowIntoBody = { overflow ->
                                         val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
                                         applyProgrammaticBodyEdit(nextBody, overflow.length)
@@ -1058,6 +1197,7 @@ fun NoteEditorScreen(
                                         isBodyFocused = focused
                                         if (focused) focusedChecklistItemId = null
                                     },
+                                    onEmptyCanvasTap = ::handleEmptyCanvasTap,
                                     onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
                                     onToggleChecklistItem = ::handleToggleChecklistItem,
                                     onChecklistItemTextChange = onChecklistItemTextChange,
@@ -1086,7 +1226,7 @@ fun NoteEditorScreen(
             EditorBottomToolbar(
                 isDark = isDark,
                 isInsertMenuOpen = showInsertMenu,
-                isChecklistActive = focusedChecklistItemId != null || uiState.checklistItems.isNotEmpty(),
+                isChecklistActive = uiState.checklistItems.isNotEmpty(),
                 isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
                 isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
                 isFontSizeMenuOpen = showFontSizeMenu,
@@ -1158,12 +1298,11 @@ fun NoteEditorScreen(
                 },
                 onInsertNumberedList = {
                     closeAllToolbarPopovers()
-                    val existingLines = uiState.content.lines().count { it.trimStart().matches(Regex("^\\d+\\.\\s.*")) }
-                    appendLinePrefix("${existingLines + 1}. ")
+                    handleNumberedListToolbarTap()
                 },
                 onInsertBulletList = {
                     closeAllToolbarPopovers()
-                    appendLinePrefix("• ")
+                    handleBulletListToolbarTap()
                 },
                 onToggleAlignmentMenu = {
                     val next = !showAlignmentMenu
@@ -1546,11 +1685,14 @@ private fun VerticalNotePageContent(
     bodyFocusRequester: FocusRequester,
     focusedChecklistItemId: String?,
     pendingChecklistFocusId: String?,
+    checklistFocusRequestNonce: Int,
     isCompletedExpanded: Boolean,
     onTitleChange: (String) -> Unit,
+    onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
     onBodyValueChange: (TextFieldValue) -> Unit,
     onBodyFocusChanged: (Boolean) -> Unit,
+    onEmptyCanvasTap: () -> Unit,
     onToggleCompletedExpanded: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onChecklistItemTextChange: (String, String) -> Unit,
@@ -1637,6 +1779,11 @@ private fun VerticalNotePageContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onEmptyCanvasTap,
+            )
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
             .drawWithContent {
                 drawContent()
@@ -1676,14 +1823,6 @@ private fun VerticalNotePageContent(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) {
-                    if (uiState.checklistItems.isEmpty()) {
-                        runCatching { bodyFocusRequester.requestFocus() }
-                    }
-                }
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
             // Metadata row (auto-save runs silently without status text)
@@ -1723,8 +1862,10 @@ private fun VerticalNotePageContent(
                             val overflow = parts.getOrNull(1).orEmpty()
                             if (overflow.isNotEmpty()) {
                                 onOverflowIntoBody(overflow)
+                                runCatching { bodyFocusRequester.requestFocus() }
+                            } else {
+                                onTitleNext()
                             }
-                            runCatching { bodyFocusRequester.requestFocus() }
                         } else {
                             onTitleChange(incoming)
                         }
@@ -1738,7 +1879,7 @@ private fun VerticalNotePageContent(
                         imeAction = ImeAction.Next,
                     ),
                     keyboardActions = KeyboardActions(
-                        onNext = { runCatching { bodyFocusRequester.requestFocus() } },
+                        onNext = { onTitleNext() },
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1757,53 +1898,58 @@ private fun VerticalNotePageContent(
                 textAlign = textAlign,
             )
             val hasChecklist = uiState.checklistItems.isNotEmpty()
-            val bodyMinHeight = when {
-                hasChecklist && bodyTextFieldValue.text.isEmpty() -> 28.dp
-                hasChecklist -> 40.dp
-                uiState.attachments.isNotEmpty() -> 140.dp
-                else -> 320.dp
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = bodyMinHeight)
-                    .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
-            ) {
-                if (bodyTextFieldValue.text.isEmpty()) {
-                    Text(
-                        text = if (hasChecklist) "Add a note..." else "Start writing...",
-                        style = bodyTextStyle.copy(color = metaColor.copy(alpha = if (hasChecklist) 0.50f else 0.65f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+            val showBodyField = !hasChecklist || bodyTextFieldValue.text.isNotEmpty()
+            if (showBodyField) {
+                val bodyMinHeight = when {
+                    hasChecklist -> 40.dp
+                    uiState.attachments.isNotEmpty() -> 140.dp
+                    else -> 320.dp
                 }
-                BasicTextField(
-                    value = bodyTextFieldValue,
-                    onValueChange = onBodyValueChange,
-                    textStyle = bodyTextStyle,
-                    cursorBrush = SolidColor(colorScheme.primary),
-                    visualTransformation = bodyTransformation,
-                    onTextLayout = { bodyLayoutResult = it },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                    ),
+
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = bodyMinHeight)
-                        .focusRequester(bodyFocusRequester)
-                        .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                        .semantics { contentDescription = "Note body" },
-                )
+                        .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
+                ) {
+                    if (bodyTextFieldValue.text.isEmpty()) {
+                        Text(
+                            text = "Start writing...",
+                            style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    BasicTextField(
+                        value = bodyTextFieldValue,
+                        onValueChange = onBodyValueChange,
+                        textStyle = bodyTextStyle,
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        visualTransformation = bodyTransformation,
+                        onTextLayout = { bodyLayoutResult = it },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = bodyMinHeight)
+                            .focusRequester(bodyFocusRequester)
+                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
+                            .semantics { contentDescription = "Note body" },
+                    )
+                }
             }
 
             if (hasChecklist) {
-                Spacer(modifier = Modifier.height(if (bodyTextFieldValue.text.isEmpty()) 6.dp else 12.dp))
+                if (showBodyField) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
                 NoteChecklistSection(
                     items = uiState.checklistItems,
                     isDark = isDark,
                     fontSizeSp = fontSizeSp,
                     focusedItemId = focusedChecklistItemId,
                     pendingFocusItemId = pendingChecklistFocusId,
+                    focusRequestNonce = checklistFocusRequestNonce,
                     isCompletedExpanded = isCompletedExpanded,
                     onToggleCompletedExpanded = onToggleCompletedExpanded,
                     onToggleItem = onToggleChecklistItem,
@@ -1851,11 +1997,14 @@ private fun HorizontalNotePagerContent(
     bodyFocusRequester: FocusRequester,
     focusedChecklistItemId: String?,
     pendingChecklistFocusId: String?,
+    checklistFocusRequestNonce: Int,
     isCompletedExpanded: Boolean,
     onTitleChange: (String) -> Unit,
+    onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
-    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> Unit,
+    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> TextFieldValue,
     onBodyFocusChanged: (Boolean) -> Unit,
+    onEmptyCanvasTap: () -> Unit,
     onToggleCompletedExpanded: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onChecklistItemTextChange: (String, String) -> Unit,
@@ -1968,6 +2117,11 @@ private fun HorizontalNotePagerContent(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onEmptyCanvasTap,
+                    )
                     .verticalScroll(pageScroll)
                     .padding(
                         start = 22.dp,
@@ -2008,8 +2162,10 @@ private fun HorizontalNotePagerContent(
                                     val overflow = parts.getOrNull(1).orEmpty()
                                     if (overflow.isNotEmpty()) {
                                         onOverflowIntoBody(overflow)
+                                        runCatching { bodyFocusRequester.requestFocus() }
+                                    } else {
+                                        onTitleNext()
                                     }
-                                    runCatching { bodyFocusRequester.requestFocus() }
                                 } else {
                                     onTitleChange(incoming)
                                 }
@@ -2022,7 +2178,7 @@ private fun HorizontalNotePagerContent(
                                 imeAction = ImeAction.Next,
                             ),
                             keyboardActions = KeyboardActions(
-                                onNext = { runCatching { bodyFocusRequester.requestFocus() } },
+                                onNext = { onTitleNext() },
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2062,55 +2218,60 @@ private fun HorizontalNotePagerContent(
                 )
 
                 val pageHasChecklist = page.isFirstPage && uiState.checklistItems.isNotEmpty()
-                val pageBodyMinHeight = when {
-                    pageHasChecklist && uiState.content.isEmpty() -> 28.dp
-                    pageHasChecklist -> 40.dp
-                    page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
-                    else -> 220.dp
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = pageBodyMinHeight),
-                ) {
-                    if (page.isFirstPage && uiState.content.isEmpty()) {
-                        Text(
-                            text = if (pageHasChecklist) "Add a note..." else "Start writing...",
-                            style = pageBodyStyle.copy(color = metaColor.copy(alpha = if (pageHasChecklist) 0.50f else 0.65f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                val showPageBodyField = !pageHasChecklist || uiState.content.isNotEmpty()
+                if (showPageBodyField) {
+                    val pageBodyMinHeight = when {
+                        pageHasChecklist -> 40.dp
+                        page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
+                        else -> 220.dp
                     }
-                    BasicTextField(
-                        value = pageFieldValue,
-                        onValueChange = { incomingSlice ->
-                            val previousSlice = pageFieldValue
-                            pageFieldValue = incomingSlice
-                            onPageBodyValueChange(page, previousSlice, incomingSlice)
-                        },
-                        textStyle = pageBodyStyle,
-                        cursorBrush = SolidColor(colorScheme.primary),
-                        visualTransformation = pageBodyTransformation,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = pageBodyMinHeight)
-                            .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
-                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                            .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
-                    )
+                            .defaultMinSize(minHeight = pageBodyMinHeight),
+                    ) {
+                        if (page.isFirstPage && uiState.content.isEmpty()) {
+                            Text(
+                                text = "Start writing...",
+                                style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        BasicTextField(
+                            value = pageFieldValue,
+                            onValueChange = { incomingSlice ->
+                                val previousSlice = pageFieldValue
+                                val resolvedSlice = onPageBodyValueChange(page, previousSlice, incomingSlice)
+                                pageFieldValue = resolvedSlice
+                            },
+                            textStyle = pageBodyStyle,
+                            cursorBrush = SolidColor(colorScheme.primary),
+                            visualTransformation = pageBodyTransformation,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = pageBodyMinHeight)
+                                .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
+                                .onFocusChanged { onBodyFocusChanged(it.isFocused) }
+                                .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                        )
+                    }
                 }
 
                 if (pageHasChecklist) {
-                    Spacer(modifier = Modifier.height(if (uiState.content.isEmpty()) 6.dp else 12.dp))
+                    if (showPageBodyField) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
                     NoteChecklistSection(
                         items = uiState.checklistItems,
                         isDark = isDark,
                         fontSizeSp = fontSizeSp,
                         focusedItemId = focusedChecklistItemId,
                         pendingFocusItemId = pendingChecklistFocusId,
+                        focusRequestNonce = checklistFocusRequestNonce,
                         isCompletedExpanded = isCompletedExpanded,
                         onToggleCompletedExpanded = onToggleCompletedExpanded,
                         onToggleItem = onToggleChecklistItem,
