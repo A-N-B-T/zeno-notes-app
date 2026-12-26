@@ -12,11 +12,12 @@ After finishing any code, UI, or config edit, **never stop after editing files**
 4. **Check `adb logcat`** for crashes, exceptions, or Compose runtime errors.
 5. If the Pixel 10 Pro XL emulator is not running or unreachable, **stop and tell the user** instead of skipping verification.
 
-## Safe Local Git Commits
-After verification passes:
-- Run unit tests (`.\gradlew.bat testDebugUnitTest`) if tests exist and check `git status` / `git diff`.
+## Always-On Git Commit & Push After Changes
+After tests and Pixel 10 Pro XL verification pass:
+- Run unit tests (`.\gradlew.bat testDebugUnitTest`) if present and inspect `git status` / `git diff`.
 - Never stage or commit secrets, API keys, keystores (`*.jks`, `*.keystore`), `google-services.json`, `local.properties`, or build artifacts.
-- Commit locally with a clear message and report the commit hash. Do **not** push to any remote repository unless the user explicitly configures a new Zeno Kotlin remote and asks to push.
+- Stage relevant changes, commit with a clear descriptive message, and if on `main`, push to `origin` (`main`) so GitHub stays up to date automatically. (If on a temporary test branch, commit locally and wait before pushing/merging.)
+- Report the commit hash and push status in the final summary. If a push fails (auth or remote error), report the exact error clearly instead of force-pushing.
 
 ## UI & Data Invariants
 - Use native Compose edge-to-edge `imePadding()` / `WindowInsets` for smooth keyboard open/close animations with zero layout jumps.
