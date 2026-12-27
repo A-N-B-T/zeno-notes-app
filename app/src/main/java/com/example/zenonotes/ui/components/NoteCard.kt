@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
 import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
@@ -110,6 +111,7 @@ fun NoteCard(
             ImageRequest.Builder(context)
                 .data(model)
                 .size(520, 520)
+                .precision(Precision.INEXACT)
                 .memoryCacheKey(cacheKey)
                 .placeholderMemoryCacheKey(cacheKey)
                 .crossfade(false)
@@ -174,16 +176,23 @@ fun NoteCard(
     val cornerRadiusPx = with(density) { 20.dp.toPx() }
     val innerGlowRadiusPx = with(density) { 10.dp.toPx() }
     val outerGlowRadiusPx = with(density) { 22.dp.toPx() }
-    val glowPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
+    // Lazily allocate native Paint + BlurMaskFilter only when a card is actually lifted/glowing
+    val glowHolder = remember(innerGlowRadiusPx, outerGlowRadiusPx) {
+        object {
+            var paint: Paint? = null
+            var innerFilter: BlurMaskFilter? = null
+            var outerFilter: BlurMaskFilter? = null
+
+            fun ensureAllocated() {
+                if (paint == null) {
+                    paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.FILL
+                    }
+                    innerFilter = BlurMaskFilter(innerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
+                    outerFilter = BlurMaskFilter(outerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
+                }
+            }
         }
-    }
-    val innerBlurFilter = remember(innerGlowRadiusPx) {
-        BlurMaskFilter(innerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
-    }
-    val outerBlurFilter = remember(outerGlowRadiusPx) {
-        BlurMaskFilter(outerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
     }
     val innerGlowBaseColor = if (isDark) Color(0xFFF4EFE6) else colorScheme.primary
     val outerGlowBaseColor = if (isDark) colorScheme.primary else Color(0xFF23201D)
@@ -249,7 +258,7 @@ fun NoteCard(
         NoteViewMode.ADAPTIVE -> 12.dp
     }
 
-    val relativeTime = NoteFormatters.formatRelativeTime(note.updatedAt)
+    val relativeTime = remember(note.updatedAt) { NoteFormatters.formatRelativeTime(note.updatedAt) }
 
     Surface(
         modifier = modifier
@@ -261,10 +270,12 @@ fun NoteCard(
             .drawBehind {
                 val progress = glowProgress.coerceIn(0f, 1f)
                 if (progress > 0.005f) {
+                    glowHolder.ensureAllocated()
+                    val paint = glowHolder.paint ?: return@drawBehind
                     drawIntoCanvas { canvas ->
                         val nativeCanvas = canvas.nativeCanvas
-                        glowPaint.maskFilter = outerBlurFilter
-                        glowPaint.color = outerGlowBaseColor
+                        paint.maskFilter = glowHolder.outerFilter
+                        paint.color = outerGlowBaseColor
                             .copy(alpha = (outerGlowMaxAlpha * progress).coerceIn(0f, 1f))
                             .toArgb()
                         nativeCanvas.drawRoundRect(
@@ -274,10 +285,10 @@ fun NoteCard(
                             size.height,
                             cornerRadiusPx,
                             cornerRadiusPx,
-                            glowPaint,
+                            paint,
                         )
-                        glowPaint.maskFilter = innerBlurFilter
-                        glowPaint.color = innerGlowBaseColor
+                        paint.maskFilter = glowHolder.innerFilter
+                        paint.color = innerGlowBaseColor
                             .copy(alpha = (innerGlowMaxAlpha * progress).coerceIn(0f, 1f))
                             .toArgb()
                         nativeCanvas.drawRoundRect(
@@ -287,7 +298,7 @@ fun NoteCard(
                             size.height,
                             cornerRadiusPx,
                             cornerRadiusPx,
-                            glowPaint,
+                            paint,
                         )
                     }
                 }
@@ -665,6 +676,7 @@ private fun NoteCardThumbnail(
         ImageRequest.Builder(context)
             .data(File(attachment.filePath))
             .size(480, 360)
+            .precision(Precision.INEXACT)
             .memoryCacheKey(cacheKey)
             .placeholderMemoryCacheKey(cacheKey)
             .crossfade(false)

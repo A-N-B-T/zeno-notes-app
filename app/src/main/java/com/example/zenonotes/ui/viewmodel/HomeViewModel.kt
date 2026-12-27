@@ -53,9 +53,11 @@ data class HomeUiState(
     val pendingUndo: PendingUndoDeletion? = null,
     val restoreGeneration: Int = 0,
     val authUser: AuthUser? = null,
+    val isAuthReady: Boolean = false,
     val isSigningIn: Boolean = false,
     val syncState: SyncUiState = SyncUiState(),
     val isLoading: Boolean = true,
+    val isInitialDataReady: Boolean = false,
 ) {
     val filteredCount: Int get() = pinnedNotes.size + regularNotes.size
     val allVisibleNotes: List<NoteEntity> get() = pinnedNotes + regularNotes
@@ -81,7 +83,7 @@ class HomeViewModel(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val prefs = preferencesRepository.preferencesFlow.first()
             if (!prefs.hasSeededSamples) {
                 noteRepository.seedSampleNotesIfEmpty()
@@ -90,12 +92,20 @@ class HomeViewModel(
         }
     }
 
+    private data class AccountSyncSnapshot(
+        val user: AuthUser?,
+        val isAuthReady: Boolean,
+        val isSigningIn: Boolean,
+        val syncState: SyncUiState,
+    )
+
     private val accountSyncFlow = combine(
         authManager.currentUser,
+        authManager.isInitialAuthReady,
         isSigningIn,
         syncManager.syncState,
-    ) { user, signingIn, sync ->
-        Triple(user, signingIn, sync)
+    ) { user, isAuthReady, signingIn, sync ->
+        AccountSyncSnapshot(user, isAuthReady, signingIn, sync)
     }
 
     val uiState: StateFlow<HomeUiState> = combine(
@@ -110,7 +120,7 @@ class HomeViewModel(
         pendingUndo,
         restoreGeneration,
         accountSyncFlow,
-    ) { (allNotesWithTrash, prefs, query, selectionState), undo, restoreGen, (authUser, signingIn, syncState) ->
+    ) { (allNotesWithTrash, prefs, query, selectionState), undo, restoreGen, accountSync ->
         val (selected, inSelection) = selectionState
         val allNotes = allNotesWithTrash.filterNot { it.isTrashed }
         val trashed = allNotesWithTrash
@@ -131,6 +141,7 @@ class HomeViewModel(
         val pinned = sorted.filter { it.isPinned }
         val regular = sorted.filterNot { it.isPinned }
         val validSelection = selected.intersect(allNotes.map { it.id }.toSet())
+        val isReady = accountSync.isAuthReady
 
         HomeUiState(
             pinnedNotes = pinned,
@@ -143,16 +154,22 @@ class HomeViewModel(
             preferences = prefs,
             pendingUndo = undo,
             restoreGeneration = restoreGen,
-            authUser = authUser,
-            isSigningIn = signingIn,
-            syncState = syncState,
-            isLoading = false,
+            authUser = accountSync.user,
+            isAuthReady = accountSync.isAuthReady,
+            isSigningIn = accountSync.isSigningIn,
+            syncState = accountSync.syncState,
+            isLoading = !isReady,
+            isInitialDataReady = isReady,
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
+        started = SharingStarted.Eagerly,
         initialValue = HomeUiState(),
     )
+
+    fun onFirstFrameRendered() {
+        syncManager.onFirstFrameRendered()
+    }
 
     fun onResolvedDarkThemeChanged(isDark: Boolean) {
         syncManager.updateResolvedSystemDark(isDark)

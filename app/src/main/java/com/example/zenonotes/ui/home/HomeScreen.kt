@@ -1567,6 +1567,7 @@ fun HomeScreen(
                         noteCount = uiState.totalNoteCount,
                         viewMode = uiState.preferences.viewMode,
                         authUser = uiState.authUser,
+                        isAuthReady = uiState.isAuthReady,
                         onCycleViewMode = onCycleViewMode,
                         onOpenMenu = { menuExpanded = !menuExpanded },
                     )
@@ -1727,6 +1728,7 @@ private fun HomeTopBar(
     noteCount: Int,
     viewMode: NoteViewMode,
     authUser: AuthUser?,
+    isAuthReady: Boolean,
     onCycleViewMode: () -> Unit,
     onOpenMenu: () -> Unit,
 ) {
@@ -1798,23 +1800,29 @@ private fun HomeTopBar(
                 },
             ) {
                 AnimatedContent(
-                    targetState = authUser,
+                    targetState = Pair(authUser, isAuthReady),
                     transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                     label = "accountAvatarButton",
-                ) { user ->
-                    if (user != null) {
-                        UserAvatarCircle(
-                            user = user,
-                            size = 40.dp,
-                            borderWidth = 1.5.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = null,
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                ) { (user, authReady) ->
+                    when {
+                        user != null -> {
+                            UserAvatarCircle(
+                                user = user,
+                                size = 40.dp,
+                                borderWidth = 1.5.dp,
+                            )
+                        }
+                        authReady -> {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        else -> {
+                            Spacer(modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }

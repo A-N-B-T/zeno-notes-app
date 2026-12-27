@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.zenonotes.data.auth.AuthUser
 import com.example.zenonotes.data.sync.FirestoreUserPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -64,6 +65,11 @@ enum class EditorPageViewMode(val key: String, val label: String) {
     }
 }
 
+data class CachedAuthSnapshot(
+    val hasSavedSnapshot: Boolean = false,
+    val user: AuthUser? = null,
+)
+
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val viewMode: NoteViewMode = NoteViewMode.ADAPTIVE,
@@ -105,6 +111,57 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_SYNCED_UID = stringPreferencesKey("last_synced_uid")
         val SYNCED_NOTE_IDS = stringSetPreferencesKey("synced_note_ids")
         val PENDING_PERMANENT_DELETE_IDS = stringSetPreferencesKey("pending_permanent_delete_ids")
+        val AUTH_SNAPSHOT_SAVED = booleanPreferencesKey("auth_snapshot_saved")
+        val CACHED_AUTH_UID = stringPreferencesKey("cached_auth_uid")
+        val CACHED_AUTH_NAME = stringPreferencesKey("cached_auth_name")
+        val CACHED_AUTH_EMAIL = stringPreferencesKey("cached_auth_email")
+        val CACHED_AUTH_PHOTO_URL = stringPreferencesKey("cached_auth_photo_url")
+    }
+
+    val cachedAuthSnapshotFlow: Flow<CachedAuthSnapshot> = context.zenoPreferencesDataStore.data.map { prefs ->
+        val saved = prefs[Keys.AUTH_SNAPSHOT_SAVED] ?: false
+        val uid = prefs[Keys.CACHED_AUTH_UID]?.takeIf { it.isNotBlank() }
+        val user = uid?.let {
+            AuthUser(
+                uid = it,
+                displayName = prefs[Keys.CACHED_AUTH_NAME],
+                email = prefs[Keys.CACHED_AUTH_EMAIL],
+                photoUrl = prefs[Keys.CACHED_AUTH_PHOTO_URL],
+            )
+        }
+        CachedAuthSnapshot(
+            hasSavedSnapshot = saved,
+            user = user,
+        )
+    }
+
+    suspend fun saveCachedAuthUser(user: AuthUser?) {
+        context.zenoPreferencesDataStore.edit { prefs ->
+            prefs[Keys.AUTH_SNAPSHOT_SAVED] = true
+            if (user != null) {
+                prefs[Keys.CACHED_AUTH_UID] = user.uid
+                if (user.displayName != null) {
+                    prefs[Keys.CACHED_AUTH_NAME] = user.displayName
+                } else {
+                    prefs.remove(Keys.CACHED_AUTH_NAME)
+                }
+                if (user.email != null) {
+                    prefs[Keys.CACHED_AUTH_EMAIL] = user.email
+                } else {
+                    prefs.remove(Keys.CACHED_AUTH_EMAIL)
+                }
+                if (user.photoUrl != null) {
+                    prefs[Keys.CACHED_AUTH_PHOTO_URL] = user.photoUrl
+                } else {
+                    prefs.remove(Keys.CACHED_AUTH_PHOTO_URL)
+                }
+            } else {
+                prefs.remove(Keys.CACHED_AUTH_UID)
+                prefs.remove(Keys.CACHED_AUTH_NAME)
+                prefs.remove(Keys.CACHED_AUTH_EMAIL)
+                prefs.remove(Keys.CACHED_AUTH_PHOTO_URL)
+            }
+        }
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.zenoPreferencesDataStore.data.map { prefs ->

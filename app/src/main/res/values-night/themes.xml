@@ -1,4 +1,10 @@
 <resources>
+    <style name="Theme.ZenoNotes.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/zeno_surface_dark</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_round</item>
+        <item name="postSplashScreenTheme">@style/Theme.ZenoNotes</item>
+    </style>
+
     <style name="Theme.ZenoNotes" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/zeno_surface_dark</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

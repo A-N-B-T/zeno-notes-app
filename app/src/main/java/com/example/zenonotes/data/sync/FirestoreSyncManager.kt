@@ -11,6 +11,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.firestore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -50,6 +51,7 @@ class FirestoreSyncManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     private val isApplyingRemote = AtomicBoolean(false)
+    private val firstFrameRendered = CompletableDeferred<Unit>()
 
     private val _syncState = MutableStateFlow(SyncUiState())
     val syncState: StateFlow<SyncUiState> = _syncState.asStateFlow()
@@ -78,9 +80,11 @@ class FirestoreSyncManager(
                 }
         }
 
-        // React to auth & autoSyncEnabled changes
+        // React to auth & autoSyncEnabled changes ONLY after the first Home screen frame has been drawn
         scope.launch {
-            var deferInitialStartupSync = true
+            firstFrameRendered.await()
+            delay(150L)
+
             combine(
                 authUserFlow,
                 preferencesRepository.preferencesFlow,
@@ -93,12 +97,6 @@ class FirestoreSyncManager(
                         detachListenersAndObservers()
                         _syncState.update { it.copy(isSyncing = false, lastError = null) }
                         return@collectLatest
-                    }
-
-                    // Let the first Compose frame finish rendering before spinning up Firestore/GMS on startup
-                    if (deferInitialStartupSync) {
-                        deferInitialStartupSync = false
-                        delay(650L)
                     }
 
                     // If signed into a different account than last synced, reset synced-ID baseline
@@ -114,6 +112,12 @@ class FirestoreSyncManager(
                         detachListenersAndObservers()
                     }
                 }
+        }
+    }
+
+    fun onFirstFrameRendered() {
+        if (!firstFrameRendered.isCompleted) {
+            firstFrameRendered.complete(Unit)
         }
     }
 

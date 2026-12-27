@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -13,6 +14,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.exclude
@@ -35,8 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -68,16 +73,10 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 @Composable
 fun ZenoApp(
     appContainer: AppContainer,
+    homeViewModel: HomeViewModel,
+    allowRenderFallback: Boolean,
     onResolvedDarkTheme: (Boolean) -> Unit,
 ) {
-    val homeViewModel: HomeViewModel = viewModel(
-        factory = HomeViewModel.Factory(
-            noteRepository = appContainer.noteRepository,
-            preferencesRepository = appContainer.userPreferencesRepository,
-            authManager = appContainer.googleAuthManager,
-            syncManager = appContainer.firestoreSyncManager,
-        ),
-    )
     val editorViewModel: EditorViewModel = viewModel(
         factory = EditorViewModel.Factory(
             noteRepository = appContainer.noteRepository,
@@ -86,6 +85,27 @@ fun ZenoApp(
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val editorState by editorViewModel.uiState.collectAsStateWithLifecycle()
+
+    val isUiReady = homeState.isInitialDataReady || allowRenderFallback
+    ReportDrawnWhen { isUiReady }
+
+    // Hold Home composition while SplashScreen covers the window so ZenoTheme, card density,
+    // note count, and user avatar render in their exact final state on the very first frame.
+    if (!isUiReady) {
+        val splashBg = if (isSystemInDarkTheme()) Color(0xFF161514) else Color(0xFFF6F4EE)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(splashBg),
+        )
+        return
+    }
+
+    LaunchedEffect(homeViewModel) {
+        // Trigger automatic Firestore sync strictly after the first real Home frame has drawn
+        withFrameNanos { }
+        homeViewModel.onFirstFrameRendered()
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

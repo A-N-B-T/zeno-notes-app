@@ -4,16 +4,31 @@ import com.example.zenonotes.data.backup.NotesBackupManager
 import com.example.zenonotes.data.local.NoteDao
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.local.SampleNotes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import java.util.UUID
 
-class NoteRepository(private val noteDao: NoteDao) {
+class NoteRepository(private val noteDaoLazy: Lazy<NoteDao>) {
 
-    fun observeAllNotes(): Flow<List<NoteEntity>> = noteDao.observeAllNotes()
+    constructor(noteDao: NoteDao) : this(lazyOf(noteDao))
 
-    fun observeAllNotesIncludingTrash(): Flow<List<NoteEntity>> = noteDao.observeAllNotesIncludingTrash()
+    private val noteDao: NoteDao
+        get() = noteDaoLazy.value
 
-    fun observeNoteById(id: String): Flow<NoteEntity?> = noteDao.observeNoteById(id)
+    fun observeAllNotes(): Flow<List<NoteEntity>> = flow {
+        emitAll(noteDao.observeAllNotes())
+    }.flowOn(Dispatchers.IO)
+
+    fun observeAllNotesIncludingTrash(): Flow<List<NoteEntity>> = flow {
+        emitAll(noteDao.observeAllNotesIncludingTrash())
+    }.flowOn(Dispatchers.IO)
+
+    fun observeNoteById(id: String): Flow<NoteEntity?> = flow {
+        emitAll(noteDao.observeNoteById(id))
+    }.flowOn(Dispatchers.IO)
 
     suspend fun getNoteById(id: String): NoteEntity? = noteDao.getNoteById(id)
 

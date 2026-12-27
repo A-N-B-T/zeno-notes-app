@@ -9,6 +9,10 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import com.example.zenonotes.data.preferences.UserPreferencesRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -25,8 +29,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class AuthUser(
     val uid: String,
@@ -60,22 +66,53 @@ sealed class GoogleSignInResult {
 
 class GoogleAuthManager(
     private val appContext: Context,
+    private val preferencesRepository: UserPreferencesRepository,
 ) {
     private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val firebaseAuthDeferred = CompletableDeferred<FirebaseAuth?>()
+    private val liveFirebaseAuthResolved = AtomicBoolean(false)
 
     private val _currentUser = MutableStateFlow<AuthUser?>(null)
     val currentUser: StateFlow<AuthUser?> = _currentUser.asStateFlow()
 
+    private val _verifiedAuthUser = MutableStateFlow<AuthUser?>(null)
+    val verifiedAuthUser: StateFlow<AuthUser?> = _verifiedAuthUser.asStateFlow()
+
+    private val _isInitialAuthReady = MutableStateFlow(false)
+    val isInitialAuthReady: StateFlow<Boolean> = _isInitialAuthReady.asStateFlow()
+
     private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
-        _currentUser.value = auth.currentUser?.toAuthUser()
+        val liveUser = auth.currentUser?.toAuthUser()
+        _currentUser.value = liveUser
+        _verifiedAuthUser.value = liveUser
+        preloadAvatarAsync(liveUser?.photoUrl)
+        initScope.launch {
+            runCatching { preferencesRepository.saveCachedAuthUser(liveUser) }
+        }
     }
 
     init {
-        // Initialize FirebaseAuth off the main thread so cold startup renders Room notes immediately
+        // Fast path: hydrate cached signed-in user from DataStore off the main thread so the top-bar
+        // avatar renders on the very first Home frame without flashing the 3-dots fallback icon.
+        initScope.launch {
+            val snapshot = runCatching { preferencesRepository.cachedAuthSnapshotFlow.first() }.getOrNull()
+            if (snapshot != null && snapshot.hasSavedSnapshot && !liveFirebaseAuthResolved.get()) {
+                _currentUser.value = snapshot.user
+                preloadAvatarAsync(snapshot.user?.photoUrl)
+                _isInitialAuthReady.value = true
+            }
+        }
+
+        // Live FirebaseAuth verification off the main thread; also resolves first-run before cache exists.
         initScope.launch {
             val auth = runCatching { Firebase.auth }.getOrNull()
-            _currentUser.value = auth?.currentUser?.toAuthUser()
+            val liveUser = auth?.currentUser?.toAuthUser()
+            liveFirebaseAuthResolved.set(true)
+            _currentUser.value = liveUser
+            _verifiedAuthUser.value = liveUser
+            preloadAvatarAsync(liveUser?.photoUrl)
+            _isInitialAuthReady.value = true
+            runCatching { preferencesRepository.saveCachedAuthUser(liveUser) }
             auth?.addAuthStateListener(authStateListener)
             firebaseAuthDeferred.complete(auth)
         }
@@ -162,6 +199,9 @@ class GoogleAuthManager(
             val signedInUser = result.user?.toAuthUser()
                 ?: return GoogleSignInResult.Error("Sign-in succeeded but user profile was missing.")
             _currentUser.value = signedInUser
+            _verifiedAuthUser.value = signedInUser
+            preloadAvatarAsync(signedInUser.photoUrl)
+            runCatching { preferencesRepository.saveCachedAuthUser(signedInUser) }
             GoogleSignInResult.Success(signedInUser)
         } catch (t: Throwable) {
             Log.w(TAG, "Firebase signInWithCredential failed", t)
@@ -173,9 +213,25 @@ class GoogleAuthManager(
         val auth = firebaseAuthDeferred.await()
         runCatching { auth?.signOut() }
         _currentUser.value = null
+        _verifiedAuthUser.value = null
+        runCatching { preferencesRepository.saveCachedAuthUser(null) }
         runCatching {
             CredentialManager.create(appContext)
                 .clearCredentialState(ClearCredentialStateRequest())
+        }
+    }
+
+    private fun preloadAvatarAsync(photoUrl: String?) {
+        if (photoUrl.isNullOrBlank()) return
+        val cacheKey = "user_avatar_$photoUrl"
+        runCatching {
+            val request = ImageRequest.Builder(appContext)
+                .data(photoUrl)
+                .size(160, 160)
+                .precision(Precision.INEXACT)
+                .memoryCacheKey(cacheKey)
+                .build()
+            SingletonImageLoader.get(appContext).enqueue(request)
         }
     }
 

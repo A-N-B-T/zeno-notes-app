@@ -98,6 +98,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +111,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.example.zenonotes.R
 import com.example.zenonotes.data.auth.AuthUser
 import com.example.zenonotes.data.local.NoteEntity
@@ -150,8 +154,20 @@ fun UserAvatarCircle(
         contentAlignment = Alignment.Center,
     ) {
         if (!user.photoUrl.isNullOrBlank()) {
+            val context = LocalContext.current
+            val avatarRequest = remember(user.photoUrl) {
+                val cacheKey = "user_avatar_${user.photoUrl}"
+                ImageRequest.Builder(context)
+                    .data(user.photoUrl)
+                    .size(160, 160)
+                    .precision(Precision.INEXACT)
+                    .memoryCacheKey(cacheKey)
+                    .placeholderMemoryCacheKey(cacheKey)
+                    .crossfade(false)
+                    .build()
+            }
             SubcomposeAsyncImage(
-                model = user.photoUrl,
+                model = avatarRequest,
                 contentDescription = user.resolvedName,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
