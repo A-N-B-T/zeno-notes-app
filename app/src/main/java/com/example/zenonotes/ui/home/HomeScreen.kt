@@ -63,15 +63,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -1673,28 +1673,34 @@ private fun HomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val viewIcon = when (viewMode) {
-                NoteViewMode.ADAPTIVE -> Icons.Rounded.Dashboard
-                NoteViewMode.LIST -> Icons.Rounded.ViewAgenda
-                NoteViewMode.GRID -> Icons.Rounded.GridView
+                NoteViewMode.ADAPTIVE -> Icons.Outlined.Dashboard
+                NoteViewMode.LIST -> Icons.Outlined.ViewAgenda
+                NoteViewMode.GRID -> Icons.Outlined.GridView
             }
-            CircleIconButton(
+            Surface(
                 onClick = onCycleViewMode,
-                contentDescription = "Switch view mode (${viewMode.label})",
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics { contentDescription = "Switch view mode (${viewMode.label})" },
             ) {
-                AnimatedContent(
-                    targetState = viewIcon,
-                    transitionSpec = {
-                        (fadeIn(ZenoMotion.glideTween(260)) + scaleIn(ZenoMotion.glideTween(260), initialScale = 0.82f)) togetherWith
-                            (fadeOut(ZenoMotion.glideExitTween(180)) + scaleOut(ZenoMotion.glideExitTween(180), targetScale = 0.82f))
-                    },
-                    label = "viewModeIcon",
-                ) { icon ->
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
+                Box(contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = viewIcon,
+                        transitionSpec = {
+                            (fadeIn(ZenoMotion.glideTween(260)) + scaleIn(ZenoMotion.glideTween(260), initialScale = 0.82f)) togetherWith
+                                (fadeOut(ZenoMotion.glideExitTween(180)) + scaleOut(ZenoMotion.glideExitTween(180), targetScale = 0.82f))
+                        },
+                        label = "viewModeIcon",
+                    ) { icon ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
 
