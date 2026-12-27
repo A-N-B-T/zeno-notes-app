@@ -1675,7 +1675,7 @@ fun NoteEditorScreen(
             }
         }
 
-        // Layer 4d: Full centered Samsung Notes–style Swatches / Spectrum custom color picker modal
+        // Layer 4d: Bottom-anchored Samsung Notes–style Swatches / Spectrum custom color picker modal
         AnimatedVisibility(
             visible = customColorModalTarget != null,
             enter = fadeIn(ZenoMotion.glideTween(240)),
@@ -1696,8 +1696,8 @@ fun NoteEditorScreen(
                     .statusBarsPadding()
                     .imePadding()
                     .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
+                contentAlignment = Alignment.BottomCenter,
             ) {
                 val modalTarget = customColorModalTarget
                 if (modalTarget != null) {
@@ -1731,14 +1731,16 @@ fun NoteEditorScreen(
                         },
                         modifier = Modifier
                             .animateEnterExit(
-                                enter = scaleIn(
-                                    animationSpec = ZenoMotion.glideTween(260),
-                                    initialScale = 0.92f,
-                                ),
-                                exit = scaleOut(
-                                    animationSpec = ZenoMotion.glideExitTween(180),
-                                    targetScale = 0.94f,
-                                ),
+                                enter = slideInVertically(ZenoMotion.glideTween(280)) { it / 6 } +
+                                    scaleIn(
+                                        animationSpec = ZenoMotion.glideTween(260),
+                                        initialScale = 0.96f,
+                                    ),
+                                exit = slideOutVertically(ZenoMotion.glideExitTween(200)) { it / 6 } +
+                                    scaleOut(
+                                        animationSpec = ZenoMotion.glideExitTween(180),
+                                        targetScale = 0.96f,
+                                    ),
                             )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1801,6 +1803,8 @@ fun NoteEditorScreen(
                 .zIndex(50f),
         ) {
             SketchPadScreen(
+                recentCustomColors = recentCustomColors,
+                onAddRecentCustomColor = onAddRecentCustomColor,
                 onClose = { showSketchPad = false },
                 onDone = { bitmap ->
                     showSketchPad = false

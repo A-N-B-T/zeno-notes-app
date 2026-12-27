@@ -21,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -87,8 +88,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.zenonotes.ui.components.RainbowColorWheelIcon
-import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
+import com.example.zenonotes.ui.components.RainbowColorWheelSwatch
+import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -112,6 +113,8 @@ private data class SketchStroke(
  */
 @Composable
 fun SketchPadScreen(
+    recentCustomColors: List<Long> = emptyList(),
+    onAddRecentCustomColor: (Long) -> Unit = {},
     onClose: () -> Unit,
     onDone: (Bitmap) -> Unit,
     modifier: Modifier = Modifier,
@@ -402,27 +405,50 @@ fun SketchPadScreen(
             )
         }
 
-        // Floating Swatches / Spectrum Color Picker popover above the bottom bar
+        // Bottom-anchored Samsung Notes–style Swatches / Spectrum Color Picker modal
         AnimatedVisibility(
             visible = showColorPicker,
-            enter = slideInVertically(tween(200, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(150)),
-            exit = slideOutVertically(tween(160, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(120)),
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(160)),
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
-                .zIndex(20f),
+                .fillMaxSize()
+                .zIndex(25f),
         ) {
-            SwatchesSpectrumColorPicker(
-                selectedColor = activeColor,
-                isDark = isDark,
-                title = "Brush color",
-                showResetOption = false,
-                onColorSelected = { chosen ->
-                    activeColor = chosen
-                    activeTool = SketchTool.PEN
-                },
-                onDismiss = { showColorPicker = false },
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.56f else 0.34f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showColorPicker = false },
+                    )
+                    .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                SamsungStyleColorPickerModal(
+                    initialColor = activeColor,
+                    recentColors = recentCustomColors,
+                    isDark = isDark,
+                    onDismiss = { showColorPicker = false },
+                    onConfirm = { chosen ->
+                        activeColor = chosen
+                        activeTool = SketchTool.PEN
+                        onAddRecentCustomColor(chosen.toArgb().toLong() and 0xFFFFFFFFL)
+                        showColorPicker = false
+                    },
+                    modifier = Modifier
+                        .animateEnterExit(
+                            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 6 },
+                            exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 6 },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
+            }
         }
     }
 }
@@ -560,16 +586,18 @@ private fun SketchBottomToolBar(
                     )
                 }
 
-                // Rainbow color picker button
+                // Rainbow color picker button (matches pastel luminous Samsung-style wheel)
                 Box(
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleColorPicker)
-                        .semantics { contentDescription = "Pick brush color" },
+                        .clip(CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    RainbowColorWheelIcon(activeColor = activeColor)
+                    RainbowColorWheelSwatch(
+                        size = 26.dp,
+                        onClick = onToggleColorPicker,
+                        contentDescription = "Pick brush color",
+                    )
                 }
 
                 // Smooth stroke-width slider

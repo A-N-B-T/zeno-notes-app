@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -504,7 +505,7 @@ fun SettingsBubbleMenuOverlay(
             }
         }
 
-        // Centered Samsung Notes–style Swatches / Spectrum modal for custom Color theme
+        // Bottom-anchored Samsung Notes–style Swatches / Spectrum modal for custom Color theme
         AnimatedVisibility(
             visible = expanded && showCustomAccentPicker,
             enter = fadeIn(ZenoMotion.glideTween(240)),
@@ -521,8 +522,10 @@ fun SettingsBubbleMenuOverlay(
                         onClick = { showCustomAccentPicker = false },
                     )
                     .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                contentAlignment = Alignment.Center,
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
+                contentAlignment = Alignment.BottomCenter,
             ) {
                 val modalInitialColor = accentColorArgb?.let { Color(it.toInt()) } ?: colorScheme.primary
                 SamsungStyleColorPickerModal(
@@ -538,14 +541,16 @@ fun SettingsBubbleMenuOverlay(
                     },
                     modifier = Modifier
                         .animateEnterExit(
-                            enter = scaleIn(
-                                animationSpec = ZenoMotion.glideTween(260),
-                                initialScale = 0.92f,
-                            ),
-                            exit = scaleOut(
-                                animationSpec = ZenoMotion.glideExitTween(180),
-                                targetScale = 0.94f,
-                            ),
+                            enter = slideInVertically(ZenoMotion.glideTween(280)) { it / 6 } +
+                                scaleIn(
+                                    animationSpec = ZenoMotion.glideTween(260),
+                                    initialScale = 0.96f,
+                                ),
+                            exit = slideOutVertically(ZenoMotion.glideExitTween(200)) { it / 6 } +
+                                scaleOut(
+                                    animationSpec = ZenoMotion.glideExitTween(180),
+                                    targetScale = 0.96f,
+                                ),
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
