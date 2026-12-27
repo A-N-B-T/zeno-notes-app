@@ -3,6 +3,7 @@ package com.example.zenonotes.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -395,6 +396,7 @@ fun HomeScreen(
 
     val staggeredGridState = rememberLazyStaggeredGridState()
     val uniformGridState = rememberLazyGridState()
+    val listGridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
 
     val viewMode = uiState.preferences.viewMode
@@ -406,8 +408,23 @@ fun HomeScreen(
 
     // Non-observable coordinate tracker so onGloballyPositioned never causes recomposition
     val layoutTracker = remember { DragLayoutTracker() }
+    var previousViewMode by remember { mutableStateOf(viewMode) }
     LaunchedEffect(viewMode) {
         layoutTracker.cardBoundsInContainer.clear()
+        val prev = previousViewMode
+        if (prev != viewMode) {
+            previousViewMode = viewMode
+            val savedIndex = when (prev) {
+                NoteViewMode.ADAPTIVE -> staggeredGridState.firstVisibleItemIndex
+                NoteViewMode.GRID -> uniformGridState.firstVisibleItemIndex
+                NoteViewMode.LIST -> listGridState.firstVisibleItemIndex
+            }
+            when (viewMode) {
+                NoteViewMode.ADAPTIVE -> staggeredGridState.scrollToItem(savedIndex, 0)
+                NoteViewMode.GRID -> uniformGridState.scrollToItem(savedIndex, 0)
+                NoteViewMode.LIST -> listGridState.scrollToItem(savedIndex, 0)
+            }
+        }
     }
 
     // Top-level drag overlay & optimistic order-hold state
@@ -467,10 +484,14 @@ fun HomeScreen(
     val latestSearchQuery by rememberUpdatedState(uiState.searchQuery)
     val latestSortMode by rememberUpdatedState(uiState.preferences.sortMode)
     val latestIsStaggered by rememberUpdatedState(isStaggeredMode)
+    val latestViewMode by rememberUpdatedState(viewMode)
     val latestMenuExpanded by rememberUpdatedState(menuExpanded)
     val latestShowTrashOverlay by rememberUpdatedState(showTrashOverlay)
     val latestOnToggleSelection by rememberUpdatedState(onToggleSelection)
     val latestOnPersistReorder by rememberUpdatedState(onPersistReorder)
+
+    fun activeNonStaggeredGridState() =
+        if (latestViewMode == NoteViewMode.LIST) listGridState else uniformGridState
 
     val contentStartPaddingPx = with(density) { 16.dp.toPx() }
 
@@ -488,7 +509,7 @@ fun HomeScreen(
                 )
             }
         } else {
-            for (info in uniformGridState.layoutInfo.visibleItemsInfo) {
+            for (info in activeNonStaggeredGridState().layoutInfo.visibleItemsInfo) {
                 if (!isNoteItemKey(info.key)) continue
                 val key = info.key as String
                 result[key] = Rect(
@@ -506,7 +527,7 @@ fun HomeScreen(
         val beforePadding = if (latestIsStaggered) {
             staggeredGridState.layoutInfo.beforeContentPadding.toFloat()
         } else {
-            uniformGridState.layoutInfo.beforeContentPadding.toFloat()
+            activeNonStaggeredGridState().layoutInfo.beforeContentPadding.toFloat()
         }
         return Offset(contentStartPaddingPx, beforePadding)
     }
@@ -558,7 +579,7 @@ fun HomeScreen(
                     if (latestIsStaggered) {
                         staggeredGridState.scrollBy(scrollAmount)
                     } else {
-                        uniformGridState.scrollBy(scrollAmount)
+                        activeNonStaggeredGridState().scrollBy(scrollAmount)
                     }
                 }
             }
@@ -926,8 +947,9 @@ fun HomeScreen(
                                                     val targetId = targetEntry.key
                                                     val toIndex = sectionList.indexOfFirst { it.id == targetId }
                                                     if (toIndex >= 0 && toIndex != fromIndex) {
-                                                        val savedFirstIndex = uniformGridState.firstVisibleItemIndex
-                                                        val savedFirstOffset = uniformGridState.firstVisibleItemScrollOffset
+                                                        val gridState = activeNonStaggeredGridState()
+                                                        val savedFirstIndex = gridState.firstVisibleItemIndex
+                                                        val savedFirstOffset = gridState.firstVisibleItemScrollOffset
 
                                                         val mutable = sectionList.toMutableList()
                                                         val movedItem = mutable.removeAt(fromIndex)
@@ -939,7 +961,7 @@ fun HomeScreen(
                                                         }
 
                                                         // Anchor scroll offset so moving the first visible key never jumps the grid
-                                                        uniformGridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
+                                                        gridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
 
                                                         lastSwapTimestamp = nowMs
                                                         lastSwapPointerPos = pointerPos
@@ -1048,157 +1070,75 @@ fun HomeScreen(
                     bottom = navBottomPadding + bottomDockClearance,
                 )
 
-                if (isStaggeredMode) {
-                    LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Fixed(columns),
-                        state = staggeredGridState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = gridContentPadding,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalItemSpacing = 12.dp,
-                    ) {
-                        if (displayedPinned.isNotEmpty()) {
-                            item(
-                                key = "section_header_pinned",
-                                span = StaggeredGridItemSpan.FullLine,
-                            ) {
-                                SectionHeader(
-                                    label = "Pinned",
-                                    showPinIcon = true,
-                                )
-                            }
+                AnimatedContent(
+                    targetState = viewMode,
+                    transitionSpec = {
+                        val enter = fadeIn(
+                            animationSpec = tween(
+                                durationMillis = 300,
+                                delayMillis = 45,
+                                easing = ZenoMotion.GlideEasing,
+                            ),
+                        ) + scaleIn(
+                            animationSpec = tween(
+                                durationMillis = 320,
+                                easing = ZenoMotion.GlideEasing,
+                            ),
+                            initialScale = 0.965f,
+                        )
+                        val exit = fadeOut(
+                            animationSpec = tween(
+                                durationMillis = 160,
+                                easing = ZenoMotion.GlideExitEasing,
+                            ),
+                        ) + scaleOut(
+                            animationSpec = tween(
+                                durationMillis = 200,
+                                easing = ZenoMotion.GlideExitEasing,
+                            ),
+                            targetScale = 0.975f,
+                        )
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "homeViewModeTransition",
+                ) { animatedViewMode ->
+                    val animatedIsStaggered = animatedViewMode == NoteViewMode.ADAPTIVE
+                    val animatedColumns = if (animatedViewMode == NoteViewMode.LIST) 1 else 2
+                    val isCurrentView = animatedViewMode == viewMode
 
-                            staggeredItems(
-                                items = displayedPinned,
-                                key = { it.id },
-                            ) { note ->
-                                val isDraggedSlot = activeDrag?.note?.id == note.id
-                                SwipeToDeleteNoteCard(
-                                    note = note,
-                                    viewMode = viewMode,
-                                    isSelected = note.id in uiState.selectedNoteIds,
-                                    isDragging = false,
-                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                    clickEnabled = activeDrag == null && !isDraggedSlot,
-                                    restoreGeneration = uiState.restoreGeneration,
-                                    onClick = {
-                                        if (uiState.isSelectionMode) {
-                                            onToggleSelection(note.id)
-                                        } else {
-                                            onNoteClick(note.id)
-                                        }
-                                    },
-                                    onSwipeDelete = { onSwipeDeleteNote(note) },
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = null,
-                                            fadeOutSpec = null,
-                                            placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
-                                        )
-                                        .onGloballyPositioned { coords ->
-                                            val container = layoutTracker.containerCoords
-                                            if (container != null && container.isAttached && coords.isAttached) {
-                                                val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                    offset = topLeft,
-                                                    size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                )
-                                            }
-                                        }
-                                        .graphicsLayer {
-                                            alpha = if (isDraggedSlot) 0f else 1f
-                                        },
-                                )
-                            }
-                        }
-
-                        if (displayedRegular.isNotEmpty()) {
-                            if (shouldGroupByDate) {
-                                val groupedRegular = displayedRegular.groupBy { note ->
-                                    val ts = if (uiState.preferences.sortMode == NoteSortMode.CREATED) note.createdAt else note.updatedAt
-                                    formatDateGroupBucket(ts)
-                                }
-                                groupedRegular.forEach { (bucketLabel, bucketNotes) ->
-                                    item(
-                                        key = "date_bucket_$bucketLabel",
-                                        span = StaggeredGridItemSpan.FullLine,
-                                    ) {
-                                        SectionHeader(
-                                            label = bucketLabel,
-                                            showPinIcon = false,
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
-                                    }
-
-                                    staggeredItems(
-                                        items = bucketNotes,
-                                        key = { it.id },
-                                    ) { note ->
-                                        val isDraggedSlot = activeDrag?.note?.id == note.id
-                                        SwipeToDeleteNoteCard(
-                                            note = note,
-                                            viewMode = viewMode,
-                                            isSelected = note.id in uiState.selectedNoteIds,
-                                            isDragging = false,
-                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                            clickEnabled = !isDragActive && !isDraggedSlot,
-                                            restoreGeneration = uiState.restoreGeneration,
-                                            onClick = {
-                                                if (uiState.isSelectionMode) {
-                                                    onToggleSelection(note.id)
-                                                } else {
-                                                    onNoteClick(note.id)
-                                                }
-                                            },
-                                            onSwipeDelete = { onSwipeDeleteNote(note) },
-                                            modifier = Modifier
-                                                .animateItem(
-                                                    fadeInSpec = ZenoMotion.glideTween(280),
-                                                    fadeOutSpec = ZenoMotion.glideExitTween(220),
-                                                    placementSpec = calmPlacementSpec,
-                                                )
-                                                .onGloballyPositioned { coords ->
-                                                    val container = layoutTracker.containerCoords
-                                                    if (container != null && container.isAttached && coords.isAttached) {
-                                                        val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                        layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                            offset = topLeft,
-                                                            size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                        )
-                                                    }
-                                                }
-                                                .graphicsLayer {
-                                                    alpha = if (isDraggedSlot) 0f else 1f
-                                                },
-                                        )
-                                    }
-                                }
-                            } else {
-                                if (displayedPinned.isNotEmpty()) {
-                                    item(
-                                        key = "section_header_notes",
-                                        span = StaggeredGridItemSpan.FullLine,
-                                    ) {
-                                        SectionHeader(
-                                            label = "Notes",
-                                            showPinIcon = false,
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
-                                    }
+                    if (animatedIsStaggered) {
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(animatedColumns),
+                            state = staggeredGridState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = gridContentPadding,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalItemSpacing = 12.dp,
+                        ) {
+                            if (displayedPinned.isNotEmpty()) {
+                                item(
+                                    key = "section_header_pinned",
+                                    span = StaggeredGridItemSpan.FullLine,
+                                ) {
+                                    SectionHeader(
+                                        label = "Pinned",
+                                        showPinIcon = true,
+                                    )
                                 }
 
                                 staggeredItems(
-                                    items = displayedRegular,
+                                    items = displayedPinned,
                                     key = { it.id },
                                 ) { note ->
-                                    val isDraggedSlot = activeDrag?.note?.id == note.id
+                                    val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                     SwipeToDeleteNoteCard(
                                         note = note,
-                                        viewMode = viewMode,
+                                        viewMode = animatedViewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
                                         isDragging = false,
-                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                        clickEnabled = activeDrag == null && !isDraggedSlot,
+                                        swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                        clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
                                         onClick = {
                                             if (uiState.isSelectionMode) {
@@ -1215,13 +1155,15 @@ fun HomeScreen(
                                                 placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
                                             )
                                             .onGloballyPositioned { coords ->
-                                                val container = layoutTracker.containerCoords
-                                                if (container != null && container.isAttached && coords.isAttached) {
-                                                    val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                    layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                        offset = topLeft,
-                                                        size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                    )
+                                                if (isCurrentView) {
+                                                    val container = layoutTracker.containerCoords
+                                                    if (container != null && container.isAttached && coords.isAttached) {
+                                                        val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                        layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                            offset = topLeft,
+                                                            size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                        )
+                                                    }
                                                 }
                                             }
                                             .graphicsLayer {
@@ -1230,102 +1172,96 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                        }
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        state = uniformGridState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = gridContentPadding,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        if (displayedPinned.isNotEmpty()) {
-                            item(
-                                key = "section_header_pinned",
-                                span = { GridItemSpan(maxLineSpan) },
-                            ) {
-                                SectionHeader(
-                                    label = "Pinned",
-                                    showPinIcon = true,
-                                )
-                            }
 
-                            gridItems(
-                                items = displayedPinned,
-                                key = { it.id },
-                            ) { note ->
-                                val isDraggedSlot = activeDrag?.note?.id == note.id
-                                SwipeToDeleteNoteCard(
-                                    note = note,
-                                    viewMode = viewMode,
-                                    isSelected = note.id in uiState.selectedNoteIds,
-                                    isDragging = false,
-                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                    clickEnabled = activeDrag == null && !isDraggedSlot,
-                                    restoreGeneration = uiState.restoreGeneration,
-                                    onClick = {
-                                        if (uiState.isSelectionMode) {
-                                            onToggleSelection(note.id)
-                                        } else {
-                                            onNoteClick(note.id)
+                            if (displayedRegular.isNotEmpty()) {
+                                if (shouldGroupByDate) {
+                                    val groupedRegular = displayedRegular.groupBy { note ->
+                                        val ts = if (uiState.preferences.sortMode == NoteSortMode.CREATED) note.createdAt else note.updatedAt
+                                        formatDateGroupBucket(ts)
+                                    }
+                                    groupedRegular.forEach { (bucketLabel, bucketNotes) ->
+                                        item(
+                                            key = "date_bucket_$bucketLabel",
+                                            span = StaggeredGridItemSpan.FullLine,
+                                        ) {
+                                            SectionHeader(
+                                                label = bucketLabel,
+                                                showPinIcon = false,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
                                         }
-                                    },
-                                    onSwipeDelete = { onSwipeDeleteNote(note) },
-                                    modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = null,
-                                            fadeOutSpec = null,
-                                            placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
-                                        )
-                                        .onGloballyPositioned { coords ->
-                                            val container = layoutTracker.containerCoords
-                                            if (container != null && container.isAttached && coords.isAttached) {
-                                                val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                    offset = topLeft,
-                                                    size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                )
-                                            }
-                                        }
-                                        .graphicsLayer {
-                                            alpha = if (isDraggedSlot) 0f else 1f
-                                        },
-                                )
-                            }
-                        }
 
-                        if (displayedRegular.isNotEmpty()) {
-                            if (shouldGroupByDate) {
-                                val groupedRegular = displayedRegular.groupBy { note ->
-                                    val ts = if (uiState.preferences.sortMode == NoteSortMode.CREATED) note.createdAt else note.updatedAt
-                                    formatDateGroupBucket(ts)
-                                }
-                                groupedRegular.forEach { (bucketLabel, bucketNotes) ->
-                                    item(
-                                        key = "date_bucket_$bucketLabel",
-                                        span = { GridItemSpan(maxLineSpan) },
-                                    ) {
-                                        SectionHeader(
-                                            label = bucketLabel,
-                                            showPinIcon = false,
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
+                                        staggeredItems(
+                                            items = bucketNotes,
+                                            key = { it.id },
+                                        ) { note ->
+                                            val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
+                                            SwipeToDeleteNoteCard(
+                                                note = note,
+                                                viewMode = animatedViewMode,
+                                                isSelected = note.id in uiState.selectedNoteIds,
+                                                isDragging = false,
+                                                swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                                clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
+                                                restoreGeneration = uiState.restoreGeneration,
+                                                onClick = {
+                                                    if (uiState.isSelectionMode) {
+                                                        onToggleSelection(note.id)
+                                                    } else {
+                                                        onNoteClick(note.id)
+                                                    }
+                                                },
+                                                onSwipeDelete = { onSwipeDeleteNote(note) },
+                                                modifier = Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = ZenoMotion.glideTween(280),
+                                                        fadeOutSpec = ZenoMotion.glideExitTween(220),
+                                                        placementSpec = calmPlacementSpec,
+                                                    )
+                                                    .onGloballyPositioned { coords ->
+                                                        if (isCurrentView) {
+                                                            val container = layoutTracker.containerCoords
+                                                            if (container != null && container.isAttached && coords.isAttached) {
+                                                                val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                                layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                                    offset = topLeft,
+                                                                    size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    .graphicsLayer {
+                                                        alpha = if (isDraggedSlot) 0f else 1f
+                                                    },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    if (displayedPinned.isNotEmpty()) {
+                                        item(
+                                            key = "section_header_notes",
+                                            span = StaggeredGridItemSpan.FullLine,
+                                        ) {
+                                            SectionHeader(
+                                                label = "Notes",
+                                                showPinIcon = false,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                        }
                                     }
 
-                                    gridItems(
-                                        items = bucketNotes,
+                                    staggeredItems(
+                                        items = displayedRegular,
                                         key = { it.id },
                                     ) { note ->
-                                        val isDraggedSlot = activeDrag?.note?.id == note.id
+                                        val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                         SwipeToDeleteNoteCard(
                                             note = note,
-                                            viewMode = viewMode,
+                                            viewMode = animatedViewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
                                             isDragging = false,
-                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                            clickEnabled = !isDragActive && !isDraggedSlot,
+                                            swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                            clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
                                             onClick = {
                                                 if (uiState.isSelectionMode) {
@@ -1337,18 +1273,20 @@ fun HomeScreen(
                                             onSwipeDelete = { onSwipeDeleteNote(note) },
                                             modifier = Modifier
                                                 .animateItem(
-                                                    fadeInSpec = ZenoMotion.glideTween(280),
-                                                    fadeOutSpec = ZenoMotion.glideExitTween(220),
-                                                    placementSpec = calmPlacementSpec,
+                                                    fadeInSpec = null,
+                                                    fadeOutSpec = null,
+                                                    placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
                                                 )
                                                 .onGloballyPositioned { coords ->
-                                                    val container = layoutTracker.containerCoords
-                                                    if (container != null && container.isAttached && coords.isAttached) {
-                                                        val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                        layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                            offset = topLeft,
-                                                            size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                        )
+                                                    if (isCurrentView) {
+                                                        val container = layoutTracker.containerCoords
+                                                        if (container != null && container.isAttached && coords.isAttached) {
+                                                            val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                            layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                                offset = topLeft,
+                                                                size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                                 .graphicsLayer {
@@ -1357,32 +1295,45 @@ fun HomeScreen(
                                         )
                                     }
                                 }
-                            } else {
-                                if (displayedPinned.isNotEmpty()) {
-                                    item(
-                                        key = "section_header_notes",
-                                        span = { GridItemSpan(maxLineSpan) },
-                                    ) {
-                                        SectionHeader(
-                                            label = "Notes",
-                                            showPinIcon = false,
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
-                                    }
+                            }
+                        }
+                    } else {
+                        val nonStaggeredGridState = if (animatedViewMode == NoteViewMode.LIST) {
+                            listGridState
+                        } else {
+                            uniformGridState
+                        }
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(animatedColumns),
+                            state = nonStaggeredGridState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = gridContentPadding,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (displayedPinned.isNotEmpty()) {
+                                item(
+                                    key = "section_header_pinned",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                ) {
+                                    SectionHeader(
+                                        label = "Pinned",
+                                        showPinIcon = true,
+                                    )
                                 }
 
                                 gridItems(
-                                    items = displayedRegular,
+                                    items = displayedPinned,
                                     key = { it.id },
                                 ) { note ->
-                                    val isDraggedSlot = activeDrag?.note?.id == note.id
+                                    val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                     SwipeToDeleteNoteCard(
                                         note = note,
-                                        viewMode = viewMode,
+                                        viewMode = animatedViewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
                                         isDragging = false,
-                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
-                                        clickEnabled = activeDrag == null && !isDraggedSlot,
+                                        swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                        clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
                                         onClick = {
                                             if (uiState.isSelectionMode) {
@@ -1399,19 +1350,145 @@ fun HomeScreen(
                                                 placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
                                             )
                                             .onGloballyPositioned { coords ->
-                                                val container = layoutTracker.containerCoords
-                                                if (container != null && container.isAttached && coords.isAttached) {
-                                                    val topLeft = container.localPositionOf(coords, Offset.Zero)
-                                                    layoutTracker.cardBoundsInContainer[note.id] = Rect(
-                                                        offset = topLeft,
-                                                        size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
-                                                    )
+                                                if (isCurrentView) {
+                                                    val container = layoutTracker.containerCoords
+                                                    if (container != null && container.isAttached && coords.isAttached) {
+                                                        val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                        layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                            offset = topLeft,
+                                                            size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                        )
+                                                    }
                                                 }
                                             }
                                             .graphicsLayer {
                                                 alpha = if (isDraggedSlot) 0f else 1f
                                             },
                                     )
+                                }
+                            }
+
+                            if (displayedRegular.isNotEmpty()) {
+                                if (shouldGroupByDate) {
+                                    val groupedRegular = displayedRegular.groupBy { note ->
+                                        val ts = if (uiState.preferences.sortMode == NoteSortMode.CREATED) note.createdAt else note.updatedAt
+                                        formatDateGroupBucket(ts)
+                                    }
+                                    groupedRegular.forEach { (bucketLabel, bucketNotes) ->
+                                        item(
+                                            key = "date_bucket_$bucketLabel",
+                                            span = { GridItemSpan(maxLineSpan) },
+                                        ) {
+                                            SectionHeader(
+                                                label = bucketLabel,
+                                                showPinIcon = false,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                        }
+
+                                        gridItems(
+                                            items = bucketNotes,
+                                            key = { it.id },
+                                        ) { note ->
+                                            val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
+                                            SwipeToDeleteNoteCard(
+                                                note = note,
+                                                viewMode = animatedViewMode,
+                                                isSelected = note.id in uiState.selectedNoteIds,
+                                                isDragging = false,
+                                                swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                                clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
+                                                restoreGeneration = uiState.restoreGeneration,
+                                                onClick = {
+                                                    if (uiState.isSelectionMode) {
+                                                        onToggleSelection(note.id)
+                                                    } else {
+                                                        onNoteClick(note.id)
+                                                    }
+                                                },
+                                                onSwipeDelete = { onSwipeDeleteNote(note) },
+                                                modifier = Modifier
+                                                    .animateItem(
+                                                        fadeInSpec = ZenoMotion.glideTween(280),
+                                                        fadeOutSpec = ZenoMotion.glideExitTween(220),
+                                                        placementSpec = calmPlacementSpec,
+                                                    )
+                                                    .onGloballyPositioned { coords ->
+                                                        if (isCurrentView) {
+                                                            val container = layoutTracker.containerCoords
+                                                            if (container != null && container.isAttached && coords.isAttached) {
+                                                                val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                                layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                                    offset = topLeft,
+                                                                    size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    .graphicsLayer {
+                                                        alpha = if (isDraggedSlot) 0f else 1f
+                                                    },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    if (displayedPinned.isNotEmpty()) {
+                                        item(
+                                            key = "section_header_notes",
+                                            span = { GridItemSpan(maxLineSpan) },
+                                        ) {
+                                            SectionHeader(
+                                                label = "Notes",
+                                                showPinIcon = false,
+                                                modifier = Modifier.padding(top = 8.dp),
+                                            )
+                                        }
+                                    }
+
+                                    gridItems(
+                                        items = displayedRegular,
+                                        key = { it.id },
+                                    ) { note ->
+                                        val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
+                                        SwipeToDeleteNoteCard(
+                                            note = note,
+                                            viewMode = animatedViewMode,
+                                            isSelected = note.id in uiState.selectedNoteIds,
+                                            isDragging = false,
+                                            swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
+                                            clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
+                                            restoreGeneration = uiState.restoreGeneration,
+                                            onClick = {
+                                                if (uiState.isSelectionMode) {
+                                                    onToggleSelection(note.id)
+                                                } else {
+                                                    onNoteClick(note.id)
+                                                }
+                                            },
+                                            onSwipeDelete = { onSwipeDeleteNote(note) },
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = null,
+                                                    fadeOutSpec = null,
+                                                    placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
+                                                )
+                                                .onGloballyPositioned { coords ->
+                                                    if (isCurrentView) {
+                                                        val container = layoutTracker.containerCoords
+                                                        if (container != null && container.isAttached && coords.isAttached) {
+                                                            val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                                            layoutTracker.cardBoundsInContainer[note.id] = Rect(
+                                                                offset = topLeft,
+                                                                size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                .graphicsLayer {
+                                                    alpha = if (isDraggedSlot) 0f else 1f
+                                                },
+                                        )
+                                    }
                                 }
                             }
                         }
