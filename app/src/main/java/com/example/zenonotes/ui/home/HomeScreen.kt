@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -138,6 +139,7 @@ import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
+import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import java.util.Calendar
@@ -1572,14 +1574,15 @@ fun HomeScreen(
             }
         }
 
-        // Translucent bottom fading background + floating bottom dock
+        // Translucent bottom fading background + floating bottom dock (GPU-glided with IME)
+        val smoothImeLiftPx = rememberSmoothImeLiftPx()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .imePadding()
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
                 .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .navigationBarsPadding()
                 .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
         ) {
             AnimatedContent(
@@ -1628,8 +1631,8 @@ fun HomeScreen(
             ) + fadeOut(ZenoMotion.glideExitTween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 84.dp)
                 .zIndex(20f),
         ) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarDuration
@@ -36,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +49,7 @@ import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
@@ -279,12 +282,13 @@ fun ZenoApp(
                 )
             }
 
+            val snackbarImeLiftPx = rememberSmoothImeLiftPx()
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .imePadding()
-                    .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                    .graphicsLayer { translationY = -snackbarImeLiftPx.value }
+                    .navigationBarsPadding()
                     .padding(bottom = 84.dp),
             ) { data ->
                 Box(

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -149,6 +150,7 @@ import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
+import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1074,13 +1076,17 @@ fun NoteEditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
+        // Smooth GPU-driven IME lift shared across floating toolbar & anchored popovers
+        val smoothImeLiftPx = rememberSmoothImeLiftPx()
+
         // Layer 2: Main vertical column — Top Bar + Inline Find Bar + Rounded Note Card
+        // Keeping the paper card free of per-frame imePadding() avoids re-measuring BasicTextField
+        // every frame during keyboard open/close; bottom scroll padding keeps text reachable above IME.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime)),
+                .navigationBarsPadding(),
         ) {
             // Editor Top Bar
             Row(
@@ -1193,7 +1199,7 @@ fun NoteEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = 74.dp)
                     .shadow(
                         elevation = if (isDark) 18.dp else 12.dp,
                         shape = cardShape,
@@ -1372,108 +1378,113 @@ fun NoteEditorScreen(
                     }
                 }
             }
-
-            // Floating Pill Bottom Editor Toolbar (lifts cleanly above IME keyboard)
-            EditorBottomToolbar(
-                isDark = isDark,
-                isInsertMenuOpen = showInsertMenu,
-                isChecklistActive = uiState.checklistItems.isNotEmpty(),
-                isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
-                isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
-                isFontSizeMenuOpen = showFontSizeMenu,
-                isAlignmentMenuOpen = showAlignmentMenu,
-                canUndo = uiState.canUndo,
-                canRedo = uiState.canRedo,
-                formatState = formatState,
-                onToggleInsertMenu = {
-                    val next = !showInsertMenu
-                    closeAllToolbarPopovers(keepInsert = true)
-                    showInsertMenu = next
-                },
-                onUndo = {
-                    closeAllToolbarPopovers()
-                    onUndo()
-                },
-                onRedo = {
-                    closeAllToolbarPopovers()
-                    onRedo()
-                },
-                onInsertChecklist = {
-                    closeAllToolbarPopovers()
-                    handleChecklistToolbarTap()
-                },
-                onOpenTextColorPicker = {
-                    closeAllToolbarPopovers(keepColorPicker = true)
-                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) {
-                        null
-                    } else {
-                        ToolbarColorTarget.TEXT
-                    }
-                },
-                onOpenHighlightColorPicker = {
-                    closeAllToolbarPopovers(keepColorPicker = true)
-                    activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) {
-                        null
-                    } else {
-                        ToolbarColorTarget.HIGHLIGHT
-                    }
-                },
-                onToggleFontSizeMenu = {
-                    val next = !showFontSizeMenu
-                    closeAllToolbarPopovers(keepFontSize = true)
-                    showFontSizeMenu = next
-                },
-                onFontSizeAnchorCenterX = { centerX ->
-                    fontSizeAnchorCenterXPx = centerX - rootLeftPx
-                },
-                onToggleBold = {
-                    closeAllToolbarPopovers()
-                    applyCharacterStyle(
-                        selectionAction = RichTextSpanEngine::toggleBold,
-                        collapsedTransform = { it.copy(bold = !it.bold) },
-                    )
-                },
-                onToggleItalic = {
-                    closeAllToolbarPopovers()
-                    applyCharacterStyle(
-                        selectionAction = RichTextSpanEngine::toggleItalic,
-                        collapsedTransform = { it.copy(italic = !it.italic) },
-                    )
-                },
-                onToggleUnderline = {
-                    closeAllToolbarPopovers()
-                    applyCharacterStyle(
-                        selectionAction = RichTextSpanEngine::toggleUnderline,
-                        collapsedTransform = { it.copy(underline = !it.underline) },
-                    )
-                },
-                onInsertNumberedList = {
-                    closeAllToolbarPopovers()
-                    handleNumberedListToolbarTap()
-                },
-                onInsertBulletList = {
-                    closeAllToolbarPopovers()
-                    handleBulletListToolbarTap()
-                },
-                onToggleAlignmentMenu = {
-                    val next = !showAlignmentMenu
-                    closeAllToolbarPopovers(keepAlignment = true)
-                    showAlignmentMenu = next
-                },
-                onAlignmentAnchorCenterX = { centerX ->
-                    alignmentAnchorCenterXPx = centerX - rootLeftPx
-                },
-                onIndent = {
-                    closeAllToolbarPopovers()
-                    indentLastLine()
-                },
-                onOutdent = {
-                    closeAllToolbarPopovers()
-                    outdentLastLine()
-                },
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-            )
         }
+
+        // Layer 2b: Floating Pill Bottom Editor Toolbar (glides smoothly on GPU with IME open/close)
+        EditorBottomToolbar(
+            isDark = isDark,
+            isInsertMenuOpen = showInsertMenu,
+            isChecklistActive = uiState.checklistItems.isNotEmpty(),
+            isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
+            isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
+            isFontSizeMenuOpen = showFontSizeMenu,
+            isAlignmentMenuOpen = showAlignmentMenu,
+            canUndo = uiState.canUndo,
+            canRedo = uiState.canRedo,
+            formatState = formatState,
+            onToggleInsertMenu = {
+                val next = !showInsertMenu
+                closeAllToolbarPopovers(keepInsert = true)
+                showInsertMenu = next
+            },
+            onUndo = {
+                closeAllToolbarPopovers()
+                onUndo()
+            },
+            onRedo = {
+                closeAllToolbarPopovers()
+                onRedo()
+            },
+            onInsertChecklist = {
+                closeAllToolbarPopovers()
+                handleChecklistToolbarTap()
+            },
+            onOpenTextColorPicker = {
+                closeAllToolbarPopovers(keepColorPicker = true)
+                activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) {
+                    null
+                } else {
+                    ToolbarColorTarget.TEXT
+                }
+            },
+            onOpenHighlightColorPicker = {
+                closeAllToolbarPopovers(keepColorPicker = true)
+                activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) {
+                    null
+                } else {
+                    ToolbarColorTarget.HIGHLIGHT
+                }
+            },
+            onToggleFontSizeMenu = {
+                val next = !showFontSizeMenu
+                closeAllToolbarPopovers(keepFontSize = true)
+                showFontSizeMenu = next
+            },
+            onFontSizeAnchorCenterX = { centerX ->
+                fontSizeAnchorCenterXPx = centerX - rootLeftPx
+            },
+            onToggleBold = {
+                closeAllToolbarPopovers()
+                applyCharacterStyle(
+                    selectionAction = RichTextSpanEngine::toggleBold,
+                    collapsedTransform = { it.copy(bold = !it.bold) },
+                )
+            },
+            onToggleItalic = {
+                closeAllToolbarPopovers()
+                applyCharacterStyle(
+                    selectionAction = RichTextSpanEngine::toggleItalic,
+                    collapsedTransform = { it.copy(italic = !it.italic) },
+                )
+            },
+            onToggleUnderline = {
+                closeAllToolbarPopovers()
+                applyCharacterStyle(
+                    selectionAction = RichTextSpanEngine::toggleUnderline,
+                    collapsedTransform = { it.copy(underline = !it.underline) },
+                )
+            },
+            onInsertNumberedList = {
+                closeAllToolbarPopovers()
+                handleNumberedListToolbarTap()
+            },
+            onInsertBulletList = {
+                closeAllToolbarPopovers()
+                handleBulletListToolbarTap()
+            },
+            onToggleAlignmentMenu = {
+                val next = !showAlignmentMenu
+                closeAllToolbarPopovers(keepAlignment = true)
+                showAlignmentMenu = next
+            },
+            onAlignmentAnchorCenterX = { centerX ->
+                alignmentAnchorCenterXPx = centerX - rootLeftPx
+            },
+            onIndent = {
+                closeAllToolbarPopovers()
+                indentLastLine()
+            },
+            onOutdent = {
+                closeAllToolbarPopovers()
+                outdentLastLine()
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                .zIndex(20f),
+        )
 
         // Layer 3: Animated top-right `⋮` Popover Menu
         EditorOverflowMenuOverlay(
@@ -1539,8 +1550,8 @@ fun NoteEditorScreen(
                 requestCameraAction()
             },
             modifier = Modifier
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .zIndex(32f),
         )
 
@@ -1562,8 +1573,8 @@ fun NoteEditorScreen(
             },
             onDismiss = { showFontSizeMenu = false },
             modifier = Modifier
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .zIndex(33f),
         )
 
@@ -1578,8 +1589,8 @@ fun NoteEditorScreen(
             },
             onDismiss = { showAlignmentMenu = false },
             modifier = Modifier
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .zIndex(33f),
         )
 
@@ -1587,8 +1598,8 @@ fun NoteEditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .zIndex(34f),
         ) {
             if (activeToolbarColorPicker != null) {
@@ -1769,8 +1780,8 @@ fun NoteEditorScreen(
             ) + fadeOut(ZenoMotion.glideExitTween(190)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .imePadding()
-                .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                .graphicsLayer { translationY = -smoothImeLiftPx.value }
+                .navigationBarsPadding()
                 .padding(bottom = 78.dp)
                 .zIndex(40f),
         ) {
@@ -2260,7 +2271,11 @@ private fun VerticalNotePageContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(
+                modifier = Modifier
+                    .imePadding()
+                    .height(28.dp),
+            )
         }
     }
 }
