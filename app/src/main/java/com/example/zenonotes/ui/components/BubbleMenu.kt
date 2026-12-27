@@ -1,10 +1,9 @@
 package com.example.zenonotes.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -15,7 +14,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -94,6 +92,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -1373,7 +1372,14 @@ fun TrashOverlay(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem(placementSpec = ZenoMotion.cardPlacementSpec)
+                                .animateItem(
+                                    fadeInSpec = ZenoMotion.glideTween(220),
+                                    fadeOutSpec = tween(
+                                        durationMillis = 160,
+                                        easing = ZenoMotion.GlideExitEasing,
+                                    ),
+                                    placementSpec = ZenoMotion.cardPlacementSpec,
+                                )
                                 .shadow(
                                     elevation = 5.dp,
                                     shape = cardShape,
@@ -1422,89 +1428,109 @@ fun TrashOverlay(
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                AnimatedContent(
-                                    targetState = isArmedForDelete,
-                                    transitionSpec = {
-                                        (
-                                            fadeIn(
-                                                animationSpec = tween(
-                                                    durationMillis = 160,
-                                                    delayMillis = 120,
-                                                    easing = ZenoMotion.GlideEasing,
-                                                ),
-                                            ) togetherWith fadeOut(
-                                                animationSpec = tween(
-                                                    durationMillis = 120,
-                                                    easing = ZenoMotion.GlideExitEasing,
-                                                ),
-                                            )
-                                        ).using(SizeTransform(clip = false))
-                                    },
+                                Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    label = "trashActionButtonsFade",
-                                ) { armed ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Surface(
-                                            onClick = {
-                                                pendingDeleteNoteId = null
-                                                onRestoreNote(note)
-                                            },
-                                            shape = CircleShape,
-                                            color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
-                                            contentColor = colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.semantics { contentDescription = "Restore" },
-                                        ) {
-                                            Text(
-                                                text = "Restore",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                            )
-                                        }
-
-                                        val pillBg = if (armed) {
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // Pure alpha-preserving color lerp (same RGB at alpha=0) so the pill fills cleanly
+                                    // from transparent -> solid coral red with zero muddy midpoint or horizontal shift.
+                                    val deletePillBg by animateColorAsState(
+                                        targetValue = if (isArmedForDelete) {
                                             confirmDeleteBg
                                         } else {
-                                            colorScheme.errorContainer.copy(alpha = if (isDark) 0.45f else 0.70f)
-                                        }
-                                        val pillFg = if (armed) {
+                                            confirmDeleteBg.copy(alpha = 0f)
+                                        },
+                                        animationSpec = tween(
+                                            durationMillis = 200,
+                                            easing = FastOutSlowInEasing,
+                                        ),
+                                        label = "trashDeletePillBg",
+                                    )
+                                    val deletePillFg by animateColorAsState(
+                                        targetValue = if (isArmedForDelete) {
                                             confirmDeleteFg
-                                        } else if (isDark) {
-                                            colorScheme.onErrorContainer
                                         } else {
-                                            colorScheme.error
-                                        }
+                                            confirmDeleteBg
+                                        },
+                                        animationSpec = tween(
+                                            durationMillis = 200,
+                                            easing = FastOutSlowInEasing,
+                                        ),
+                                        label = "trashDeletePillFg",
+                                    )
 
-                                        Surface(
-                                            onClick = {
-                                                if (armed && pendingDeleteNoteId == note.id) {
-                                                    pendingDeleteNoteId = null
-                                                    onPermanentlyDeleteNote(note.id)
-                                                } else if (!armed) {
-                                                    pendingDeleteNoteId = note.id
-                                                }
-                                            },
-                                            shape = CircleShape,
-                                            color = pillBg,
-                                            contentColor = pillFg,
-                                            modifier = Modifier.semantics {
-                                                contentDescription = if (armed) "Confirm delete" else "Delete"
-                                            },
+                                    Surface(
+                                        onClick = {
+                                            if (isArmedForDelete) {
+                                                pendingDeleteNoteId = null
+                                                onPermanentlyDeleteNote(note.id)
+                                            } else {
+                                                pendingDeleteNoteId = note.id
+                                            }
+                                        },
+                                        shape = CircleShape,
+                                        color = deletePillBg,
+                                        contentColor = deletePillFg,
+                                        modifier = Modifier.semantics {
+                                            contentDescription = if (isArmedForDelete) {
+                                                "Confirm delete"
+                                            } else {
+                                                "Delete forever"
+                                            }
+                                        },
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            contentAlignment = Alignment.Center,
                                         ) {
+                                            // Invisible width anchors lock pill width to 0.0px delta so Restore never shifts
                                             Text(
-                                                text = if (armed) "Confirm delete" else "Delete",
+                                                text = "Delete forever",
                                                 style = MaterialTheme.typography.labelMedium,
-                                                color = pillFg,
                                                 maxLines = 1,
                                                 softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                modifier = Modifier
+                                                    .graphicsLayer { alpha = 0f }
+                                                    .clearAndSetSemantics {},
+                                            )
+                                            Text(
+                                                text = "Confirm delete",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .graphicsLayer { alpha = 0f }
+                                                    .clearAndSetSemantics {},
+                                            )
+
+                                            Text(
+                                                text = if (isArmedForDelete) "Confirm delete" else "Delete forever",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = deletePillFg,
+                                                maxLines = 1,
+                                                softWrap = false,
                                             )
                                         }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            pendingDeleteNoteId = null
+                                            onRestoreNote(note)
+                                        },
+                                        shape = CircleShape,
+                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                        contentColor = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.semantics { contentDescription = "Restore" },
+                                    ) {
+                                        Text(
+                                            text = "Restore",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        )
                                     }
                                 }
                             }
