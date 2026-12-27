@@ -104,6 +104,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1836,31 +1837,77 @@ private fun AmbientEditorBackdrop(
     Box(modifier = modifier) {
         // Subtle ambient tone bloom around the rounded note card frame (even without a custom photo)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val topGlowAlpha = if (isDark) 0.24f else 0.34f
-            val bottomGlowAlpha = if (isDark) 0.18f else 0.26f
+            if (isDark) {
+                val topGlowAlpha = 0.24f
+                val bottomGlowAlpha = 0.18f
 
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ambientTint.copy(alpha = topGlowAlpha),
-                        primaryAccent.copy(alpha = topGlowAlpha * 0.45f),
-                        Color.Transparent,
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            ambientTint.copy(alpha = topGlowAlpha),
+                            primaryAccent.copy(alpha = topGlowAlpha * 0.45f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.22f, size.height * 0.14f),
+                        radius = size.maxDimension * 0.65f,
                     ),
-                    center = Offset(size.width * 0.22f, size.height * 0.14f),
-                    radius = size.maxDimension * 0.65f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        primaryAccent.copy(alpha = bottomGlowAlpha),
-                        ambientTint.copy(alpha = bottomGlowAlpha * 0.5f),
-                        Color.Transparent,
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryAccent.copy(alpha = bottomGlowAlpha),
+                            ambientTint.copy(alpha = bottomGlowAlpha * 0.5f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.84f, size.height * 0.88f),
+                        radius = size.maxDimension * 0.68f,
                     ),
-                    center = Offset(size.width * 0.84f, size.height * 0.88f),
-                    radius = size.maxDimension * 0.68f,
-                ),
-            )
+                )
+            } else {
+                // In light mode, DEFAULT's ambientTint (#FAF9F4) is near-white and blends invisibly
+                // into the paper canvas, so anchor the bloom with a warm sunlit accent halo that
+                // gives the floating note card the same atmospheric depth as dark mode.
+                val lightBloomTone = if (ambientTint.luminance() > 0.86f) {
+                    primaryAccent
+                } else {
+                    ambientTint
+                }
+
+                // Soft atmospheric edge vignette so the bright paper card lifts cleanly off the canvas
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to primaryAccent.copy(alpha = 0.16f),
+                            0.45f to Color.Transparent,
+                            1.00f to primaryAccent.copy(alpha = 0.18f),
+                        ),
+                    ),
+                )
+                // Top-left warm ambient glow
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            lightBloomTone.copy(alpha = 0.42f),
+                            primaryAccent.copy(alpha = 0.22f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.18f, size.height * 0.10f),
+                        radius = size.maxDimension * 0.68f,
+                    ),
+                )
+                // Bottom-right warm ambient glow
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryAccent.copy(alpha = 0.38f),
+                            lightBloomTone.copy(alpha = 0.20f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.86f, size.height * 0.90f),
+                        radius = size.maxDimension * 0.72f,
+                    ),
+                )
+            }
         }
 
         // Softly blurred custom background image ambient aura behind the rounded card frame
