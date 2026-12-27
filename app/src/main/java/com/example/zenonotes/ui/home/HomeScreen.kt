@@ -72,7 +72,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ViewAgenda
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -113,8 +112,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -129,6 +132,7 @@ import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
 import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
+import com.example.zenonotes.ui.components.ZenoConfirmDialog
 import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
@@ -1609,44 +1613,25 @@ fun HomeScreen(
 
     if (showDeleteConfirm) {
         val count = uiState.selectedNoteIds.size
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            containerColor = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest,
-            title = {
-                Text(
-                    text = if (count == 1) "Delete note?" else "Delete $count notes?",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-            },
-            text = {
-                Text(
-                    text = "This removes the selected notes from your device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDeleteSelected()
-                    },
-                ) {
-                    Text(
-                        text = "Delete",
-                        color = colorScheme.error,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+        ZenoConfirmDialog(
+            icon = Icons.Outlined.DeleteOutline,
+            title = if (count == 1) "Delete note?" else "Delete $count notes?",
+            message = buildAnnotatedString {
+                append("Are you sure you want to move ")
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = colorScheme.onSurface)) {
+                    append(if (count == 1) "1 note" else "$count notes")
                 }
+                append(" to Trash? You can restore ")
+                append(if (count == 1) "it" else "them")
+                append(" later.")
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(
-                        text = "Cancel",
-                        color = colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
+            confirmText = if (count == 1) "Delete" else "Delete all",
+            dismissText = "Cancel",
+            isDestructive = true,
+            onDismiss = { showDeleteConfirm = false },
+            onConfirm = {
+                showDeleteConfirm = false
+                onDeleteSelected()
             },
         )
     }
