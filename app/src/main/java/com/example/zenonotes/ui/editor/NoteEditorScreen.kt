@@ -132,6 +132,7 @@ import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
+import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
@@ -1675,7 +1676,14 @@ fun NoteEditorScreen(
         ) {
             val text = editorToastMessage ?: lastToast
             if (!text.isNullOrBlank()) {
-                EditorFloatingToast(message = text, isDark = isDark)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    ZenoToastPill(message = text)
+                }
             }
         }
 
@@ -2661,35 +2669,6 @@ private fun InlineFindBar(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun EditorFloatingToast(
-    message: String,
-    isDark: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.48f) else Color(0xFF23201D).copy(alpha = 0.16f)
-
-    Surface(
-        modifier = modifier.shadow(
-            elevation = 8.dp,
-            shape = CircleShape,
-            ambientColor = pillShadow,
-            spotColor = pillShadow,
-        ),
-        shape = CircleShape,
-        color = colorScheme.inverseSurface,
-        contentColor = colorScheme.inverseOnSurface,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodySmall,
-            color = colorScheme.inverseOnSurface,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-        )
     }
 }
 

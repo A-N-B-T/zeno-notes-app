@@ -129,6 +129,7 @@ import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
 import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
+import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -1550,14 +1551,20 @@ fun HomeScreen(
         ) {
             val undoData = uiState.pendingUndo ?: lastUndoSnapshot
             if (undoData != null) {
-                UndoDeletePill(
-                    message = undoData.message,
-                    isDark = isDark,
-                    onUndo = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onUndoDelete()
-                    },
-                )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    ZenoToastPill(
+                        message = undoData.message,
+                        actionLabel = "Undo",
+                        actionContentDescription = "Undo delete",
+                        onAction = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUndoDelete()
+                        },
+                    )
+                }
             }
         }
 
@@ -2327,62 +2334,5 @@ private fun SwipeToDeleteNoteCard(
                 translationX = currentOffset
             },
         )
-    }
-}
-
-@Composable
-private fun UndoDeletePill(
-    message: String,
-    isDark: Boolean,
-    onUndo: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.42f) else Color(0xFF23201D).copy(alpha = 0.16f)
-    val undoBg = if (isDark) {
-        colorScheme.inverseOnSurface.copy(alpha = 0.11f)
-    } else {
-        colorScheme.inverseOnSurface.copy(alpha = 0.14f)
-    }
-    val undoTextColor = if (isDark) Color(0xFF4A392B) else colorScheme.inversePrimary
-
-    Surface(
-        modifier = modifier.shadow(
-            elevation = 8.dp,
-            shape = CircleShape,
-            ambientColor = pillShadow,
-            spotColor = pillShadow,
-        ),
-        shape = CircleShape,
-        color = colorScheme.inverseSurface,
-        contentColor = colorScheme.inverseOnSurface,
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 16.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.inverseOnSurface,
-            )
-
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(undoBg)
-                    .clickable(onClick = onUndo)
-                    .padding(horizontal = 11.dp, vertical = 5.dp)
-                    .semantics { contentDescription = "Undo delete" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "Undo",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = undoTextColor,
-                )
-            }
-        }
     }
 }
