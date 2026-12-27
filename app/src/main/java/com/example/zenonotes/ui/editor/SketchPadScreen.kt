@@ -2,7 +2,6 @@ package com.example.zenonotes.ui.editor
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import androidx.activity.compose.BackHandler
@@ -921,9 +920,6 @@ private fun SketchBottomToolBar(
                     value = strokeSizePx,
                     valueRange = SKETCH_MIN_STROKE_PX..SKETCH_MAX_STROKE_PX,
                     isPressed = isAdjustingSlider,
-                    activeColor = activeColor,
-                    isEraserActive = activeTool == SketchTool.ERASER,
-                    barBackgroundColor = barBg,
                     isDark = isDark,
                     onValueChange = onStrokeSizeChange,
                     onValueChangeFinished = onStrokeSizeChangeFinished,
@@ -970,9 +966,6 @@ private fun TaperedBrushWedgeSlider(
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     isPressed: Boolean,
-    activeColor: Color,
-    isEraserActive: Boolean,
-    barBackgroundColor: Color,
     isDark: Boolean,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
@@ -992,23 +985,8 @@ private fun TaperedBrushWedgeSlider(
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1f)
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
-    // Use active brush color when clearly chromatic and visible; otherwise fall back to warm primary accent
-    val targetFillColor = remember(activeColor, isEraserActive, barBackgroundColor, colorScheme.primary) {
-        if (isEraserActive) {
-            colorScheme.primary
-        } else {
-            val hsv = FloatArray(3)
-            AndroidColor.colorToHSV(activeColor.toArgb(), hsv)
-            val isNeutralOrWhite = hsv[1] < 0.14f
-            val lowContrast = sketchContrastRatio(activeColor, barBackgroundColor) < 2.1f
-            if (isNeutralOrWhite || lowContrast) colorScheme.primary else activeColor
-        }
-    }
-    val fillColor by animateColorAsState(
-        targetValue = targetFillColor,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "taperedWedgeFillColor",
-    )
+    // Always match the UI theme primary color rather than changing with the picked brush color
+    val fillColor = colorScheme.primary
     val trackColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.54f)
     val trackOutlineColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.66f)
     val hairlineColor = if (fillColor.luminance() > 0.46f) {
