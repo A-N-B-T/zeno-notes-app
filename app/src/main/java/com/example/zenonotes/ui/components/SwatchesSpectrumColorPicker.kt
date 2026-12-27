@@ -459,8 +459,9 @@ fun RainbowColorWheelIcon(
 }
 
 /**
- * Full-disc luminous rainbow gradient color-wheel button matching Samsung Notes'
- * quick-popover trigger to open the full Swatches / Spectrum modal.
+ * Full-disc luminous pastel rainbow color-wheel button matching Samsung Notes'
+ * smooth airbrushed One UI color-wheel style (mint/cyan at right-bottom, violet/rose at left,
+ * warm orange/yellow at top, with a broad silky white center bloom).
  */
 @Composable
 fun RainbowColorWheelSwatch(
@@ -470,35 +471,39 @@ fun RainbowColorWheelSwatch(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    // Compose sweepGradient starts at 3 o'clock (0 deg) and sweeps clockwise
     val sweepColors = remember {
         listOf(
-            Color(0xFFFF3B30),
-            Color(0xFFFF9500),
-            Color(0xFFFFEE00),
-            Color(0xFF34C759),
-            Color(0xFF00D4C8),
-            Color(0xFF1A73FF),
-            Color(0xFF9C42FF),
-            Color(0xFFFF2D7A),
-            Color(0xFFFF3B30),
+            Color(0xFF7CF29C), // 3:00 — soft mint green
+            Color(0xFF6CD9FF), // 4:30 — soft sky cyan
+            Color(0xFF6B7AFF), // 6:00 — luminous periwinkle blue
+            Color(0xFFA84DFF), // 7:30 — vibrant violet
+            Color(0xFFF04894), // 9:00 — magenta / rose pink
+            Color(0xFFFF7256), // 10:30 — warm coral / orange-red
+            Color(0xFFFFC854), // 12:00 — golden peach / warm yellow
+            Color(0xFFD6F47A), // 1:30 — pastel yellow-green
+            Color(0xFF7CF29C), // 3:00 — wrap cleanly back to soft mint green
         )
     }
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .border(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
+            .border(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.35f), CircleShape)
             .clickable(onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(brush = Brush.sweepGradient(colors = sweepColors))
+            // Broad silky white center bloom matching the smooth airbrushed pastel wheel
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.92f),
-                        0.36f to Color.White.copy(alpha = 0.35f),
-                        0.72f to Color.Transparent,
+                        0.0f to Color.White,
+                        0.26f to Color.White.copy(alpha = 0.86f),
+                        0.56f to Color.White.copy(alpha = 0.38f),
+                        0.84f to Color.White.copy(alpha = 0.08f),
+                        1.0f to Color.Transparent,
                     ),
                 ),
             )
