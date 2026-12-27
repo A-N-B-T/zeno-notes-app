@@ -1,11 +1,16 @@
 package com.example.zenonotes.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -76,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,6 +121,7 @@ import com.example.zenonotes.ui.theme.ZenoAccentPresets
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun UserAvatarCircle(
@@ -1206,10 +1214,10 @@ fun TrashOverlay(
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val cardShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.10f)
-    val confirmDeleteBg = if (isDark) Color(0xFFE07873) else Color(0xFFC8433B)
-    val confirmDeleteFg = if (isDark) Color(0xFF1A0F0E) else Color(0xFFFAF9F4)
+    val scope = rememberCoroutineScope()
 
     var pendingDeleteNoteId by remember { mutableStateOf<String?>(null) }
+    var deletingNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showEmptyConfirmDialog by remember { mutableStateOf(false) }
 
     // Reset transient confirmation states when Trash closes or armed note disappears
@@ -1221,13 +1229,17 @@ fun TrashOverlay(
     }
     LaunchedEffect(pendingDeleteNoteId) {
         if (pendingDeleteNoteId != null) {
-            delay(1_500L)
+            delay(2_800L)
             pendingDeleteNoteId = null
         }
     }
     LaunchedEffect(trashedNotes) {
+        val liveIds = trashedNotes.mapTo(HashSet()) { it.id }
+        if (deletingNoteIds.isNotEmpty()) {
+            deletingNoteIds = deletingNoteIds.filterTo(HashSet()) { it in liveIds }
+        }
         val armedId = pendingDeleteNoteId
-        if (armedId != null && trashedNotes.none { it.id == armedId }) {
+        if (armedId != null && armedId !in liveIds) {
             pendingDeleteNoteId = null
         }
         if (trashedNotes.isEmpty()) {
@@ -1362,173 +1374,138 @@ fun TrashOverlay(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
                 ) {
                     items(trashedNotes, key = { it.id }) { note ->
                         val cardShape = RoundedCornerShape(18.dp)
-                        val isArmedForDelete = pendingDeleteNoteId == note.id
+                        val isDeleting = note.id in deletingNoteIds
+                        val isConfirming = pendingDeleteNoteId == note.id || isDeleting
+                        val cardScale by animateFloatAsState(
+                            targetValue = if (isDeleting) 0.96f else 1f,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            label = "trashCardDeleteScale",
+                        )
 
-                        Surface(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItem(
-                                    fadeInSpec = ZenoMotion.glideTween(220),
-                                    fadeOutSpec = tween(
-                                        durationMillis = 160,
-                                        easing = ZenoMotion.GlideExitEasing,
-                                    ),
-                                    placementSpec = ZenoMotion.cardPlacementSpec,
-                                )
-                                .shadow(
-                                    elevation = 5.dp,
-                                    shape = cardShape,
-                                    ambientColor = cardShadow,
-                                    spotColor = cardShadow,
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    if (pendingDeleteNoteId != null) {
-                                        pendingDeleteNoteId = null
-                                    }
-                                },
-                            shape = cardShape,
-                            color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                    fadeInSpec = tween(200),
+                                    fadeOutSpec = tween(200),
+                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                ),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !isDeleting,
+                                enter = fadeIn(tween(200)),
+                                exit = fadeOut(tween(180)) + shrinkVertically(
+                                    animationSpec = tween(240),
+                                    shrinkTowards = Alignment.Top,
+                                ),
                             ) {
-                                Text(
-                                    text = note.title.ifBlank { "Untitled note" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (note.content.isNotBlank()) {
-                                    Text(
-                                        text = note.content,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Text(
-                                    text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.outline,
-                                )
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            pendingDeleteNoteId = null
-                                            onRestoreNote(note)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
+                                        .graphicsLayer {
+                                            scaleX = cardScale
+                                            scaleY = cardScale
+                                            transformOrigin = TransformOrigin(0.5f, 0.35f)
+                                        }
+                                        .shadow(
+                                            elevation = 5.dp,
+                                            shape = cardShape,
+                                            ambientColor = cardShadow,
+                                            spotColor = cardShadow,
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            if (pendingDeleteNoteId != null) {
+                                                pendingDeleteNoteId = null
+                                            }
                                         },
-                                        shape = CircleShape,
-                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
-                                        contentColor = colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.semantics { contentDescription = "Restore" },
+                                    shape = cardShape,
+                                    color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
                                         Text(
-                                            text = "Restore",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = note.title.ifBlank { "Untitled note" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colorScheme.onSurface,
                                             maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                    }
+                                        if (note.content.isNotBlank()) {
+                                            Text(
+                                                text = note.content,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colorScheme.outline,
+                                        )
 
-                                    // Pure alpha-preserving color lerp (same RGB at alpha=0) so the pill fills cleanly
-                                    // from transparent -> solid coral red with zero muddy midpoint or horizontal shift.
-                                    val deletePillBg by animateColorAsState(
-                                        targetValue = if (isArmedForDelete) {
-                                            confirmDeleteBg
-                                        } else {
-                                            confirmDeleteBg.copy(alpha = 0f)
-                                        },
-                                        animationSpec = tween(
-                                            durationMillis = 200,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        label = "trashDeletePillBg",
-                                    )
-                                    val deletePillFg by animateColorAsState(
-                                        targetValue = if (isArmedForDelete) {
-                                            confirmDeleteFg
-                                        } else {
-                                            confirmDeleteBg
-                                        },
-                                        animationSpec = tween(
-                                            durationMillis = 200,
-                                            easing = FastOutSlowInEasing,
-                                        ),
-                                        label = "trashDeletePillFg",
-                                    )
+                                        Spacer(modifier = Modifier.height(6.dp))
 
-                                    Surface(
-                                        onClick = {
-                                            if (isArmedForDelete) {
-                                                pendingDeleteNoteId = null
-                                                onPermanentlyDeleteNote(note.id)
-                                            } else {
-                                                pendingDeleteNoteId = note.id
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        color = deletePillBg,
-                                        contentColor = deletePillFg,
-                                        modifier = Modifier.semantics {
-                                            contentDescription = if (isArmedForDelete) {
-                                                "Confirm delete"
-                                            } else {
-                                                "Delete"
-                                            }
-                                        },
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                            contentAlignment = Alignment.Center,
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            // Invisible width anchors lock pill width to 0.0px delta so Restore never shifts
-                                            Text(
-                                                text = "Delete",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .graphicsLayer { alpha = 0f }
-                                                    .clearAndSetSemantics {},
-                                            )
-                                            Text(
-                                                text = "Confirm delete",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .graphicsLayer { alpha = 0f }
-                                                    .clearAndSetSemantics {},
-                                            )
+                                            Surface(
+                                                onClick = {
+                                                    if (isDeleting) return@Surface
+                                                    pendingDeleteNoteId = null
+                                                    onRestoreNote(note)
+                                                },
+                                                enabled = !isDeleting,
+                                                shape = CircleShape,
+                                                color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                                contentColor = colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.semantics { contentDescription = "Restore" },
+                                            ) {
+                                                Text(
+                                                    text = "Restore",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                )
+                                            }
 
-                                            Text(
-                                                text = if (isArmedForDelete) "Confirm delete" else "Delete",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = deletePillFg,
-                                                maxLines = 1,
-                                                softWrap = false,
+                                            TrashDeleteConfirmButton(
+                                                isConfirming = isConfirming,
+                                                enabled = !isDeleting,
+                                                onClick = {
+                                                    if (note.id in deletingNoteIds) return@TrashDeleteConfirmButton
+                                                    if (pendingDeleteNoteId == note.id) {
+                                                        pendingDeleteNoteId = null
+                                                        deletingNoteIds = deletingNoteIds + note.id
+                                                        scope.launch {
+                                                            delay(240L)
+                                                            onPermanentlyDeleteNote(note.id)
+                                                            delay(1_500L)
+                                                            if (note.id in deletingNoteIds) {
+                                                                deletingNoteIds = deletingNoteIds - note.id
+                                                            }
+                                                        }
+                                                    } else {
+                                                        pendingDeleteNoteId = note.id
+                                                    }
+                                                },
                                             )
                                         }
                                     }
@@ -1563,5 +1540,97 @@ fun TrashOverlay(
                 onEmptyTrash()
             },
         )
+    }
+}
+
+@Composable
+private fun TrashDeleteConfirmButton(
+    isConfirming: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = LocalIsDarkTheme.current
+    val coralPillColor = Color(0xFFE57373)
+    val idleTextColor = if (isDark) Color(0xFFE57373) else Color(0xFFC9554E)
+    val confirmTextColor = Color(0xFF1A1414)
+
+    val transition = updateTransition(
+        targetState = isConfirming,
+        label = "trashDeleteConfirmTransition",
+    )
+    val pillBg by transition.animateColor(
+        transitionSpec = { tween(durationMillis = 200, easing = FastOutSlowInEasing) },
+        label = "trashDeletePillBg",
+    ) { confirming ->
+        if (confirming) coralPillColor else coralPillColor.copy(alpha = 0f)
+    }
+    val textColor by transition.animateColor(
+        transitionSpec = { tween(durationMillis = 200, easing = FastOutSlowInEasing) },
+        label = "trashDeleteTextColor",
+    ) { confirming ->
+        if (confirming) confirmTextColor else idleTextColor
+    }
+    val idleLabelAlpha by transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 200, easing = FastOutSlowInEasing) },
+        label = "trashDeleteIdleLabelAlpha",
+    ) { confirming ->
+        if (confirming) 0f else 1f
+    }
+    val confirmLabelAlpha by transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 200, easing = FastOutSlowInEasing) },
+        label = "trashDeleteConfirmLabelAlpha",
+    ) { confirming ->
+        if (confirming) 1f else 0f
+    }
+    val pillScale by transition.animateFloat(
+        transitionSpec = { tween(durationMillis = 200, easing = FastOutSlowInEasing) },
+        label = "trashDeletePillScale",
+    ) { confirming ->
+        if (confirming) 1.025f else 1f
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = pillBg,
+        contentColor = textColor,
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = pillScale
+                scaleY = pillScale
+            }
+            .semantics {
+                contentDescription = if (isConfirming) "Confirm delete" else "Delete forever"
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(min = 128.dp)
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Delete forever",
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .graphicsLayer { alpha = idleLabelAlpha }
+                    .then(if (isConfirming) Modifier.clearAndSetSemantics {} else Modifier),
+            )
+            Text(
+                text = "Confirm delete",
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .graphicsLayer { alpha = confirmLabelAlpha }
+                    .then(if (!isConfirming) Modifier.clearAndSetSemantics {} else Modifier),
+            )
+        }
     }
 }
