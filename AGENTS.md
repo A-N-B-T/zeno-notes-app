@@ -4,16 +4,16 @@
 - Keep this project 100% native Android (Kotlin + Jetpack Compose + Material 3). Never add WebView, Capacitor, npm, HTML, or CSS workarounds.
 - Follow `DESIGN.md` for visual styling, paper tones, spacing, and light/dark themes.
 
-## Always-On Pixel 10 Pro XL Verification After Edits
+## Always-On Medium Phone Verification After Edits
 After finishing any code, UI, or config edit, **never stop after editing files**:
-1. Build and install via Gradle (`.\gradlew.bat installDebug`) and launch the app on the running **Pixel 10 Pro XL** emulator using `adb`.
+1. Build and install via Gradle (`.\gradlew.bat installDebug`) and launch the app on the running **Medium Phone** (`Medium_Phone`) emulator in Android Studio using `adb`.
 2. **Visually inspect** the live screen/screenshots for overlap, clipping, or broken layout in **both dark mode and light mode**.
 3. **Interact with the changed feature** on the emulator (taps, typing, keyboard open/close, scrolling, drag/reorder, back navigation) to confirm smooth native behavior.
 4. **Check `adb logcat`** for crashes, exceptions, or Compose runtime errors.
-5. If the Pixel 10 Pro XL emulator is not running or unreachable, **stop and tell the user** instead of skipping verification.
+5. If the Medium Phone emulator is not running or unreachable, **stop and tell the user** instead of skipping verification.
 
 ## Always-On Git Commit & Push After Changes
-After tests and Pixel 10 Pro XL verification pass:
+After tests and Medium Phone verification pass:
 - Run unit tests (`.\gradlew.bat testDebugUnitTest`) if present and inspect `git status` / `git diff`.
 - Never stage or commit secrets, API keys, keystores (`*.jks`, `*.keystore`), `google-services.json`, `local.properties`, or build artifacts.
 - Stage relevant changes, commit with a clear descriptive message, and if on `main`, push to `origin` (`main`) so GitHub stays up to date automatically. (If on a temporary test branch, commit locally and wait before pushing/merging.)
