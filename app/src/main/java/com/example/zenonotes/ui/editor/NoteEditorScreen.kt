@@ -1,6 +1,9 @@
 package com.example.zenonotes.ui.editor
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -154,6 +157,11 @@ private enum class ToolbarColorTarget {
     HIGHLIGHT,
 }
 
+private enum class PendingPhotoPermissionAction {
+    BACKGROUND,
+    INLINE_IMAGE,
+}
+
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
@@ -217,6 +225,7 @@ fun NoteEditorScreen(
         mutableStateOf(TextRange(uiState.content.length))
     }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingPhotoAction by remember { mutableStateOf<PendingPhotoPermissionAction?>(null) }
     var rootLeftPx by remember { mutableFloatStateOf(0f) }
     var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
     var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
@@ -595,6 +604,136 @@ fun NoteEditorScreen(
             }.onFailure {
                 showEditorToast("Could not add audio file")
             }
+        }
+    }
+
+    fun launchCameraCapture() {
+        runCatching {
+            val (file, uri) = NoteAttachmentManager.createCameraCaptureTarget(
+                context = context,
+                noteId = uiState.noteId.ifBlank { "draft" },
+            )
+            pendingCameraFile = file
+            cameraCaptureLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraFile = null
+            showEditorToast("Camera unavailable")
+        }
+    }
+
+    fun hasPhotoMediaPermission(): Boolean {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+            }
+            else -> {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+    }
+
+    fun requiredPhotoPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+        )
+        else -> arrayOf(
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+    }
+
+    fun requiredAudioPermission(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        val action = pendingPhotoAction
+        pendingPhotoAction = null
+        val granted = results.values.any { it } || hasPhotoMediaPermission()
+        if (!granted) {
+            showEditorToast("Photos permission is required")
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            PendingPhotoPermissionAction.BACKGROUND -> {
+                imagePickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+            PendingPhotoPermissionAction.INLINE_IMAGE -> {
+                inlineImagePickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
+            null -> Unit
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            showEditorToast("Camera permission is required")
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            audioPickerLauncher.launch(arrayOf("audio/*"))
+        } else {
+            showEditorToast("Audio permission is required")
+        }
+    }
+
+    fun requestPhotoAction(action: PendingPhotoPermissionAction) {
+        if (hasPhotoMediaPermission()) {
+            when (action) {
+                PendingPhotoPermissionAction.BACKGROUND -> {
+                    imagePickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                }
+                PendingPhotoPermissionAction.INLINE_IMAGE -> {
+                    inlineImagePickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                }
+            }
+        } else {
+            pendingPhotoAction = action
+            photoPermissionLauncher.launch(requiredPhotoPermissions())
+        }
+    }
+
+    fun requestCameraAction() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchCameraCapture()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun requestAudioAction() {
+        val perm = requiredAudioPermission()
+        if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
+            audioPickerLauncher.launch(arrayOf("audio/*"))
+        } else {
+            audioPermissionLauncher.launch(perm)
         }
     }
 
@@ -1352,9 +1491,7 @@ fun NoteEditorScreen(
                 }
             },
             onChangeBackground = {
-                imagePickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                requestPhotoAction(PendingPhotoPermissionAction.BACKGROUND)
             },
             onRemoveBackground = {
                 val previous = uiState.backgroundUri
@@ -1377,29 +1514,17 @@ fun NoteEditorScreen(
             isDark = isDark,
             onDismiss = { showInsertMenu = false },
             onAddImage = {
-                inlineImagePickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
+                requestPhotoAction(PendingPhotoPermissionAction.INLINE_IMAGE)
             },
             onOpenDrawing = {
                 focusManager.clearFocus()
                 showSketchPad = true
             },
             onAddAudioFile = {
-                audioPickerLauncher.launch(arrayOf("audio/*"))
+                requestAudioAction()
             },
             onOpenCamera = {
-                runCatching {
-                    val (file, uri) = NoteAttachmentManager.createCameraCaptureTarget(
-                        context = context,
-                        noteId = uiState.noteId.ifBlank { "draft" },
-                    )
-                    pendingCameraFile = file
-                    cameraCaptureLauncher.launch(uri)
-                }.onFailure {
-                    pendingCameraFile = null
-                    showEditorToast("Camera unavailable")
-                }
+                requestCameraAction()
             },
             modifier = Modifier
                 .imePadding()
