@@ -1,8 +1,11 @@
 package com.example.zenonotes.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -37,12 +40,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +88,7 @@ fun NoteCard(
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val density = LocalDensity.current
     val paperTone = NotePaperTone.fromKey(note.colorKey)
     val cardColor = paperTone.cardColor(isDark)
 
@@ -114,37 +124,71 @@ fun NoteCard(
             isDark -> 7.dp
             else -> 5.dp
         },
-        animationSpec = ZenoMotion.glideTween(320),
+        animationSpec = if (isDragging) tween(durationMillis = 180) else ZenoMotion.glideTween(260),
         label = "cardElevation",
     )
     val cardScale by animateFloatAsState(
         targetValue = when {
-            isDragging -> 1.025f
+            isDragging -> 1.04f
             isSelected -> 0.985f
             else -> 1f
         },
-        animationSpec = ZenoMotion.glideTween(320),
+        animationSpec = if (isDragging) ZenoMotion.cardLiftSpring else ZenoMotion.dropSettleSpring,
         label = "cardScale",
     )
+    val glowProgress by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = if (isDragging) ZenoMotion.cardLiftSpring else ZenoMotion.dropSettleSpring,
+        label = "cardGlowProgress",
+    )
+    val armedBorderColor = if (isDark) {
+        Color(0xFFF4EFE6).copy(alpha = 0.92f)
+    } else {
+        lerp(colorScheme.onSurface, colorScheme.primary, 0.32f).copy(alpha = 0.88f)
+    }
     val borderColor by animateColorAsState(
         targetValue = when {
+            isDragging -> armedBorderColor
             isSelected -> colorScheme.primary
-            isDragging -> colorScheme.primary.copy(alpha = 0.70f)
             else -> colorScheme.outlineVariant.copy(alpha = if (isDark) 0.38f else 0.48f)
         },
-        animationSpec = ZenoMotion.glideTween(280),
+        animationSpec = if (isDragging) tween(durationMillis = 160) else ZenoMotion.glideTween(240),
         label = "cardBorderColor",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = when {
+            isDragging -> 2.dp
+            isSelected -> 2.dp
+            else -> 0.5.dp
+        },
+        animationSpec = if (isDragging) tween(durationMillis = 160) else ZenoMotion.glideTween(240),
+        label = "cardBorderWidth",
     )
 
     val shape = RoundedCornerShape(20.dp)
     val border = BorderStroke(
-        width = when {
-            isSelected -> 2.dp
-            isDragging -> 1.5.dp
-            else -> 0.5.dp
-        },
+        width = borderWidth,
         color = borderColor,
     )
+
+    val cornerRadiusPx = with(density) { 20.dp.toPx() }
+    val innerGlowRadiusPx = with(density) { 10.dp.toPx() }
+    val outerGlowRadiusPx = with(density) { 22.dp.toPx() }
+    val glowPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+    }
+    val innerBlurFilter = remember(innerGlowRadiusPx) {
+        BlurMaskFilter(innerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
+    }
+    val outerBlurFilter = remember(outerGlowRadiusPx) {
+        BlurMaskFilter(outerGlowRadiusPx.coerceAtLeast(1f), BlurMaskFilter.Blur.OUTER)
+    }
+    val innerGlowBaseColor = if (isDark) Color(0xFFF4EFE6) else colorScheme.primary
+    val outerGlowBaseColor = if (isDark) colorScheme.primary else Color(0xFF23201D)
+    val innerGlowMaxAlpha = if (isDark) 0.30f else 0.26f
+    val outerGlowMaxAlpha = if (isDark) 0.24f else 0.16f
 
     val shadowColor = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val isFixedHeight = viewMode == NoteViewMode.GRID || viewMode == NoteViewMode.LIST
@@ -213,6 +257,40 @@ fun NoteCard(
             .graphicsLayer {
                 scaleX = cardScale
                 scaleY = cardScale
+            }
+            .drawBehind {
+                val progress = glowProgress.coerceIn(0f, 1f)
+                if (progress > 0.005f) {
+                    drawIntoCanvas { canvas ->
+                        val nativeCanvas = canvas.nativeCanvas
+                        glowPaint.maskFilter = outerBlurFilter
+                        glowPaint.color = outerGlowBaseColor
+                            .copy(alpha = (outerGlowMaxAlpha * progress).coerceIn(0f, 1f))
+                            .toArgb()
+                        nativeCanvas.drawRoundRect(
+                            0f,
+                            0f,
+                            size.width,
+                            size.height,
+                            cornerRadiusPx,
+                            cornerRadiusPx,
+                            glowPaint,
+                        )
+                        glowPaint.maskFilter = innerBlurFilter
+                        glowPaint.color = innerGlowBaseColor
+                            .copy(alpha = (innerGlowMaxAlpha * progress).coerceIn(0f, 1f))
+                            .toArgb()
+                        nativeCanvas.drawRoundRect(
+                            0f,
+                            0f,
+                            size.width,
+                            size.height,
+                            cornerRadiusPx,
+                            cornerRadiusPx,
+                            glowPaint,
+                        )
+                    }
+                }
             }
             .shadow(
                 elevation = elevation,

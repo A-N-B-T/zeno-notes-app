@@ -44,4 +44,16 @@ object ZenoMotion {
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = 240f,
         )
+
+    val cardLiftSpring: FiniteAnimationSpec<Float> =
+        spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMedium,
+        )
+
+    val dropSettleSpring: FiniteAnimationSpec<Float> =
+        spring(
+            dampingRatio = 0.86f,
+            stiffness = Spring.StiffnessMedium,
+        )
 }

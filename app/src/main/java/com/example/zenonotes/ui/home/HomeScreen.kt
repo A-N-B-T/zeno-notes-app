@@ -19,6 +19,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -63,9 +64,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
@@ -405,6 +406,7 @@ fun HomeScreen(
 
     // Top-level drag overlay & optimistic order-hold state
     var activeDrag by remember { mutableStateOf<ActiveDragState?>(null) }
+    var isDragActive by remember { mutableStateOf(false) }
     var dragTotalOffset by remember { mutableStateOf(Offset.Zero) }
     var dragPointerY by remember { mutableFloatStateOf(0f) }
     var lastSwapTimestamp by remember { mutableLongStateOf(0L) }
@@ -534,11 +536,11 @@ fun HomeScreen(
     }
 
     // Smooth edge auto-scroll during active drag; floating overlay stays locked to finger in container coords
-    LaunchedEffect(activeDrag?.note?.id, isSettlingDrop) {
-        if (activeDrag == null || isSettlingDrop) return@LaunchedEffect
+    LaunchedEffect(activeDrag?.note?.id, isDragActive, isSettlingDrop) {
+        if (activeDrag == null || !isDragActive || isSettlingDrop) return@LaunchedEffect
         val edgeZonePx = with(density) { 88.dp.toPx() }
         val maxStepPx = with(density) { 12.dp.toPx() }
-        while (activeDrag != null && !isSettlingDrop) {
+        while (activeDrag != null && isDragActive && !isSettlingDrop) {
             val containerHeight = layoutTracker.containerCoords?.size?.height?.toFloat() ?: 0f
             if (containerHeight > 0f) {
                 val scrollAmount = when {
@@ -594,7 +596,7 @@ fun HomeScreen(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            if (latestMenuExpanded || latestShowTrashOverlay || isSettlingDrop) {
+                            if (latestMenuExpanded || latestShowTrashOverlay || (isSettlingDrop && isDragActive)) {
                                 return@awaitEachGesture
                             }
                             val downPos = down.position
@@ -654,8 +656,38 @@ fun HomeScreen(
                                 return@awaitEachGesture
                             }
 
-                            // Defer selection mode until finger lifts without dragging -> ZERO selection flash on drag
+                            // Immediately lift the held card into the armed glowing state while finger is stationary,
+                            // deferring Selection Mode until finger lifts without dragging -> ZERO selection flash on drag
+                            val armedRaw = rawVisibleNoteRects()[hitNoteId]
+                            val armedMeasuredRect = layoutTracker.cardBoundsInContainer[hitNoteId]
+                            val armedDefaultCal = defaultLayoutCalibration()
+                            val armedInitialRect = armedMeasuredRect ?: armedRaw?.translate(armedDefaultCal)
+                            var dragCalibration = if (armedMeasuredRect != null && armedRaw != null) {
+                                armedMeasuredRect.topLeft - armedRaw.topLeft
+                            } else {
+                                armedDefaultCal
+                            }
+
+                            if (armedInitialRect != null) {
+                                settleDisplayOffset = null
+                                isSettlingDrop = false
+                                isDragActive = false
+                                dragTotalOffset = Offset.Zero
+                                dragPointerY = downPos.y
+                                activeDrag = ActiveDragState(
+                                    note = hitNote,
+                                    isPinned = isPinnedSection,
+                                    initialTopLeft = armedInitialRect.topLeft,
+                                    cardSizePx = IntSize(
+                                        width = armedInitialRect.width.roundToInt().coerceAtLeast(1),
+                                        height = armedInitialRect.height.roundToInt().coerceAtLeast(1),
+                                    ),
+                                    layoutCalibration = dragCalibration,
+                                )
+                            }
+
                             var startedDragging = false
+                            var liftedCleanly = false
                             var accumulatedDrag = Offset.Zero
                             var lastSwapPointerPos = Offset.Unspecified
                             var lockedTargetId: String? = null
@@ -663,13 +695,13 @@ fun HomeScreen(
                             var maxProgressAlongSwapDir = 0f
                             var smoothedMoveDir = Offset.Zero
                             var initialOrderIds: List<String> = emptyList()
-                            var dragCalibration = Offset.Zero
 
                             while (true) {
                                 val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                 if (change.changedToUpIgnoreConsumed()) {
                                     change.consume()
+                                    liftedCleanly = true
                                     break
                                 }
 
@@ -680,19 +712,32 @@ fun HomeScreen(
                                 if (delta != Offset.Zero) {
                                     accumulatedDrag += delta
                                     if (!startedDragging && accumulatedDrag.getDistance() > dragThresholdPx) {
-                                        val currentRaw = rawVisibleNoteRects()[hitNoteId]
-                                        val measuredRect = layoutTracker.cardBoundsInContainer[hitNoteId]
-                                        val defaultCal = defaultLayoutCalibration()
-                                        val initialRect = measuredRect
-                                            ?: currentRaw?.translate(defaultCal)
-                                            ?: continue
-                                        dragCalibration = if (measuredRect != null && currentRaw != null) {
-                                            measuredRect.topLeft - currentRaw.topLeft
-                                        } else {
-                                            defaultCal
+                                        if (activeDrag == null) {
+                                            val currentRaw = rawVisibleNoteRects()[hitNoteId]
+                                            val measuredRect = layoutTracker.cardBoundsInContainer[hitNoteId]
+                                            val defaultCal = defaultLayoutCalibration()
+                                            val initialRect = measuredRect
+                                                ?: currentRaw?.translate(defaultCal)
+                                                ?: continue
+                                            dragCalibration = if (measuredRect != null && currentRaw != null) {
+                                                measuredRect.topLeft - currentRaw.topLeft
+                                            } else {
+                                                defaultCal
+                                            }
+                                            activeDrag = ActiveDragState(
+                                                note = hitNote,
+                                                isPinned = isPinnedSection,
+                                                initialTopLeft = initialRect.topLeft,
+                                                cardSizePx = IntSize(
+                                                    width = initialRect.width.roundToInt().coerceAtLeast(1),
+                                                    height = initialRect.height.roundToInt().coerceAtLeast(1),
+                                                ),
+                                                layoutCalibration = dragCalibration,
+                                            )
                                         }
 
                                         startedDragging = true
+                                        isDragActive = true
                                         initialOrderIds = (latestPinned + latestRegular).map { it.id }
                                         workingPinned = latestPinned
                                         workingRegular = latestRegular
@@ -706,16 +751,6 @@ fun HomeScreen(
                                         lastSwapDir = Offset.Zero
                                         maxProgressAlongSwapDir = 0f
                                         smoothedMoveDir = accumulatedDrag
-                                        activeDrag = ActiveDragState(
-                                            note = hitNote,
-                                            isPinned = isPinnedSection,
-                                            initialTopLeft = initialRect.topLeft,
-                                            cardSizePx = IntSize(
-                                                width = initialRect.width.roundToInt().coerceAtLeast(1),
-                                                height = initialRect.height.roundToInt().coerceAtLeast(1),
-                                            ),
-                                            layoutCalibration = dragCalibration,
-                                        )
                                     }
 
                                     if (startedDragging) {
@@ -913,8 +948,22 @@ fun HomeScreen(
                             }
 
                             if (!startedDragging) {
-                                // Long-press released without dragging -> enter selection mode cleanly
-                                latestOnToggleSelection(hitNoteId)
+                                // Long-press released without dragging -> settle glow/scale smoothly and enter selection mode
+                                if (liftedCleanly) {
+                                    latestOnToggleSelection(hitNoteId)
+                                }
+                                if (activeDrag != null) {
+                                    isSettlingDrop = true
+                                    scope.launch {
+                                        delay(170L)
+                                        if (!isDragActive) {
+                                            activeDrag = null
+                                            dragTotalOffset = Offset.Zero
+                                            isSettlingDrop = false
+                                            settleDisplayOffset = null
+                                        }
+                                    }
+                                }
                             } else {
                                 val dragSnapshot = activeDrag
                                 val finalPinned = workingPinned ?: latestPinned
@@ -942,7 +991,7 @@ fun HomeScreen(
                                             val jobX = launch {
                                                 settleX.animateTo(
                                                     targetValue = targetRect.left,
-                                                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                                    animationSpec = ZenoMotion.dropSettleSpring,
                                                 ) {
                                                     settleDisplayOffset = Offset(value, settleY.value)
                                                 }
@@ -950,7 +999,7 @@ fun HomeScreen(
                                             val jobY = launch {
                                                 settleY.animateTo(
                                                     targetValue = targetRect.top,
-                                                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                                                    animationSpec = ZenoMotion.dropSettleSpring,
                                                 ) {
                                                     settleDisplayOffset = Offset(settleX.value, value)
                                                 }
@@ -959,6 +1008,7 @@ fun HomeScreen(
                                             jobY.join()
                                         }
                                         activeDrag = null
+                                        isDragActive = false
                                         dragTotalOffset = Offset.Zero
                                         isSettlingDrop = false
                                         settleDisplayOffset = null
@@ -969,6 +1019,7 @@ fun HomeScreen(
                                     }
                                 } else {
                                     activeDrag = null
+                                    isDragActive = false
                                     dragTotalOffset = Offset.Zero
                                     if (!needsPersist) {
                                         workingPinned = null
@@ -982,7 +1033,7 @@ fun HomeScreen(
                 val calmPlacementSpec = remember { ZenoMotion.cardPlacementSpec }
                 val shouldGroupByDate = uiState.preferences.groupByDate &&
                     (uiState.preferences.sortMode == NoteSortMode.CREATED || uiState.preferences.sortMode == NoteSortMode.UPDATED) &&
-                    activeDrag == null &&
+                    !isDragActive &&
                     pendingCommitOrder == null
                 val gridContentPadding = PaddingValues(
                     start = 16.dp,
@@ -1077,13 +1128,14 @@ fun HomeScreen(
                                         items = bucketNotes,
                                         key = { it.id },
                                     ) { note ->
+                                        val isDraggedSlot = activeDrag?.note?.id == note.id
                                         SwipeToDeleteNoteCard(
                                             note = note,
                                             viewMode = viewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
                                             isDragging = false,
                                             swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
-                                            clickEnabled = activeDrag == null,
+                                            clickEnabled = !isDragActive && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
                                             onClick = {
                                                 if (uiState.isSelectionMode) {
@@ -1108,6 +1160,9 @@ fun HomeScreen(
                                                             size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
                                                         )
                                                     }
+                                                }
+                                                .graphicsLayer {
+                                                    alpha = if (isDraggedSlot) 0f else 1f
                                                 },
                                         )
                                     }
@@ -1257,13 +1312,14 @@ fun HomeScreen(
                                         items = bucketNotes,
                                         key = { it.id },
                                     ) { note ->
+                                        val isDraggedSlot = activeDrag?.note?.id == note.id
                                         SwipeToDeleteNoteCard(
                                             note = note,
                                             viewMode = viewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
                                             isDragging = false,
                                             swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
-                                            clickEnabled = activeDrag == null,
+                                            clickEnabled = !isDragActive && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
                                             onClick = {
                                                 if (uiState.isSelectionMode) {
@@ -1288,6 +1344,9 @@ fun HomeScreen(
                                                             size = Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
                                                         )
                                                     }
+                                                }
+                                                .graphicsLayer {
+                                                    alpha = if (isDraggedSlot) 0f else 1f
                                                 },
                                         )
                                     }
@@ -1383,7 +1442,7 @@ fun HomeScreen(
                 NoteCard(
                     note = liveNote,
                     viewMode = viewMode,
-                    isSelected = false,
+                    isSelected = !isDragActive && liveNote.id in uiState.selectedNoteIds,
                     isDragging = overlayLifted,
                     clickEnabled = false,
                     onClick = {},
@@ -1410,8 +1469,11 @@ fun HomeScreen(
                 label = "topBarTransition",
             ) { selectionMode ->
                 if (selectionMode) {
+                    val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
+                        uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
                     SelectionTopBar(
                         selectedCount = uiState.selectedNoteIds.size,
+                        allSelected = allSelected,
                         onSelectAll = onSelectAll,
                         onCancel = onClearSelection,
                     )
@@ -1680,10 +1742,27 @@ private fun HomeTopBar(
 @Composable
 private fun SelectionTopBar(
     selectedCount: Int,
+    allSelected: Boolean,
     onSelectAll: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
+    val circleFill by animateColorAsState(
+        targetValue = if (allSelected) colorScheme.primary else Color.Transparent,
+        animationSpec = tween(durationMillis = 160),
+        label = "selectAllCircleFill",
+    )
+    val circleBorder by animateColorAsState(
+        targetValue = if (allSelected) {
+            colorScheme.primary
+        } else {
+            colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+        },
+        animationSpec = tween(durationMillis = 160),
+        label = "selectAllCircleBorder",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1695,20 +1774,50 @@ private fun SelectionTopBar(
             onClick = onSelectAll,
             shape = CircleShape,
             color = colorScheme.surfaceContainer,
+            border = BorderStroke(
+                width = 1.dp,
+                color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.72f),
+            ),
+            modifier = Modifier.semantics {
+                contentDescription = if (allSelected) {
+                    "Deselect all, $selectedCount selected"
+                } else {
+                    "Select all, $selectedCount selected"
+                }
+            },
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DoneAll,
-                    contentDescription = "Select all",
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(circleFill)
+                        .border(
+                            width = 1.5.dp,
+                            color = circleBorder,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = allSelected,
+                        enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.7f),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.7f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                }
                 Text(
-                    text = "$selectedCount selected",
+                    text = "$selectedCount",
                     style = MaterialTheme.typography.labelLarge,
                     color = colorScheme.onSurface,
                 )
