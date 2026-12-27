@@ -23,8 +23,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +102,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -1078,7 +1078,7 @@ fun HomeScreen(
                                     viewMode = viewMode,
                                     isSelected = note.id in uiState.selectedNoteIds,
                                     isDragging = false,
-                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                     clickEnabled = activeDrag == null && !isDraggedSlot,
                                     restoreGeneration = uiState.restoreGeneration,
                                     onClick = {
@@ -1140,7 +1140,7 @@ fun HomeScreen(
                                             viewMode = viewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
                                             isDragging = false,
-                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = !isDragActive && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
                                             onClick = {
@@ -1197,7 +1197,7 @@ fun HomeScreen(
                                         viewMode = viewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
                                         isDragging = false,
-                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
                                         onClick = {
@@ -1262,7 +1262,7 @@ fun HomeScreen(
                                     viewMode = viewMode,
                                     isSelected = note.id in uiState.selectedNoteIds,
                                     isDragging = false,
-                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                    swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                     clickEnabled = activeDrag == null && !isDraggedSlot,
                                     restoreGeneration = uiState.restoreGeneration,
                                     onClick = {
@@ -1324,7 +1324,7 @@ fun HomeScreen(
                                             viewMode = viewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
                                             isDragging = false,
-                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                            swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = !isDragActive && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
                                             onClick = {
@@ -1381,7 +1381,7 @@ fun HomeScreen(
                                         viewMode = viewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
                                         isDragging = false,
-                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null,
+                                        swipeEnabled = !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
                                         onClick = {
@@ -2184,19 +2184,32 @@ private fun SwipeToDeleteNoteCard(
 
     val offsetX = remember(note.id, restoreGeneration) { Animatable(0f) }
     var cardWidthPx by remember { mutableFloatStateOf(0f) }
+    var swipeDirection by remember(note.id, restoreGeneration) { mutableIntStateOf(0) }
     var hasPassedThreshold by remember(note.id, restoreGeneration) { mutableStateOf(false) }
     var isDeleting by remember(note.id, restoreGeneration) { mutableStateOf(false) }
     val latestIsDeleting by rememberUpdatedState(isDeleting)
 
-    val minThresholdPx = with(density) { 68.dp.toPx() }
+    val minThresholdPx = with(density) { 56.dp.toPx() }
+    val flingVelocityThresholdPx = with(density) { 800.dp.toPx() }
+    val minFlingDistancePx = with(density) { 32.dp.toPx() }
+    val revealFadePx = with(density) { 28.dp.toPx() }
+
     fun currentThresholdPx(): Float = if (cardWidthPx > 0f) {
-        (cardWidthPx * 0.40f).coerceAtLeast(minThresholdPx)
+        (cardWidthPx * 0.37f).coerceAtLeast(minThresholdPx)
     } else {
         minThresholdPx
     }
 
-    val currentOffset = offsetX.value
-    val isSwiping = abs(currentOffset) > 0.5f
+    // Immediately cancel any horizontal swipe offset if reorder arms or selection mode activates
+    LaunchedEffect(swipeEnabled) {
+        if (!swipeEnabled && !isDeleting && (swipeDirection != 0 || offsetX.value != 0f)) {
+            hasPassedThreshold = false
+            swipeDirection = 0
+            offsetX.snapTo(0f)
+        }
+    }
+
+    val isSwiping = swipeDirection != 0
 
     // Coral red matching the reference delete button (#E06C68)
     val coralRed = Color(0xFFE06C68)
@@ -2225,54 +2238,125 @@ private fun SwipeToDeleteNoteCard(
             .onSizeChanged { cardWidthPx = it.width.toFloat() }
             .zIndex(if (isSwiping && !isDragging) 6f else 0f)
             .pointerInput(note.id, restoreGeneration) {
+                val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (!latestSwipeEnabled || latestIsDeleting) return@awaitEachGesture
 
-                    var dragStarted = false
-                    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
-                        if (!latestSwipeEnabled || latestIsDeleting) return@awaitHorizontalTouchSlopOrCancellation
-                        change.consume()
-                        dragStarted = true
-                        val maxTravel = if (cardWidthPx > 0f) cardWidthPx * 0.92f else 900f
-                        val nextOffset = (offsetX.value + overSlop).coerceIn(-maxTravel, maxTravel)
-                        hasPassedThreshold = abs(nextOffset) >= currentThresholdPx()
-                        scope.launch {
-                            offsetX.snapTo(nextOffset)
+                    val downPos = down.position
+                    var lockedHorizontal = false
+                    var initialOverSlop = 0f
+
+                    // Strict horizontal intent gate: abs(dx) > touchSlop AND abs(dx) > abs(dy) * 1.5f
+                    // Runs on Initial pass (after parent long-press handler, before NoteCard clickable)
+                    // so vertical scrolling, normal taps, and press-and-hold reorder never clash
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+                        if (
+                            change.isConsumed ||
+                            change.changedToUpIgnoreConsumed() ||
+                            !latestSwipeEnabled ||
+                            latestIsDeleting
+                        ) {
+                            return@awaitEachGesture
+                        }
+
+                        val dx = change.position.x - downPos.x
+                        val dy = change.position.y - downPos.y
+                        val absDx = abs(dx)
+                        val absDy = abs(dy)
+
+                        if (absDy > touchSlop && absDx <= absDy * 1.5f) {
+                            return@awaitEachGesture
+                        }
+                        if (absDx > touchSlop && absDx > absDy * 1.5f) {
+                            lockedHorizontal = true
+                            initialOverSlop = dx - sign(dx) * touchSlop
+                            change.consume()
+                            break
                         }
                     }
-                    if (drag == null || !dragStarted) return@awaitEachGesture
 
-                    val completed = horizontalDrag(drag.id) { change ->
-                        if (!latestSwipeEnabled || latestIsDeleting) return@horizontalDrag
-                        val dragAmount = change.positionChange().x
-                        if (dragAmount != 0f) {
+                    if (!lockedHorizontal || !latestSwipeEnabled || latestIsDeleting) {
+                        return@awaitEachGesture
+                    }
+
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, downPos)
+
+                    val maxTravel = if (cardWidthPx > 0f) cardWidthPx * 0.95f else 900f
+                    var trackedOffset = (offsetX.value + initialOverSlop).coerceIn(-maxTravel, maxTravel)
+                    swipeDirection = when {
+                        trackedOffset > 0f -> 1
+                        trackedOffset < 0f -> -1
+                        else -> if (initialOverSlop >= 0f) 1 else -1
+                    }
+                    hasPassedThreshold = abs(trackedOffset) >= currentThresholdPx()
+                    val firstSnap = trackedOffset
+                    scope.launch {
+                        offsetX.snapTo(firstSnap)
+                    }
+
+                    var completed = false
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!latestSwipeEnabled || latestIsDeleting) {
+                            break
+                        }
+                        if (change.changedToUpIgnoreConsumed()) {
                             change.consume()
-                            val maxTravel = if (cardWidthPx > 0f) cardWidthPx * 0.92f else 900f
-                            val nextOffset = (offsetX.value + dragAmount).coerceIn(-maxTravel, maxTravel)
-                            val passed = abs(nextOffset) >= currentThresholdPx()
+                            completed = true
+                            break
+                        }
+
+                        val delta = change.positionChange()
+                        if (delta.x != 0f) {
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val limit = if (cardWidthPx > 0f) cardWidthPx * 0.95f else 900f
+                            trackedOffset = (trackedOffset + delta.x).coerceIn(-limit, limit)
+                            if (trackedOffset > 0.5f && swipeDirection != 1) {
+                                swipeDirection = 1
+                            } else if (trackedOffset < -0.5f && swipeDirection != -1) {
+                                swipeDirection = -1
+                            }
+                            val passed = abs(trackedOffset) >= currentThresholdPx()
                             if (passed != hasPassedThreshold) {
                                 hasPassedThreshold = passed
                                 if (passed) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                             }
+                            val snapTarget = trackedOffset
                             scope.launch {
-                                offsetX.snapTo(nextOffset)
+                                offsetX.snapTo(snapTarget)
                             }
+                        } else if (delta.y != 0f) {
+                            // Consume vertical drift once locked into horizontal swipe so grid doesn't scroll
+                            change.consume()
                         }
                     }
 
-                    if (completed) {
-                        val releasedOffset = offsetX.value
-                        if (abs(releasedOffset) >= currentThresholdPx() && !latestIsDeleting) {
+                    if (completed && latestSwipeEnabled && !latestIsDeleting) {
+                        val releasedOffset = trackedOffset
+                        val velocityX = velocityTracker.calculateVelocity().x
+                        val isFlingDismiss = abs(velocityX) >= flingVelocityThresholdPx &&
+                            abs(releasedOffset) >= minFlingDistancePx &&
+                            sign(velocityX) == sign(releasedOffset)
+                        val shouldDismiss = abs(releasedOffset) >= currentThresholdPx() || isFlingDismiss
+
+                        if (shouldDismiss) {
                             isDeleting = true
+                            hasPassedThreshold = true
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val exitTarget = sign(releasedOffset) * (if (cardWidthPx > 0f) cardWidthPx * 1.15f else 1000f)
+                            val dir = if (releasedOffset != 0f) sign(releasedOffset) else sign(velocityX)
+                            val exitTarget = dir * (if (cardWidthPx > 0f) cardWidthPx * 1.18f else 1000f)
                             scope.launch {
                                 offsetX.animateTo(
                                     targetValue = exitTarget,
-                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                    animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
                                 )
                                 latestOnSwipeDelete()
                             }
@@ -2283,31 +2367,40 @@ private fun SwipeToDeleteNoteCard(
                                     targetValue = 0f,
                                     animationSpec = spring(
                                         dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium,
+                                        stiffness = Spring.StiffnessMediumLow,
                                     ),
                                 )
+                                if (abs(offsetX.value) < 0.5f) {
+                                    swipeDirection = 0
+                                }
                             }
                         }
-                    } else {
+                    } else if (!latestIsDeleting) {
                         hasPassedThreshold = false
                         scope.launch {
                             offsetX.animateTo(
                                 targetValue = 0f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium,
+                                    stiffness = Spring.StiffnessMediumLow,
                                 ),
                             )
+                            if (abs(offsetX.value) < 0.5f) {
+                                swipeDirection = 0
+                            }
                         }
                     }
                 }
             },
     ) {
         if (isSwiping) {
-            val alignment = if (currentOffset > 0f) Alignment.CenterStart else Alignment.CenterEnd
+            val alignment = if (swipeDirection > 0) Alignment.CenterStart else Alignment.CenterEnd
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .graphicsLayer {
+                        alpha = (abs(offsetX.value) / revealFadePx).coerceIn(0f, 1f)
+                    }
                     .clip(RoundedCornerShape(20.dp))
                     .background(backdropColor)
                     .padding(horizontal = 20.dp),
@@ -2327,15 +2420,20 @@ private fun SwipeToDeleteNoteCard(
             }
         }
 
+        // Pure GPU-layer transform: zero grid/card recompositions while swiping
         NoteCard(
             note = note,
             viewMode = viewMode,
             isSelected = isSelected,
             isDragging = isDragging,
-            clickEnabled = clickEnabled,
+            clickEnabled = clickEnabled && !isSwiping && !isDeleting,
             onClick = onClick,
             modifier = Modifier.graphicsLayer {
-                translationX = currentOffset
+                val dx = offsetX.value
+                translationX = dx
+                val width = if (cardWidthPx > 0f) cardWidthPx else size.width.coerceAtLeast(1f)
+                val progress = (abs(dx) / width).coerceIn(0f, 1f)
+                alpha = (1f - progress * 0.45f).coerceIn(0.35f, 1f)
             },
         )
     }
