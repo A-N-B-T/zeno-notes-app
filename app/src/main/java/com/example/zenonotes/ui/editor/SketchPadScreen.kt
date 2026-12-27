@@ -7,6 +7,7 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -72,6 +73,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -779,13 +781,50 @@ private fun SketchBottomToolBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Left rounded tool switcher pill: Pen & Tilted Baseline Eraser
+                // Left rounded tool switcher pill: Pen & Tilted Baseline Eraser with smooth sliding indicator
                 val toolPillBg = if (isDark) {
                     colorScheme.surfaceContainer.copy(alpha = 0.90f)
                 } else {
                     colorScheme.surfaceContainerLow
                 }
-                Row(
+                val penActive = activeTool == SketchTool.PEN
+                val eraserActive = activeTool == SketchTool.ERASER
+                val toolSlideFraction by animateFloatAsState(
+                    targetValue = if (eraserActive) 1f else 0f,
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    label = "sketchToolSlide",
+                )
+                val penTint by animateColorAsState(
+                    targetValue = if (penActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "sketchPenTint",
+                )
+                val eraserTint by animateColorAsState(
+                    targetValue = if (eraserActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    label = "sketchEraserTint",
+                )
+                val penScale by animateFloatAsState(
+                    targetValue = if (penActive) 1.05f else 0.94f,
+                    animationSpec = spring(
+                        dampingRatio = 0.76f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "sketchPenScale",
+                )
+                val eraserScale by animateFloatAsState(
+                    targetValue = if (eraserActive) 1.05f else 0.94f,
+                    animationSpec = spring(
+                        dampingRatio = 0.76f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "sketchEraserScale",
+                )
+
+                Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(toolPillBg)
@@ -795,47 +834,71 @@ private fun SketchBottomToolBar(
                             shape = CircleShape,
                         )
                         .padding(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    val penActive = activeTool == SketchTool.PEN
+                    // Sliding circular active pill indicator behind the two tool buttons
                     Box(
                         modifier = Modifier
                             .size(36.dp)
+                            .graphicsLayer {
+                                translationX = toolSlideFraction * 38.dp.toPx()
+                            }
                             .clip(CircleShape)
-                            .background(
-                                if (penActive) colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
-                            )
-                            .clickable(onClick = onSelectPen)
-                            .semantics { contentDescription = "Pen tool" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = SketchPenOutlineIcon,
-                            contentDescription = null,
-                            tint = if (penActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
+                            .background(colorScheme.primary.copy(alpha = 0.20f)),
+                    )
 
-                    val eraserActive = activeTool == SketchTool.ERASER
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (eraserActive) colorScheme.primary.copy(alpha = 0.20f) else Color.Transparent,
-                            )
-                            .clickable(onClick = onSelectEraser)
-                            .semantics { contentDescription = "Eraser tool" },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Icon(
-                            imageVector = SketchEraserBaselineIcon,
-                            contentDescription = null,
-                            tint = if (eraserActive) colorScheme.primary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onSelectPen,
+                                )
+                                .semantics { contentDescription = "Pen tool" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = SketchPenOutlineIcon,
+                                contentDescription = null,
+                                tint = penTint,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .graphicsLayer {
+                                        scaleX = penScale
+                                        scaleY = penScale
+                                    },
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onSelectEraser,
+                                )
+                                .semantics { contentDescription = "Eraser tool" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = SketchEraserBaselineIcon,
+                                contentDescription = null,
+                                tint = eraserTint,
+                                modifier = Modifier
+                                    .size(19.dp)
+                                    .graphicsLayer {
+                                        scaleX = eraserScale
+                                        scaleY = eraserScale
+                                    },
+                            )
+                        }
                     }
                 }
 
@@ -873,7 +936,7 @@ private fun SketchBottomToolBar(
                         },
                 )
 
-                // Clean circular active brush color dot on far right (no static numeric readout)
+                // Display-only circular active brush color dot on far right (non-interactive; no static numeric readout)
                 val dotLowContrast = sketchContrastRatio(activeColor, barBg) < 2.0f
                 Box(
                     modifier = Modifier
@@ -889,7 +952,6 @@ private fun SketchBottomToolBar(
                             },
                             shape = CircleShape,
                         )
-                        .clickable(onClick = onToggleColorPicker)
                         .semantics { contentDescription = "Active brush color" },
                 )
             }
@@ -931,7 +993,7 @@ private fun TaperedBrushWedgeSlider(
     val fraction = ((value - valueRange.start) / span).coerceIn(0f, 1f)
 
     // Use active brush color when clearly chromatic and visible; otherwise fall back to warm primary accent
-    val fillColor = remember(activeColor, isEraserActive, barBackgroundColor, colorScheme.primary) {
+    val targetFillColor = remember(activeColor, isEraserActive, barBackgroundColor, colorScheme.primary) {
         if (isEraserActive) {
             colorScheme.primary
         } else {
@@ -942,6 +1004,11 @@ private fun TaperedBrushWedgeSlider(
             if (isNeutralOrWhite || lowContrast) colorScheme.primary else activeColor
         }
     }
+    val fillColor by animateColorAsState(
+        targetValue = targetFillColor,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "taperedWedgeFillColor",
+    )
     val trackColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.54f)
     val trackOutlineColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.66f)
     val hairlineColor = if (fillColor.luminance() > 0.46f) {
@@ -989,9 +1056,9 @@ private fun TaperedBrushWedgeSlider(
         val h = size.height
         if (w <= 4f || h <= 4f) return@Canvas
 
-        // Resting: 2.dp left -> 16.dp right; Pressed/dragging: 2.6.dp left -> 24.dp right
-        val rLeft = (1.0f + 0.3f * expandProgress).dp.toPx()
-        val rRight = (8.0f + 4.0f * expandProgress).dp.toPx().coerceAtMost(h * 0.44f)
+        // Medium-thick resting profile: ~3.5.dp left -> ~21.dp right; Pressed/dragging: ~4.5.dp left -> ~29.dp right
+        val rLeft = (1.75f + 0.5f * expandProgress).dp.toPx()
+        val rRight = (10.5f + 4.0f * expandProgress).dp.toPx().coerceAtMost(h * 0.46f)
         val cy = h / 2f
         val xL = rLeft
         val xR = (w - rRight).coerceAtLeast(xL + 2f)
