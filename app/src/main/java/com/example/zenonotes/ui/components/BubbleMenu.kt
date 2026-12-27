@@ -194,6 +194,7 @@ fun SettingsBubbleMenuOverlay(
     groupByDate: Boolean,
     themeMode: ThemeMode,
     accentColorArgb: Long?,
+    recentCustomColors: List<Long> = emptyList(),
     trashedCount: Int,
     onDismiss: () -> Unit,
     onSignInWithGoogle: () -> Unit,
@@ -204,6 +205,7 @@ fun SettingsBubbleMenuOverlay(
     onToggleGroupByDate: (Boolean) -> Unit,
     onSelectTheme: (ThemeMode) -> Unit,
     onSelectAccentColor: (Long?) -> Unit,
+    onAddRecentCustomColor: (Long) -> Unit = {},
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onOpenTrash: () -> Unit,
@@ -499,6 +501,58 @@ fun SettingsBubbleMenuOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        // Centered Samsung Notes–style Swatches / Spectrum modal for custom Color theme
+        AnimatedVisibility(
+            visible = expanded && showCustomAccentPicker,
+            enter = fadeIn(ZenoMotion.glideTween(240)),
+            exit = fadeOut(ZenoMotion.glideExitTween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.56f else 0.34f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showCustomAccentPicker = false },
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val modalInitialColor = accentColorArgb?.let { Color(it.toInt()) } ?: colorScheme.primary
+                SamsungStyleColorPickerModal(
+                    initialColor = modalInitialColor,
+                    recentColors = recentCustomColors,
+                    isDark = isDark,
+                    onDismiss = { showCustomAccentPicker = false },
+                    onConfirm = { chosen ->
+                        val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
+                        onSelectAccentColor(argb)
+                        onAddRecentCustomColor(argb)
+                        showCustomAccentPicker = false
+                    },
+                    modifier = Modifier
+                        .animateEnterExit(
+                            enter = scaleIn(
+                                animationSpec = ZenoMotion.glideTween(260),
+                                initialScale = 0.92f,
+                            ),
+                            exit = scaleOut(
+                                animationSpec = ZenoMotion.glideExitTween(180),
+                                targetScale = 0.94f,
+                            ),
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                )
             }
         }
     }
@@ -935,7 +989,7 @@ private fun ThemeAccordionContent(
                 }
             }
 
-            // Custom rainbow spectrum accent trigger
+            // Custom rainbow spectrum accent trigger (matches Samsung Notes pastel luminous wheel)
             Box(
                 modifier = Modifier
                     .size(28.dp)
@@ -946,46 +1000,22 @@ private fun ThemeAccordionContent(
                             Modifier
                         },
                     )
-                    .padding(if (isCustomColor || showCustomPicker) 2.5.dp else 0.dp)
-                    .clip(CircleShape)
-                    .background(rainbowBrush)
-                    .clickable(onClick = onToggleCustomPicker)
-                    .semantics { contentDescription = "Custom color theme" },
+                    .padding(if (isCustomColor || showCustomPicker) 2.5.dp else 0.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                RainbowColorWheelSwatch(
+                    size = if (isCustomColor || showCustomPicker) 23.dp else 28.dp,
+                    onClick = onToggleCustomPicker,
+                    contentDescription = "Custom color theme",
+                )
                 if (isCustomColor) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = Color(0xFF1C1B19),
                         modifier = Modifier.size(13.dp),
                     )
                 }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showCustomPicker,
-            enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
-                fadeIn(ZenoMotion.glideTween(260)),
-            exit = shrinkVertically(ZenoMotion.glideExitTween(250)) +
-                fadeOut(ZenoMotion.glideExitTween(180)),
-        ) {
-            Box(modifier = Modifier.padding(top = 10.dp)) {
-                SwatchesSpectrumColorPicker(
-                    selectedColor = accentColorArgb?.let { Color(it.toInt()) } ?: colorScheme.primary,
-                    isDark = isDark,
-                    title = "Accent color",
-                    showResetOption = true,
-                    onColorSelected = { chosen ->
-                        onSelectAccentColor(chosen.toArgb().toLong() and 0xFFFFFFFFL)
-                    },
-                    onResetColor = {
-                        onSelectAccentColor(null)
-                        onToggleCustomPicker()
-                    },
-                    onDismiss = onToggleCustomPicker,
-                )
             }
         }
     }

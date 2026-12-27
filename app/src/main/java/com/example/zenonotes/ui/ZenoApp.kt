@@ -188,6 +188,7 @@ fun ZenoApp(
                 onCycleViewMode = homeViewModel::cycleViewMode,
                 onSelectTheme = homeViewModel::setThemeMode,
                 onSelectAccentColor = homeViewModel::setAccentColor,
+                onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
                 onSelectSort = homeViewModel::setSort,
                 onToggleGroupByDate = homeViewModel::setGroupByDate,
                 onSignInWithGoogle = {
