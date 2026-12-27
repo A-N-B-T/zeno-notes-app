@@ -47,6 +47,7 @@ data class HomeUiState(
     val totalNoteCount: Int = 0,
     val searchQuery: String = "",
     val selectedNoteIds: Set<String> = emptySet(),
+    val isSelectionMode: Boolean = false,
     val preferences: UserPreferences = UserPreferences(),
     val pendingUndo: PendingUndoDeletion? = null,
     val restoreGeneration: Int = 0,
@@ -55,7 +56,6 @@ data class HomeUiState(
     val syncState: SyncUiState = SyncUiState(),
     val isLoading: Boolean = true,
 ) {
-    val isSelectionMode: Boolean get() = selectedNoteIds.isNotEmpty()
     val filteredCount: Int get() = pinnedNotes.size + regularNotes.size
     val allVisibleNotes: List<NoteEntity> get() = pinnedNotes + regularNotes
     val trashedCount: Int get() = trashedNotes.size
@@ -70,6 +70,7 @@ class HomeViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val selectionMode = MutableStateFlow(false)
     private val pendingUndo = MutableStateFlow<PendingUndoDeletion?>(null)
     private val restoreGeneration = MutableStateFlow(0)
     private val isSigningIn = MutableStateFlow(false)
@@ -101,14 +102,15 @@ class HomeViewModel(
             noteRepository.observeAllNotesIncludingTrash(),
             preferencesRepository.preferencesFlow,
             searchQuery,
-            selectedIds,
-        ) { allNotesWithTrash, prefs, query, selected ->
-            Quad(allNotesWithTrash, prefs, query, selected)
+            combine(selectedIds, selectionMode) { selected, inSelection -> selected to inSelection },
+        ) { allNotesWithTrash, prefs, query, selectionState ->
+            Quad(allNotesWithTrash, prefs, query, selectionState)
         },
         pendingUndo,
         restoreGeneration,
         accountSyncFlow,
-    ) { (allNotesWithTrash, prefs, query, selected), undo, restoreGen, (authUser, signingIn, syncState) ->
+    ) { (allNotesWithTrash, prefs, query, selectionState), undo, restoreGen, (authUser, signingIn, syncState) ->
+        val (selected, inSelection) = selectionState
         val allNotes = allNotesWithTrash.filterNot { it.isTrashed }
         val trashed = allNotesWithTrash
             .filter { it.isTrashed }
@@ -136,6 +138,7 @@ class HomeViewModel(
             totalNoteCount = allNotes.size,
             searchQuery = query,
             selectedNoteIds = validSelection,
+            isSelectionMode = inSelection,
             preferences = prefs,
             pendingUndo = undo,
             restoreGeneration = restoreGen,
@@ -250,6 +253,12 @@ class HomeViewModel(
         }
     }
 
+    fun addRecentCustomColor(argb: Long) {
+        viewModelScope.launch {
+            preferencesRepository.addRecentCustomColor(argb)
+        }
+    }
+
     fun restoreFromTrash(note: NoteEntity) {
         viewModelScope.launch {
             preferencesRepository.removePendingPermanentDeleteIds(listOf(note.id))
@@ -292,6 +301,7 @@ class HomeViewModel(
     }
 
     fun toggleSelection(noteId: String) {
+        selectionMode.value = true
         selectedIds.update { current ->
             if (noteId in current) current - noteId else current + noteId
         }
@@ -299,12 +309,14 @@ class HomeViewModel(
 
     fun selectAllVisible() {
         val visibleIds = uiState.value.allVisibleNotes.map { it.id }.toSet()
+        selectionMode.value = true
         selectedIds.update { current ->
             if (current.size == visibleIds.size && visibleIds.isNotEmpty()) emptySet() else visibleIds
         }
     }
 
     fun clearSelection() {
+        selectionMode.value = false
         selectedIds.value = emptySet()
     }
 
@@ -320,6 +332,7 @@ class HomeViewModel(
         val ids = selectedIds.value
         if (ids.isEmpty()) return
         val deletedNotes = uiState.value.allVisibleNotes.filter { it.id in ids }
+        selectionMode.value = false
         selectedIds.value = emptySet()
         if (deletedNotes.isNotEmpty()) {
             showUndoFor(deletedNotes)
@@ -366,6 +379,7 @@ class HomeViewModel(
         if (ids.isEmpty()) return
         val selectedNotes = uiState.value.allVisibleNotes.filter { it.id in ids }
         val shouldPin = selectedNotes.any { !it.isPinned }
+        selectionMode.value = false
         selectedIds.value = emptySet()
         viewModelScope.launch {
             noteRepository.setPinned(ids.toList(), shouldPin)

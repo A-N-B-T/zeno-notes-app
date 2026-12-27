@@ -12,11 +12,11 @@ object ScrollEdgeFade {
     fun topBrush(backgroundColor: Color): Brush =
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to backgroundColor.copy(alpha = 0.98f),
-                0.26f to backgroundColor.copy(alpha = 0.90f),
-                0.48f to backgroundColor.copy(alpha = 0.68f),
-                0.70f to backgroundColor.copy(alpha = 0.36f),
-                0.86f to backgroundColor.copy(alpha = 0.12f),
+                0.00f to backgroundColor.copy(alpha = 1.00f),
+                0.76f to backgroundColor.copy(alpha = 1.00f),
+                0.83f to backgroundColor.copy(alpha = 0.84f),
+                0.90f to backgroundColor.copy(alpha = 0.48f),
+                0.95f to backgroundColor.copy(alpha = 0.16f),
                 1.00f to backgroundColor.copy(alpha = 0.00f),
             ),
         )

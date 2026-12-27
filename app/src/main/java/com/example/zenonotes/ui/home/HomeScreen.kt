@@ -1514,11 +1514,13 @@ fun HomeScreen(
             ) { selectionMode ->
                 if (selectionMode) {
                     val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
-                    val allPinned = selectedNotes.isNotEmpty() && selectedNotes.all { it.isPinned }
+                    val hasSelection = selectedNotes.isNotEmpty()
+                    val allPinned = hasSelection && selectedNotes.all { it.isPinned }
                     SelectionBottomBar(
+                        hasSelection = hasSelection,
                         allPinned = allPinned,
                         onTogglePin = onTogglePinSelected,
-                        onDelete = { showDeleteConfirm = true },
+                        onDelete = { if (hasSelection) showDeleteConfirm = true },
                     )
                 } else {
                     FloatingSearchAndCreateDock(
@@ -1954,6 +1956,7 @@ private fun FloatingSearchAndCreateDock(
 
 @Composable
 private fun SelectionBottomBar(
+    hasSelection: Boolean,
     allPinned: Boolean,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
@@ -1962,6 +1965,11 @@ private fun SelectionBottomBar(
     val colorScheme = MaterialTheme.colorScheme
     val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val dockBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val actionAlpha by animateFloatAsState(
+        targetValue = if (hasSelection) 1f else 0.36f,
+        animationSpec = tween(durationMillis = 160),
+        label = "selectionActionAlpha",
+    )
 
     Surface(
         modifier = Modifier
@@ -1988,7 +1996,8 @@ private fun SelectionBottomBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(CircleShape)
-                    .clickable(onClick = onTogglePin)
+                    .clickable(enabled = hasSelection, onClick = onTogglePin)
+                    .graphicsLayer { alpha = actionAlpha }
                     .padding(vertical = 12.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -2011,7 +2020,8 @@ private fun SelectionBottomBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(CircleShape)
-                    .clickable(onClick = onDelete)
+                    .clickable(enabled = hasSelection, onClick = onDelete)
+                    .graphicsLayer { alpha = actionAlpha }
                     .padding(vertical = 12.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
