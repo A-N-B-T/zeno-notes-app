@@ -241,6 +241,8 @@ fun ZenoApp(
                 NoteEditorScreen(
                     uiState = editorState,
                     pageViewMode = homeState.preferences.pageViewMode,
+                    recentCustomColors = homeState.preferences.recentCustomColors,
+                    onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
                     onTitleChange = editorViewModel::onTitleChange,
                     onContentChange = editorViewModel::onContentChange,
                     onSpansChange = editorViewModel::onSpansChange,

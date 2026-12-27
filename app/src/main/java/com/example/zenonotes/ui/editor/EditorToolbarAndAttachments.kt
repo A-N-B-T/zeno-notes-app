@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +38,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +55,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatListNumbered
@@ -76,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
@@ -108,6 +114,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.ui.components.RainbowColorWheelSwatch
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import kotlinx.coroutines.delay
@@ -1242,6 +1249,434 @@ fun AlignmentPickerPopoverOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Curated 4-page font color swatch palette for the compact Samsung Notes–style
+ * `Font color` popover:
+ * - Page 1: Default/auto theme swatch (`null`) + vivid core colors
+ * - Page 2: Warm & earth tones
+ * - Page 3: Soft pastels
+ * - Page 4: Deep & muted editorial shades
+ */
+private val FontColorPopoverPages: List<List<Color?>> = listOf(
+    listOf(
+        null, // Default / auto theme text color
+        Color(0xFFE53935), // Vivid Red
+        Color(0xFFFB8C00), // Amber / Orange
+        Color(0xFFFDD835), // Yellow
+        Color(0xFF26D0A0), // Mint / Teal
+        Color(0xFF42A5F5), // Sky Blue
+        Color(0xFF2962FF), // Royal Blue
+        Color(0xFFAB47BC), // Purple
+    ),
+    listOf(
+        Color(0xFFC65D47), // Terracotta
+        Color(0xFFB84A27), // Rust
+        Color(0xFFD48A3B), // Warm Amber
+        Color(0xFFC9A23F), // Ochre
+        Color(0xFF7A8B3C), // Olive
+        Color(0xFF6E9E76), // Sage
+        Color(0xFF6D4C41), // Espresso
+        Color(0xFF9E8270), // Warm Taupe
+    ),
+    listOf(
+        Color(0xFFF4A7B9), // Blush Pink
+        Color(0xFFF7B98A), // Peach
+        Color(0xFFF5E28C), // Butter Yellow
+        Color(0xFF9BE2C6), // Mint Pastel
+        Color(0xFF9ACDF7), // Baby Blue
+        Color(0xFFA7B4F5), // Periwinkle
+        Color(0xFFCCA8F0), // Lavender
+        Color(0xFFE5A9C8), // Rose Mauve
+    ),
+    listOf(
+        Color(0xFF8E2438), // Burgundy
+        Color(0xFF8D3B24), // Burnt Sienna
+        Color(0xFF8C6D1F), // Deep Ochre
+        Color(0xFF2E6B47), // Forest Green
+        Color(0xFF1E6B73), // Deep Teal
+        Color(0xFF23477A), // Deep Navy
+        Color(0xFF3F3D8F), // Indigo
+        Color(0xFF6A3273), // Plum
+    ),
+)
+
+private val HighlightPresetColors: List<Color> = listOf(
+    Color(0xFFF44336), // Red
+    Color(0xFFFFA726), // Orange
+    Color(0xFFFFEE32), // Yellow
+    Color(0xFF2EE09B), // Mint / Green
+    Color(0xFF2962FF), // Blue
+    Color(0xFFA84DFF), // Purple
+    Color(0xFFECEAE4), // White / Neutral
+)
+
+/**
+ * Compact Samsung Notes–style `Font color` quick popover anchored above the bottom toolbar.
+ * Features a clean header (`Font color` + circular `×` close button only), a single 4-page
+ * swipeable row of circular swatches with a pinned rainbow color wheel on the far right,
+ * and 4 subtle pagination dots centered underneath.
+ */
+@Composable
+fun CompactFontColorPopover(
+    selectedColor: Color?,
+    isDark: Boolean,
+    onSelectColor: (Color) -> Unit,
+    onResetColor: () -> Unit,
+    onOpenCustomPicker: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val cardBg = if (isDark) Color(0xFF282726) else colorScheme.surfaceContainerLowest
+    val closeBg = if (isDark) Color(0xFF3A3937) else colorScheme.surfaceContainerHigh
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val cardShape = RoundedCornerShape(24.dp)
+    val defaultThemeSwatch = if (isDark) Color(0xFFFAF9F4) else Color(0xFF1C1B19)
+
+    val initialPage = remember(selectedColor) {
+        if (selectedColor == null) {
+            0
+        } else {
+            val targetRgb = selectedColor.toArgb() and 0xFFFFFF
+            FontColorPopoverPages.indexOfFirst { page ->
+                page.any { swatch -> swatch != null && (swatch.toArgb() and 0xFFFFFF) == targetRgb }
+            }.takeIf { it >= 0 } ?: 0
+        }
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage,
+        pageCount = { FontColorPopoverPages.size },
+    )
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = cardShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            ),
+        shape = cardShape,
+        color = cardBg,
+        border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.52f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        ) {
+            // Header row: "Font color" on the left, ONLY circular `×` close button on the right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Font color",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colorScheme.onSurface,
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(closeBg)
+                        .clickable(onClick = onDismiss)
+                        .semantics { contentDescription = "Close font color" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Single swipeable row of circular swatches + pinned rainbow wheel on far right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f),
+                    pageSpacing = 12.dp,
+                ) { pageIndex ->
+                    val pageSwatches = FontColorPopoverPages[pageIndex]
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        pageSwatches.forEach { swatchColor ->
+                            val isDefaultSwatch = swatchColor == null
+                            val displayColor = swatchColor ?: defaultThemeSwatch
+                            val isSelected = if (isDefaultSwatch) {
+                                selectedColor == null
+                            } else {
+                                selectedColor != null &&
+                                    (selectedColor.toArgb() and 0xFFFFFF) == (swatchColor.toArgb() and 0xFFFFFF)
+                            }
+                            val checkTint = if (displayColor.luminance() > 0.5f) {
+                                Color(0xFF1C1B19)
+                            } else {
+                                Color(0xFFFAF9F4)
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(displayColor)
+                                    .border(
+                                        width = if (isDefaultSwatch || displayColor.luminance() > 0.85f || displayColor.luminance() < 0.08f) {
+                                            1.dp
+                                        } else {
+                                            0.5.dp
+                                        },
+                                        color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.5f else 0.55f),
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        if (isDefaultSwatch) {
+                                            onResetColor()
+                                        } else {
+                                            onSelectColor(swatchColor)
+                                        }
+                                    }
+                                    .semantics {
+                                        contentDescription = if (isDefaultSwatch) {
+                                            "Default font color"
+                                        } else {
+                                            "Font color swatch"
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected font color",
+                                        tint = checkTint,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                RainbowColorWheelSwatch(
+                    size = 30.dp,
+                    onClick = onOpenCustomPicker,
+                    contentDescription = "Custom font color picker",
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 4 subtle pagination dots centered underneath
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(FontColorPopoverPages.size) { dotIndex ->
+                    val active = pagerState.currentPage == dotIndex
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (active) {
+                                    colorScheme.onSurface.copy(alpha = 0.85f)
+                                } else {
+                                    colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact Samsung Notes–style `Font background` (Highlight) quick popover anchored above
+ * the bottom toolbar. Features `Font background` + circular `×` close button, followed by
+ * a single clean row: clear/no-highlight swatch, 7 highlight presets, and the rainbow wheel.
+ */
+@Composable
+fun CompactFontBackgroundPopover(
+    selectedColor: Color?,
+    isDark: Boolean,
+    onSelectColor: (Color) -> Unit,
+    onResetColor: () -> Unit,
+    onOpenCustomPicker: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val cardBg = if (isDark) Color(0xFF282726) else colorScheme.surfaceContainerLowest
+    val closeBg = if (isDark) Color(0xFF3A3937) else colorScheme.surfaceContainerHigh
+    val noneBg = if (isDark) Color(0xFF171615) else Color(0xFFF3F1EB)
+    val shadowColor = if (isDark) Color.Black.copy(alpha = 0.56f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val cardShape = RoundedCornerShape(24.dp)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = cardShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+            ),
+        shape = cardShape,
+        color = cardBg,
+        border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.36f else 0.52f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+        ) {
+            // Header row: "Font background" on left, ONLY circular `×` close button on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Font background",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colorScheme.onSurface,
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(closeBg)
+                        .clickable(onClick = onDismiss)
+                        .semantics { contentDescription = "Close font background" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Single clean row: No highlight + 7 presets + Rainbow wheel
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 1st circle: No highlight / clear background
+                val isNoneActive = selectedColor == null
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(noneBg)
+                        .border(
+                            width = 1.dp,
+                            color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.52f else 0.65f),
+                            shape = CircleShape,
+                        )
+                        .clickable(onClick = onResetColor)
+                        .semantics { contentDescription = "No highlight" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isNoneActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "No highlight selected",
+                            tint = colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        val slashColor = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val pad = 7.dp.toPx()
+                            drawLine(
+                                color = slashColor,
+                                start = Offset(pad, size.height - pad),
+                                end = Offset(size.width - pad, pad),
+                                strokeWidth = 1.6.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+
+                // 7 clean highlight presets
+                HighlightPresetColors.forEachIndexed { idx, rawColor ->
+                    val swatchColor = if (idx == HighlightPresetColors.lastIndex) {
+                        if (isDark) Color(0xFFFAF9F4) else Color(0xFFD6D2C8)
+                    } else {
+                        rawColor
+                    }
+                    val isSelected = selectedColor != null &&
+                        (selectedColor.toArgb() and 0xFFFFFF) == (swatchColor.toArgb() and 0xFFFFFF)
+                    val checkTint = if (swatchColor.luminance() > 0.5f) {
+                        Color(0xFF1C1B19)
+                    } else {
+                        Color(0xFFFAF9F4)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(
+                                width = if (swatchColor.luminance() > 0.8f) 1.dp else 0.5.dp,
+                                color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f),
+                                shape = CircleShape,
+                            )
+                            .clickable { onSelectColor(swatchColor) }
+                            .semantics { contentDescription = "Highlight color preset" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected highlight color",
+                                tint = checkTint,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Far right: Rainbow color-wheel circle
+                RainbowColorWheelSwatch(
+                    size = 30.dp,
+                    onClick = onOpenCustomPicker,
+                    contentDescription = "Custom highlight color picker",
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -131,7 +133,7 @@ import com.example.zenonotes.data.local.RichTextSpan
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
-import com.example.zenonotes.ui.components.SwatchesSpectrumColorPicker
+import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.NotePaperTone
@@ -167,6 +169,8 @@ private enum class PendingPhotoPermissionAction {
 fun NoteEditorScreen(
     uiState: EditorUiState,
     pageViewMode: EditorPageViewMode,
+    recentCustomColors: List<Long> = emptyList(),
+    onAddRecentCustomColor: (Long) -> Unit = {},
     onTitleChange: (String) -> Unit,
     onContentChange: (String, List<RichTextSpan>?) -> Unit,
     onSpansChange: (List<RichTextSpan>) -> Unit,
@@ -213,6 +217,7 @@ fun NoteEditorScreen(
     var showAlignmentMenu by remember { mutableStateOf(false) }
     var showSketchPad by remember { mutableStateOf(false) }
     var activeToolbarColorPicker by remember { mutableStateOf<ToolbarColorTarget?>(null) }
+    var customColorModalTarget by remember { mutableStateOf<ToolbarColorTarget?>(null) }
     var fontSizeSp by remember(uiState.noteId) { mutableIntStateOf(16) }
     var textAlign by remember(uiState.noteId) { mutableStateOf(TextAlign.Start) }
     var typingStyle by remember(uiState.noteId) { mutableStateOf(RichTextStyle()) }
@@ -258,7 +263,10 @@ fun NoteEditorScreen(
         if (!keepInsert) showInsertMenu = false
         if (!keepFontSize) showFontSizeMenu = false
         if (!keepAlignment) showAlignmentMenu = false
-        if (!keepColorPicker) activeToolbarColorPicker = null
+        if (!keepColorPicker) {
+            activeToolbarColorPicker = null
+            customColorModalTarget = null
+        }
     }
 
     // Sync local editor state ONLY when a note loads or Undo/Redo updates content externally
@@ -491,6 +499,7 @@ fun NoteEditorScreen(
         showAlignmentMenu = false
         showSketchPad = false
         activeToolbarColorPicker = null
+        customColorModalTarget = null
         isFindBarOpen = false
         findQuery = ""
         activeMatchIndex = 0
@@ -905,10 +914,11 @@ fun NoteEditorScreen(
         }
     }
 
-    // Layered BackHandler: sketch pad -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> exit
+    // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> exit
     BackHandler {
         when {
             showSketchPad -> showSketchPad = false
+            customColorModalTarget != null -> customColorModalTarget = null
             showInsertMenu -> showInsertMenu = false
             showFontSizeMenu -> showFontSizeMenu = false
             showAlignmentMenu -> showAlignmentMenu = false
@@ -1572,7 +1582,7 @@ fun NoteEditorScreen(
                 .zIndex(33f),
         )
 
-        // Layer 4c: Reusable Swatches / Spectrum Color Picker for Editor text & highlight color
+        // Layer 4c: Compact Samsung Notes–style `Font color` / `Font background` quick popovers
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1602,19 +1612,106 @@ fun NoteEditorScreen(
                     .padding(start = 14.dp, end = 14.dp, bottom = 74.dp),
             ) {
                 val target = activeToolbarColorPicker
-                if (target != null) {
-                    val initialColor = when (target) {
-                        ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
-                        ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFE6C85C)
+                when (target) {
+                    ToolbarColorTarget.TEXT -> {
+                        CompactFontColorPopover(
+                            selectedColor = formatState.textColor,
+                            isDark = isDark,
+                            onSelectColor = { chosen ->
+                                val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
+                                applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
+                                    },
+                                    collapsedTransform = { it.copy(textColorArgb = argb) },
+                                )
+                            },
+                            onResetColor = {
+                                applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setTextColor(spans, s, e, len, null)
+                                    },
+                                    collapsedTransform = { it.copy(textColorArgb = null) },
+                                )
+                            },
+                            onOpenCustomPicker = {
+                                activeToolbarColorPicker = null
+                                customColorModalTarget = ToolbarColorTarget.TEXT
+                            },
+                            onDismiss = { activeToolbarColorPicker = null },
+                        )
                     }
-                    SwatchesSpectrumColorPicker(
-                        selectedColor = initialColor,
+                    ToolbarColorTarget.HIGHLIGHT -> {
+                        CompactFontBackgroundPopover(
+                            selectedColor = formatState.highlightColor,
+                            isDark = isDark,
+                            onSelectColor = { chosen ->
+                                val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
+                                applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, argb)
+                                    },
+                                    collapsedTransform = { it.copy(highlightColorArgb = argb) },
+                                )
+                            },
+                            onResetColor = {
+                                applyCharacterStyle(
+                                    selectionAction = { spans, s, e, len ->
+                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, null)
+                                    },
+                                    collapsedTransform = { it.copy(highlightColorArgb = null) },
+                                )
+                            },
+                            onOpenCustomPicker = {
+                                activeToolbarColorPicker = null
+                                customColorModalTarget = ToolbarColorTarget.HIGHLIGHT
+                            },
+                            onDismiss = { activeToolbarColorPicker = null },
+                        )
+                    }
+                    null -> Unit
+                }
+            }
+        }
+
+        // Layer 4d: Full centered Samsung Notes–style Swatches / Spectrum custom color picker modal
+        AnimatedVisibility(
+            visible = customColorModalTarget != null,
+            enter = fadeIn(ZenoMotion.glideTween(240)),
+            exit = fadeOut(ZenoMotion.glideExitTween(180)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(45f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.56f else 0.34f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { customColorModalTarget = null },
+                    )
+                    .statusBarsPadding()
+                    .imePadding()
+                    .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val modalTarget = customColorModalTarget
+                if (modalTarget != null) {
+                    val modalInitialColor = when (modalTarget) {
+                        ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
+                        ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFFFEE32)
+                    }
+                    SamsungStyleColorPickerModal(
+                        initialColor = modalInitialColor,
+                        recentColors = recentCustomColors,
                         isDark = isDark,
-                        title = if (target == ToolbarColorTarget.TEXT) "Text color" else "Highlight color",
-                        showResetOption = true,
-                        onColorSelected = { chosen ->
+                        onDismiss = { customColorModalTarget = null },
+                        onConfirm = { chosen ->
                             val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
-                            when (target) {
+                            when (modalTarget) {
                                 ToolbarColorTarget.TEXT -> applyCharacterStyle(
                                     selectionAction = { spans, s, e, len ->
                                         RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
@@ -1628,25 +1725,25 @@ fun NoteEditorScreen(
                                     collapsedTransform = { it.copy(highlightColorArgb = argb) },
                                 )
                             }
+                            onAddRecentCustomColor(argb)
+                            customColorModalTarget = null
                         },
-                        onResetColor = {
-                            when (target) {
-                                ToolbarColorTarget.TEXT -> applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setTextColor(spans, s, e, len, null)
-                                    },
-                                    collapsedTransform = { it.copy(textColorArgb = null) },
-                                )
-                                ToolbarColorTarget.HIGHLIGHT -> applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, null)
-                                    },
-                                    collapsedTransform = { it.copy(highlightColorArgb = null) },
-                                )
-                            }
-                            activeToolbarColorPicker = null
-                        },
-                        onDismiss = { activeToolbarColorPicker = null },
+                        modifier = Modifier
+                            .animateEnterExit(
+                                enter = scaleIn(
+                                    animationSpec = ZenoMotion.glideTween(260),
+                                    initialScale = 0.92f,
+                                ),
+                                exit = scaleOut(
+                                    animationSpec = ZenoMotion.glideExitTween(180),
+                                    targetScale = 0.94f,
+                                ),
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
                     )
                 }
             }

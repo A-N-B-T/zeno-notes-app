@@ -71,6 +71,7 @@ data class UserPreferences(
     val sortAscending: Boolean = false,
     val groupByDate: Boolean = false,
     val accentColorArgb: Long? = null,
+    val recentCustomColors: List<Long> = emptyList(),
     val pageViewMode: EditorPageViewMode = EditorPageViewMode.VERTICAL,
     val sortDirCreatedAsc: Boolean = false,
     val sortDirModifiedAsc: Boolean = false,
@@ -92,6 +93,7 @@ class UserPreferencesRepository(private val context: Context) {
         val SORT_ASCENDING = booleanPreferencesKey("sort_ascending")
         val GROUP_BY_DATE = booleanPreferencesKey("group_by_date")
         val ACCENT_COLOR_ARGB = longPreferencesKey("accent_color_argb")
+        val RECENT_CUSTOM_COLORS = stringPreferencesKey("recent_custom_colors")
         val PAGE_VIEW_MODE = stringPreferencesKey("page_view_mode")
         val SORT_DIR_CREATED_ASC = booleanPreferencesKey("sort_dir_created_asc")
         val SORT_DIR_MODIFIED_ASC = booleanPreferencesKey("sort_dir_modified_asc")
@@ -115,6 +117,11 @@ class UserPreferencesRepository(private val context: Context) {
             sortAscending = sortAscending,
             groupByDate = prefs[Keys.GROUP_BY_DATE] ?: false,
             accentColorArgb = prefs[Keys.ACCENT_COLOR_ARGB],
+            recentCustomColors = prefs[Keys.RECENT_CUSTOM_COLORS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.take(6)
+                ?: emptyList(),
             pageViewMode = EditorPageViewMode.fromKey(prefs[Keys.PAGE_VIEW_MODE]),
             sortDirCreatedAsc = prefs[Keys.SORT_DIR_CREATED_ASC]
                 ?: (if (sortMode == NoteSortMode.CREATED) sortAscending else false),
@@ -182,6 +189,18 @@ class UserPreferencesRepository(private val context: Context) {
             } else {
                 it[Keys.ACCENT_COLOR_ARGB] = argb
             }
+        }
+    }
+
+    suspend fun addRecentCustomColor(argb: Long) {
+        val normalized = argb and 0xFFFFFFFFL
+        context.zenoPreferencesDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_CUSTOM_COLORS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?: emptyList()
+            val updated = (listOf(normalized) + current.filterNot { it == normalized }).take(6)
+            prefs[Keys.RECENT_CUSTOM_COLORS] = updated.joinToString(",")
         }
     }
 
