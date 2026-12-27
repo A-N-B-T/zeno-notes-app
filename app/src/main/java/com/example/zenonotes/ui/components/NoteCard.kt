@@ -222,9 +222,9 @@ fun NoteCard(
         viewMode == NoteViewMode.GRID && hasChecklist -> 2
         viewMode == NoteViewMode.GRID -> 5
         hasChecklist && primaryVisual != null -> 2
-        hasChecklist -> 2
-        primaryVisual != null -> 3
-        else -> 6
+        hasChecklist -> 3
+        primaryVisual != null -> 4
+        else -> 9
     }
     val maxChecklistItems = when {
         viewMode == NoteViewMode.LIST && hasBody -> 1
@@ -233,13 +233,13 @@ fun NoteCard(
         viewMode == NoteViewMode.GRID -> 4
         primaryVisual != null && hasBody -> 2
         primaryVisual != null -> 3
-        hasBody -> 3
-        else -> 5
+        hasBody -> 4
+        else -> 6
     }
     val sizeModifier = when (viewMode) {
         NoteViewMode.GRID -> Modifier.height(180.dp)
         NoteViewMode.LIST -> Modifier.height(124.dp)
-        NoteViewMode.ADAPTIVE -> Modifier.heightIn(min = 88.dp, max = 280.dp)
+        NoteViewMode.ADAPTIVE -> Modifier.heightIn(min = 88.dp, max = 340.dp)
     }
     val verticalPadding = if (viewMode == NoteViewMode.LIST) 13.dp else 16.dp
     val titleBodyGap = if (viewMode == NoteViewMode.LIST) 4.dp else 6.dp
