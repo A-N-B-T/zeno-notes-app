@@ -1044,11 +1044,6 @@ fun NoteEditorScreen(
         onToggleChecklistItem(itemId)
     }
 
-    val wordCount = NoteFormatters.countWords(
-        title = uiState.title,
-        content = uiState.content,
-        checklistTexts = uiState.checklistItems.map { it.text },
-    )
     val editedLabel = NoteFormatters.formatRelativeTime(uiState.updatedAt)
 
     val cardShape = RoundedCornerShape(24.dp)
@@ -1274,7 +1269,6 @@ fun NoteEditorScreen(
                                     bodyTextFieldValue = bodyTextFieldValue,
                                     bodySpans = localSpans,
                                     editedLabel = editedLabel,
-                                    wordCount = wordCount,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
                                     matchHighlightBg = matchHighlightBg,
@@ -1327,7 +1321,6 @@ fun NoteEditorScreen(
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
                                     editedLabel = editedLabel,
-                                    wordCount = wordCount,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
                                     matchHighlightBg = matchHighlightBg,
@@ -1970,7 +1963,6 @@ private fun VerticalNotePageContent(
     bodyTextFieldValue: TextFieldValue,
     bodySpans: List<RichTextSpan>,
     editedLabel: String,
-    wordCount: Int,
     findQuery: String,
     activeMatch: FindMatch?,
     matchHighlightBg: Color,
@@ -2131,7 +2123,7 @@ private fun VerticalNotePageContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "$editedLabel  ·  ${NoteFormatters.formatVerboseWordCount(wordCount)}",
+                    text = editedLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = metaColor,
                 )
@@ -2286,7 +2278,6 @@ private fun HorizontalNotePagerContent(
     bodyText: String,
     bodySpans: List<RichTextSpan>,
     editedLabel: String,
-    wordCount: Int,
     findQuery: String,
     activeMatch: FindMatch?,
     matchHighlightBg: Color,
@@ -2440,7 +2431,7 @@ private fun HorizontalNotePagerContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "$editedLabel  ·  ${NoteFormatters.formatVerboseWordCount(wordCount)}",
+                            text = editedLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = metaColor,
                         )
