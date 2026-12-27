@@ -516,7 +516,7 @@ fun EditorBottomToolbar(
 /**
  * Custom U-turn Undo arrow icon (solid left arrowhead + smooth semicircular return stroke).
  */
-private val UndoArrowIcon: ImageVector by lazy {
+internal val UndoArrowIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "UndoArrow",
         defaultWidth = 24.dp,
@@ -555,7 +555,7 @@ private val UndoArrowIcon: ImageVector by lazy {
 /**
  * Custom U-turn Redo arrow icon (exact mirror of [UndoArrowIcon]).
  */
-private val RedoArrowIcon: ImageVector by lazy {
+internal val RedoArrowIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "RedoArrow",
         defaultWidth = 24.dp,
