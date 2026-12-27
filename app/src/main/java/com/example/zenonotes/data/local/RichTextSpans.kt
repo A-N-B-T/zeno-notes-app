@@ -9,6 +9,8 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
 import kotlinx.serialization.Serializable
@@ -22,18 +24,24 @@ data class RichTextStyle(
     val underline: Boolean = false,
     val textColorArgb: Long? = null,
     val highlightColorArgb: Long? = null,
+    val fontSizeSp: Int? = null,
 ) {
     val isDefault: Boolean
-        get() = !bold && !italic && !underline && textColorArgb == null && highlightColorArgb == null
+        get() = !bold && !italic && !underline && textColorArgb == null && highlightColorArgb == null && fontSizeSp == null
 
-    fun toSpanStyle(isDark: Boolean): SpanStyle {
+    fun toSpanStyle(isDark: Boolean, maxFontSizeSp: Int? = null): SpanStyle {
         val textColor = textColorArgb?.let { Color(it.toInt()) } ?: Color.Unspecified
         val highlightColor = highlightColorArgb?.let {
             Color(it.toInt()).copy(alpha = if (isDark) 0.36f else 0.34f)
         } ?: Color.Unspecified
+        val resolvedSize = fontSizeSp?.let { raw ->
+            val clamped = if (maxFontSizeSp != null) raw.coerceAtMost(maxFontSizeSp) else raw
+            clamped.sp
+        } ?: TextUnit.Unspecified
 
         return SpanStyle(
             color = textColor,
+            fontSize = resolvedSize,
             fontWeight = if (bold) FontWeight.Bold else null,
             fontStyle = if (italic) FontStyle.Italic else null,
             textDecoration = if (underline) TextDecoration.Underline else null,
@@ -51,6 +59,7 @@ data class RichTextSpan(
     val underline: Boolean = false,
     val textColorArgb: Long? = null,
     val highlightColorArgb: Long? = null,
+    val fontSizeSp: Int? = null,
 ) {
     fun toStyle(): RichTextStyle = RichTextStyle(
         bold = bold,
@@ -58,6 +67,7 @@ data class RichTextSpan(
         underline = underline,
         textColorArgb = textColorArgb,
         highlightColorArgb = highlightColorArgb,
+        fontSizeSp = fontSizeSp,
     )
 
     companion object {
@@ -69,6 +79,7 @@ data class RichTextSpan(
             underline = style.underline,
             textColorArgb = style.textColorArgb,
             highlightColorArgb = style.highlightColorArgb,
+            fontSizeSp = style.fontSizeSp,
         )
     }
 }
@@ -197,6 +208,9 @@ object RichTextSpanEngine {
         var highlightCovered = 0
         var candidateHighlight: Long? = null
         var highlightMixed = false
+        var fontSizeCovered = 0
+        var candidateFontSize: Int? = null
+        var fontSizeMixed = false
 
         for (span in spans) {
             val overlapStart = maxOf(start, span.start)
@@ -227,6 +241,16 @@ object RichTextSpanEngine {
                     highlightMixed = true
                 }
             }
+            if (span.fontSizeSp != null) {
+                if (candidateFontSize == null) {
+                    candidateFontSize = span.fontSizeSp
+                    fontSizeCovered += len
+                } else if (candidateFontSize == span.fontSizeSp) {
+                    fontSizeCovered += len
+                } else {
+                    fontSizeMixed = true
+                }
+            }
         }
 
         return RichTextStyle(
@@ -235,6 +259,7 @@ object RichTextSpanEngine {
             underline = underlineCovered == totalSelected,
             textColorArgb = if (!textColorMixed && textColorCovered == totalSelected) candidateTextColor else null,
             highlightColorArgb = if (!highlightMixed && highlightCovered == totalSelected) candidateHighlight else null,
+            fontSizeSp = if (!fontSizeMixed && fontSizeCovered == totalSelected) candidateFontSize else null,
         )
     }
 
@@ -323,6 +348,11 @@ object RichTextSpanEngine {
 
     fun setHighlightColor(spans: List<RichTextSpan>, start: Int, end: Int, textLength: Int, argb: Long?): List<RichTextSpan> {
         return applyStyleToRange(spans, start, end, textLength) { it.copy(highlightColorArgb = argb) }
+    }
+
+    fun setFontSize(spans: List<RichTextSpan>, start: Int, end: Int, textLength: Int, fontSizeSp: Int?): List<RichTextSpan> {
+        val resolved = if (fontSizeSp == 16) null else fontSizeSp
+        return applyStyleToRange(spans, start, end, textLength) { it.copy(fontSizeSp = resolved) }
     }
 
     /**
@@ -423,6 +453,7 @@ object RichTextSpanEngine {
         text: String,
         spans: List<RichTextSpan>,
         isDark: Boolean,
+        maxFontSizeSp: Int? = null,
     ): AnnotatedString {
         if (text.isEmpty() || spans.isEmpty()) return AnnotatedString(text)
         val builder = AnnotatedString.Builder(text)
@@ -430,7 +461,7 @@ object RichTextSpanEngine {
             val s = span.start.coerceIn(0, text.length)
             val e = span.end.coerceIn(0, text.length)
             if (s < e) {
-                builder.addStyle(span.toStyle().toSpanStyle(isDark), s, e)
+                builder.addStyle(span.toStyle().toSpanStyle(isDark, maxFontSizeSp), s, e)
             }
         }
         return builder.toAnnotatedString()

@@ -470,7 +470,7 @@ private fun NoteCardTextBlock(
                 androidx.compose.ui.text.AnnotatedString(trimmedText)
             } else {
                 val sliced = RichTextSpanEngine.sliceSpans(spans, startTrim, endTrim)
-                RichTextSpanEngine.toAnnotatedString(trimmedText, sliced, isDark = isDark)
+                RichTextSpanEngine.toAnnotatedString(trimmedText, sliced, isDark = isDark, maxFontSizeSp = 19)
             }
         }
         Text(

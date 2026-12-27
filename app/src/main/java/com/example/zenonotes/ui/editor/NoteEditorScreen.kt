@@ -306,7 +306,7 @@ fun NoteEditorScreen(
             isUnderline = activeRangeStyle.underline,
             isBulletListActive = activeListKind == ActiveListKind.BULLET,
             isNumberedListActive = activeListKind == ActiveListKind.NUMBERED,
-            fontSizeSp = fontSizeSp,
+            fontSizeSp = activeRangeStyle.fontSizeSp ?: fontSizeSp,
             textColor = activeRangeStyle.textColorArgb?.let { Color(it.toInt()) },
             highlightColor = activeRangeStyle.highlightColorArgb?.let { Color(it.toInt()) },
             textAlign = textAlign,
@@ -1411,10 +1411,17 @@ fun NoteEditorScreen(
         FontSizePickerPopoverOverlay(
             expanded = showFontSizeMenu,
             isDark = isDark,
-            selectedFontSizeSp = fontSizeSp,
+            selectedFontSizeSp = formatState.fontSizeSp,
             anchorCenterXPx = fontSizeAnchorCenterXPx,
             onSelectFontSize = { chosenSize ->
                 fontSizeSp = chosenSize
+                val normalized = if (chosenSize == 16) null else chosenSize
+                applyCharacterStyle(
+                    selectionAction = { spans, s, e, len ->
+                        RichTextSpanEngine.setFontSize(spans, s, e, len, normalized)
+                    },
+                    collapsedTransform = { it.copy(fontSizeSp = normalized) },
+                )
             },
             onDismiss = { showFontSizeMenu = false },
             modifier = Modifier
