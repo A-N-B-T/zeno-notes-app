@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +80,7 @@ class FirestoreSyncManager(
 
         // React to auth & autoSyncEnabled changes
         scope.launch {
+            var deferInitialStartupSync = true
             combine(
                 authUserFlow,
                 preferencesRepository.preferencesFlow,
@@ -91,6 +93,12 @@ class FirestoreSyncManager(
                         detachListenersAndObservers()
                         _syncState.update { it.copy(isSyncing = false, lastError = null) }
                         return@collectLatest
+                    }
+
+                    // Let the first Compose frame finish rendering before spinning up Firestore/GMS on startup
+                    if (deferInitialStartupSync) {
+                        deferInitialStartupSync = false
+                        delay(650L)
                     }
 
                     // If signed into a different account than last synced, reset synced-ID baseline

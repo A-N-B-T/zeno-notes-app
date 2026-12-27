@@ -18,9 +18,14 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 data class AuthUser(
@@ -56,9 +61,10 @@ sealed class GoogleSignInResult {
 class GoogleAuthManager(
     private val appContext: Context,
 ) {
-    private val firebaseAuth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
+    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val firebaseAuthDeferred = CompletableDeferred<FirebaseAuth?>()
 
-    private val _currentUser = MutableStateFlow(firebaseAuth?.currentUser?.toAuthUser())
+    private val _currentUser = MutableStateFlow<AuthUser?>(null)
     val currentUser: StateFlow<AuthUser?> = _currentUser.asStateFlow()
 
     private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
@@ -66,11 +72,17 @@ class GoogleAuthManager(
     }
 
     init {
-        firebaseAuth?.addAuthStateListener(authStateListener)
+        // Initialize FirebaseAuth off the main thread so cold startup renders Room notes immediately
+        initScope.launch {
+            val auth = runCatching { Firebase.auth }.getOrNull()
+            _currentUser.value = auth?.currentUser?.toAuthUser()
+            auth?.addAuthStateListener(authStateListener)
+            firebaseAuthDeferred.complete(auth)
+        }
     }
 
     suspend fun signInWithGoogle(activityContext: Context): GoogleSignInResult {
-        val auth = firebaseAuth
+        val auth = firebaseAuthDeferred.await()
             ?: return GoogleSignInResult.Error("Firebase Auth is unavailable.")
 
         val webClientId = resolveDefaultWebClientId(activityContext)
@@ -158,7 +170,8 @@ class GoogleAuthManager(
     }
 
     suspend fun signOut() {
-        runCatching { firebaseAuth?.signOut() }
+        val auth = firebaseAuthDeferred.await()
+        runCatching { auth?.signOut() }
         _currentUser.value = null
         runCatching {
             CredentialManager.create(appContext)

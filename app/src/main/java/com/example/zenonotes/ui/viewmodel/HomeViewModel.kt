@@ -10,13 +10,13 @@ import com.example.zenonotes.data.auth.GoogleSignInResult
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.data.preferences.NoteSortMode
-import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.data.preferences.UserPreferences
 import com.example.zenonotes.data.preferences.UserPreferencesRepository
 import com.example.zenonotes.data.repository.NoteRepository
 import com.example.zenonotes.data.sync.FirestoreSyncManager
 import com.example.zenonotes.data.sync.SyncUiState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -147,7 +148,7 @@ class HomeViewModel(
             syncState = syncState,
             isLoading = false,
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState(),
