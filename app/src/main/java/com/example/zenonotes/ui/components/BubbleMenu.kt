@@ -1433,6 +1433,25 @@ fun TrashOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    Surface(
+                                        onClick = {
+                                            pendingDeleteNoteId = null
+                                            onRestoreNote(note)
+                                        },
+                                        shape = CircleShape,
+                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                        contentColor = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.semantics { contentDescription = "Restore" },
+                                    ) {
+                                        Text(
+                                            text = "Restore",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        )
+                                    }
+
                                     // Pure alpha-preserving color lerp (same RGB at alpha=0) so the pill fills cleanly
                                     // from transparent -> solid coral red with zero muddy midpoint or horizontal shift.
                                     val deletePillBg by animateColorAsState(
@@ -1476,7 +1495,7 @@ fun TrashOverlay(
                                             contentDescription = if (isArmedForDelete) {
                                                 "Confirm delete"
                                             } else {
-                                                "Delete forever"
+                                                "Delete"
                                             }
                                         },
                                     ) {
@@ -1486,7 +1505,7 @@ fun TrashOverlay(
                                         ) {
                                             // Invisible width anchors lock pill width to 0.0px delta so Restore never shifts
                                             Text(
-                                                text = "Delete forever",
+                                                text = "Delete",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 maxLines = 1,
                                                 softWrap = false,
@@ -1505,32 +1524,13 @@ fun TrashOverlay(
                                             )
 
                                             Text(
-                                                text = if (isArmedForDelete) "Confirm delete" else "Delete forever",
+                                                text = if (isArmedForDelete) "Confirm delete" else "Delete",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = deletePillFg,
                                                 maxLines = 1,
                                                 softWrap = false,
                                             )
                                         }
-                                    }
-
-                                    Surface(
-                                        onClick = {
-                                            pendingDeleteNoteId = null
-                                            onRestoreNote(note)
-                                        },
-                                        shape = CircleShape,
-                                        color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
-                                        contentColor = colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.semantics { contentDescription = "Restore" },
-                                    ) {
-                                        Text(
-                                            text = "Restore",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                        )
                                     }
                                 }
                             }
