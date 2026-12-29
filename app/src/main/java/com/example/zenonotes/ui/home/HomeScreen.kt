@@ -82,6 +82,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -128,6 +129,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.zenonotes.R
 import com.example.zenonotes.data.auth.AuthUser
 import com.example.zenonotes.data.local.NoteEntity
@@ -384,6 +388,26 @@ fun HomeScreen(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Live periodic ticker so relative timestamps ("Just now", "Xm ago") stay fresh on Home
+    // and match identically between settled note cards and lifted drag-overlay cards.
+    var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            liveNowMillis = System.currentTimeMillis()
+        }
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                liveNowMillis = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showTrashOverlay by remember { mutableStateOf(false) }
@@ -1212,6 +1236,7 @@ fun HomeScreen(
                                         swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
+                                        nowMillis = liveNowMillis,
                                         onClick = {
                                             if (uiState.isSelectionMode) {
                                                 onToggleSelection(note.id)
@@ -1276,6 +1301,7 @@ fun HomeScreen(
                                                 swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                                 clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
                                                 restoreGeneration = uiState.restoreGeneration,
+                                                nowMillis = liveNowMillis,
                                                 onClick = {
                                                     if (uiState.isSelectionMode) {
                                                         onToggleSelection(note.id)
@@ -1335,6 +1361,7 @@ fun HomeScreen(
                                             swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
+                                            nowMillis = liveNowMillis,
                                             onClick = {
                                                 if (uiState.isSelectionMode) {
                                                     onToggleSelection(note.id)
@@ -1407,6 +1434,7 @@ fun HomeScreen(
                                         swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                         restoreGeneration = uiState.restoreGeneration,
+                                        nowMillis = liveNowMillis,
                                         onClick = {
                                             if (uiState.isSelectionMode) {
                                                 onToggleSelection(note.id)
@@ -1471,6 +1499,7 @@ fun HomeScreen(
                                                 swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                                 clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
                                                 restoreGeneration = uiState.restoreGeneration,
+                                                nowMillis = liveNowMillis,
                                                 onClick = {
                                                     if (uiState.isSelectionMode) {
                                                         onToggleSelection(note.id)
@@ -1530,6 +1559,7 @@ fun HomeScreen(
                                             swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
                                             restoreGeneration = uiState.restoreGeneration,
+                                            nowMillis = liveNowMillis,
                                             onClick = {
                                                 if (uiState.isSelectionMode) {
                                                     onToggleSelection(note.id)
@@ -1600,6 +1630,7 @@ fun HomeScreen(
                     isSelected = !isDragActive && liveNote.id in uiState.selectedNoteIds,
                     isDragging = overlayLifted,
                     clickEnabled = false,
+                    nowMillis = liveNowMillis,
                     onClick = {},
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1776,6 +1807,7 @@ fun HomeScreen(
         TrashOverlay(
             visible = showTrashOverlay,
             trashedNotes = uiState.trashedNotes,
+            nowMillis = liveNowMillis,
             onClose = { showTrashOverlay = false },
             onRestoreNote = onRestoreFromTrash,
             onPermanentlyDeleteNote = onPermanentlyDeleteFromTrash,
@@ -2348,6 +2380,7 @@ private fun SwipeToDeleteNoteCard(
     swipeEnabled: Boolean,
     clickEnabled: Boolean,
     restoreGeneration: Int,
+    nowMillis: Long,
     onClick: () -> Unit,
     onSwipeDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2604,6 +2637,7 @@ private fun SwipeToDeleteNoteCard(
             isSelected = isSelected,
             isDragging = isDragging,
             clickEnabled = clickEnabled && !isSwiping && !isDeleting,
+            nowMillis = nowMillis,
             onClick = onClick,
             modifier = Modifier.graphicsLayer {
                 val dx = offsetX.value

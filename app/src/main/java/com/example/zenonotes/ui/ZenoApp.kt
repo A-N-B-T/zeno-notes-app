@@ -58,6 +58,7 @@ import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -112,10 +113,12 @@ fun ZenoApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var isEditorVisible by rememberSaveable { mutableStateOf(false) }
+    var activeToastJob by remember { mutableStateOf<Job?>(null) }
 
     fun showMessage(message: String) {
-        scope.launch {
-            snackbarHostState.currentSnackbarData?.dismiss()
+        activeToastJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        activeToastJob = scope.launch {
             snackbarHostState.showSnackbar(
                 message = message,
                 duration = SnackbarDuration.Short,
@@ -125,11 +128,7 @@ fun ZenoApp(
 
     LaunchedEffect(homeViewModel) {
         homeViewModel.messages.collect { message ->
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Short,
-            )
+            showMessage(message)
         }
     }
 

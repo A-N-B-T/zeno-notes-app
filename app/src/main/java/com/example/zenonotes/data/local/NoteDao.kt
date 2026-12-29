@@ -51,8 +51,8 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 
-    @Query("UPDATE notes SET is_pinned = :pinned, updated_at = :updatedAt, sync_updated_at = :syncUpdatedAt WHERE id IN (:ids)")
-    suspend fun updatePinned(ids: List<String>, pinned: Boolean, updatedAt: Long, syncUpdatedAt: Long)
+    @Query("UPDATE notes SET is_pinned = :pinned, sync_updated_at = :syncUpdatedAt WHERE id IN (:ids)")
+    suspend fun updatePinned(ids: List<String>, pinned: Boolean, syncUpdatedAt: Long)
 
     @Transaction
     suspend fun applyRemoteSync(toUpsert: List<NoteEntity>, toHardDeleteIds: List<String>) {

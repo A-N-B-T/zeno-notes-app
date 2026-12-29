@@ -98,7 +98,7 @@ class NoteRepository(private val noteDaoLazy: Lazy<NoteDao>) {
     suspend fun setPinned(ids: List<String>, pinned: Boolean) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
-        noteDao.updatePinned(ids = ids, pinned = pinned, updatedAt = now, syncUpdatedAt = now)
+        noteDao.updatePinned(ids = ids, pinned = pinned, syncUpdatedAt = now)
         normalizeSortOrders(syncUpdatedAt = now)
     }
 

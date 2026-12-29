@@ -72,6 +72,16 @@ class NotesBackupAndFormatterTest {
         assertEquals("Just now", NoteFormatters.formatRelativeTime(now - 10_000L, now))
         assertEquals("14m ago", NoteFormatters.formatRelativeTime(now - 14 * 60_000L, now))
         assertEquals("3h ago", NoteFormatters.formatRelativeTime(now - 3 * 3_600_000L, now))
+
+        assertEquals("Deleted just now", NoteFormatters.formatDeletedRelativeTime(now - 10_000L, now))
+        assertEquals("Deleted 14m ago", NoteFormatters.formatDeletedRelativeTime(now - 14 * 60_000L, now))
+
+        val sentenceWithNextLine = "Stop near Ginkaku-ji.\nDay 2"
+        assertEquals(
+            "Stop near Ginkaku-ji",
+            sentenceWithNextLine.substring(0, NoteFormatters.trimTrailingPeriodBeforeEllipsis(sentenceWithNextLine, 22)),
+        )
+        assertEquals(-1, NoteFormatters.trimTrailingPeriodBeforeEllipsis("No trailing period", 18))
     }
 
     @Test

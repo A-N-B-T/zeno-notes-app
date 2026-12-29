@@ -10,6 +10,33 @@ object NoteFormatters {
 
     fun formatNoteCount(count: Int): String = if (count == 1) "1 note" else "$count notes"
 
+    fun formatDeletedRelativeTime(timestampMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
+        val relative = formatRelativeTime(timestampMillis, nowMillis)
+        val normalized = if (relative == "Just now") "just now" else relative
+        return "Deleted $normalized"
+    }
+
+    /**
+     * Returns the character index before trailing period(s) and whitespace when a preview is
+     * truncated right after a sentence-ending period, or -1 if no adjustment is needed.
+     */
+    fun trimTrailingPeriodBeforeEllipsis(text: CharSequence, visibleEnd: Int): Int {
+        var end = visibleEnd.coerceIn(0, text.length)
+        while (end > 0 && text[end - 1].isWhitespace()) {
+            end--
+        }
+        if (end > 0 && text[end - 1] == '.') {
+            while (end > 0 && text[end - 1] == '.') {
+                end--
+            }
+            while (end > 0 && text[end - 1].isWhitespace()) {
+                end--
+            }
+            return end
+        }
+        return -1
+    }
+
     fun formatRelativeTime(timestampMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
         val diff = nowMillis - timestampMillis
         if (diff < 60_000L && diff >= -60_000L) return "Just now"

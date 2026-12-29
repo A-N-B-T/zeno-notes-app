@@ -4,14 +4,27 @@ import androidx.compose.ui.text.TextRange
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
+import com.example.zenonotes.data.local.NoteDao
+import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.local.RichTextCodec
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
+import com.example.zenonotes.data.repository.NoteRepository
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NotePaginator
+import com.example.zenonotes.ui.viewmodel.EditorViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -353,5 +366,111 @@ class EditorFeaturesUnitTest {
             newSelection = TextRange(9),
         )
         assertNull(backspaceResult)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun undoGroupsByWordAndPauseAndRedoRestoresCaretAtEndOfRestoredText() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            var fakeNow = 1_700_000_000_000L
+            val initialUpdatedAt = fakeNow - 600_000L
+            val dao = FakeNoteDao(
+                NoteEntity(
+                    id = "n1",
+                    title = "Draft",
+                    content = "restore",
+                    updatedAt = initialUpdatedAt,
+                    createdAt = initialUpdatedAt,
+                ),
+            )
+            val vm = EditorViewModel(NoteRepository(dao), clock = { fakeNow })
+            vm.openNote("n1")
+            advanceUntilIdle()
+
+            // Type "d" -> "restored", undo -> "restore|", redo -> "restored|" (not "restore|d")
+            vm.onContentChange("restored", null, TextRange(8))
+            vm.onUndo()
+            assertEquals("restore", vm.uiState.value.content)
+            assertEquals(TextRange(7), vm.uiState.value.externalSelection)
+
+            vm.onRedo()
+            assertEquals("restored", vm.uiState.value.content)
+            assertEquals(TextRange(8), vm.uiState.value.externalSelection)
+
+            // Rapidly type " hello" then " world" -> grouped by word boundary
+            var text = "restored"
+            for (ch in " hello") {
+                fakeNow += 80L
+                text += ch
+                vm.onContentChange(text, null, TextRange(text.length))
+            }
+            for (ch in " world") {
+                fakeNow += 80L
+                text += ch
+                vm.onContentChange(text, null, TextRange(text.length))
+            }
+            assertEquals("restored hello world", vm.uiState.value.content)
+
+            // One Undo removes "world" as a single word group, leaving caret after "restored hello "
+            vm.onUndo()
+            assertEquals("restored hello ", vm.uiState.value.content)
+            assertEquals(TextRange(15), vm.uiState.value.externalSelection)
+
+            // Redo restores "world" with caret at end (20)
+            vm.onRedo()
+            assertEquals("restored hello world", vm.uiState.value.content)
+            assertEquals(TextRange(20), vm.uiState.value.externalSelection)
+
+            // Two Undos revert both word groups cleanly back to "restored" (no extra space-only step)
+            vm.onUndo()
+            vm.onUndo()
+            assertEquals("restored", vm.uiState.value.content)
+            assertEquals(TextRange(8), vm.uiState.value.externalSelection)
+            vm.onRedo()
+            vm.onRedo()
+            assertEquals("restored hello world", vm.uiState.value.content)
+            assertEquals(TextRange(20), vm.uiState.value.externalSelection)
+
+            // Pause > 1.2s starts a new undo group even without whitespace
+            fakeNow += EditorViewModel.UNDO_GROUP_PAUSE_MS + 300L
+            vm.onContentChange("restored hello world!", null, TextRange(21))
+            vm.onUndo()
+            assertEquals("restored hello world", vm.uiState.value.content)
+            assertEquals(TextRange(20), vm.uiState.value.externalSelection)
+
+            // Pinning preserves updatedAt
+            val beforePinUpdatedAt = vm.uiState.value.updatedAt
+            fakeNow += 120_000L
+            vm.onTogglePin()
+            assertTrue(vm.uiState.value.isPinned)
+            assertEquals(beforePinUpdatedAt, vm.uiState.value.updatedAt)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {
+        private val notes = LinkedHashMap<String, NoteEntity>().apply {
+            initial.forEach { put(it.id, it) }
+        }
+        private val flow = MutableStateFlow(notes.values.toList())
+
+        override fun observeAllNotes(): Flow<List<NoteEntity>> = flow
+        override fun observeAllNotesIncludingTrash(): Flow<List<NoteEntity>> = flow
+        override suspend fun getAllNotesOnce(): List<NoteEntity> = notes.values.filter { it.deletedAt == null }
+        override suspend fun getAllNotesIncludingTrashOnce(): List<NoteEntity> = notes.values.toList()
+        override suspend fun getNoteById(id: String): NoteEntity? = notes[id]?.takeIf { it.deletedAt == null }
+        override fun observeNoteById(id: String): Flow<NoteEntity?> = MutableStateFlow(notes[id])
+        override suspend fun getMinSortOrder(isPinned: Boolean): Int? = 0
+        override suspend fun upsertNote(note: NoteEntity) { notes[note.id] = note }
+        override suspend fun upsertNotes(notes: List<NoteEntity>) { notes.forEach { this.notes[it.id] = it } }
+        override suspend fun updateNoteSortOrder(id: String, sortOrder: Int, syncUpdatedAt: Long) {}
+        override suspend fun softDeleteByIds(ids: List<String>, deletedAt: Long, syncUpdatedAt: Long) {}
+        override suspend fun deleteByIds(ids: List<String>) { ids.forEach { notes.remove(it) } }
+        override suspend fun updatePinned(ids: List<String>, pinned: Boolean, syncUpdatedAt: Long) {
+            ids.forEach { id -> notes[id]?.let { notes[id] = it.copy(isPinned = pinned, syncUpdatedAt = syncUpdatedAt) } }
+        }
     }
 }

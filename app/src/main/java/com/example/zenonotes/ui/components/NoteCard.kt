@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -36,7 +37,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +55,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
+import coil3.size.Scale
 import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
@@ -85,6 +91,7 @@ fun NoteCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     clickEnabled: Boolean = true,
+    nowMillis: Long = System.currentTimeMillis(),
 ) {
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
@@ -110,7 +117,8 @@ fun NoteCard(
             val cacheKey = "note_bg_card_$uri"
             ImageRequest.Builder(context)
                 .data(model)
-                .size(520, 520)
+                .size(1080, 720)
+                .scale(Scale.FILL)
                 .precision(Precision.INEXACT)
                 .memoryCacheKey(cacheKey)
                 .placeholderMemoryCacheKey(cacheKey)
@@ -258,7 +266,9 @@ fun NoteCard(
         NoteViewMode.ADAPTIVE -> 12.dp
     }
 
-    val relativeTime = remember(note.updatedAt) { NoteFormatters.formatRelativeTime(note.updatedAt) }
+    val relativeTime = remember(note.updatedAt, nowMillis) {
+        NoteFormatters.formatRelativeTime(note.updatedAt, nowMillis)
+    }
 
     Surface(
         modifier = modifier
@@ -326,7 +336,8 @@ fun NoteCard(
                         model = backgroundRequest,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize(),
+                        alignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
                     )
                     val scrimBrush = remember(isDark) {
                         if (isDark) {
@@ -349,7 +360,7 @@ fun NoteCard(
                     }
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
+                            .fillMaxSize()
                             .background(scrimBrush),
                     )
                 }
@@ -562,12 +573,30 @@ private fun NoteCardTextBlock(
                 RichTextSpanEngine.toAnnotatedString(trimmedText, sliced, isDark = isDark, maxFontSizeSp = 19)
             }
         }
+        var adjustedPreview by remember(trimmedPreview, bodyMaxLines) {
+            mutableStateOf<AnnotatedString?>(null)
+        }
         Text(
-            text = trimmedPreview,
+            text = adjustedPreview ?: trimmedPreview,
             style = MaterialTheme.typography.bodyMedium,
             color = if (hasBackground) colorScheme.onSurface.copy(alpha = 0.86f) else colorScheme.onSurfaceVariant,
             maxLines = bodyMaxLines,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout ->
+                if (adjustedPreview == null && layout.hasVisualOverflow && layout.lineCount > 0) {
+                    val lastLine = layout.lineCount - 1
+                    val rawEnd = layout.getLineEnd(lastLine, visibleEnd = true)
+                    if (rawEnd < trimmedPreview.length) {
+                        val cutIndex = NoteFormatters.trimTrailingPeriodBeforeEllipsis(trimmedPreview, rawEnd)
+                        if (cutIndex >= 0) {
+                            adjustedPreview = buildAnnotatedString {
+                                append(trimmedPreview.subSequence(0, cutIndex))
+                                append("\u2026")
+                            }
+                        }
+                    }
+                }
+            },
         )
     }
 

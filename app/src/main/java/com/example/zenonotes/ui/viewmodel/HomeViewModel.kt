@@ -18,6 +18,7 @@ import com.example.zenonotes.data.sync.FirestoreSyncManager
 import com.example.zenonotes.data.sync.SyncUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +80,10 @@ class HomeViewModel(
     private val isSigningIn = MutableStateFlow(false)
     private var undoDismissJob: Job? = null
 
-    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _messages = MutableSharedFlow<String>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {

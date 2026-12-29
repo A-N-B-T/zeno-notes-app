@@ -1,5 +1,6 @@
 package com.example.zenonotes.ui.viewmodel
 
+import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -43,6 +44,7 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val externalContentVersion: Int = 0,
+    val externalSelection: TextRange? = null,
 ) {
     val isBlankNote: Boolean
         get() = title.isBlank() &&
@@ -57,10 +59,20 @@ private data class EditorSnapshot(
     val content: String,
     val spans: List<RichTextSpan>,
     val checklistItems: List<ChecklistItem>,
+    val contentSelection: TextRange = TextRange(content.length),
 )
+
+private enum class EditBurstKind {
+    NONE,
+    BODY_INSERT,
+    BODY_DELETE,
+    TITLE_INSERT,
+    TITLE_DELETE,
+}
 
 class EditorViewModel(
     private val noteRepository: NoteRepository,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(EditorUiState())
@@ -69,16 +81,23 @@ class EditorViewModel(
     private var autoSaveJob: Job? = null
     private val undoStack = ArrayDeque<EditorSnapshot>()
     private val redoStack = ArrayDeque<EditorSnapshot>()
+    private var currentContentSelection: TextRange = TextRange(0)
+    private var lastBurstKind: EditBurstKind = EditBurstKind.NONE
+    private var lastBurstCursor: Int = 0
+    private var lastEditTimestampMs: Long = 0L
 
     fun openNote(noteId: String?) {
         autoSaveJob?.cancel()
         undoStack.clear()
         redoStack.clear()
+        resetEditBurst()
+        currentContentSelection = TextRange(0)
         _uiState.value = EditorUiState(isLoaded = false)
 
         viewModelScope.launch {
             if (noteId == null) {
                 val draft = noteRepository.createEmptyDraft()
+                currentContentSelection = TextRange(0)
                 _uiState.value = EditorUiState(
                     noteId = draft.id,
                     title = "",
@@ -99,6 +118,7 @@ class EditorViewModel(
             } else {
                 val existing = noteRepository.getNoteById(noteId)
                 if (existing != null) {
+                    currentContentSelection = TextRange(existing.content.length)
                     _uiState.value = EditorUiState(
                         noteId = existing.id,
                         title = existing.title,
@@ -118,6 +138,7 @@ class EditorViewModel(
                     )
                 } else {
                     val draft = noteRepository.createEmptyDraft()
+                    currentContentSelection = TextRange(0)
                     _uiState.value = EditorUiState(
                         noteId = draft.id,
                         sortOrder = draft.sortOrder,
@@ -132,24 +153,88 @@ class EditorViewModel(
         }
     }
 
-    private fun pushUndoSnapshot(current: EditorUiState) {
+    private fun resetEditBurst() {
+        lastBurstKind = EditBurstKind.NONE
+        lastBurstCursor = 0
+        lastEditTimestampMs = 0L
+    }
+
+    private fun clampedSelection(selection: TextRange, textLength: Int): TextRange = TextRange(
+        start = selection.start.coerceIn(0, textLength),
+        end = selection.end.coerceIn(0, textLength),
+    )
+
+    private fun pushUndoSnapshot(
+        current: EditorUiState,
+        selectionOverride: TextRange? = null,
+    ) {
+        val sel = clampedSelection(selectionOverride ?: currentContentSelection, current.content.length)
         val snapshot = EditorSnapshot(
             title = current.title,
             content = current.content,
             spans = current.spans,
             checklistItems = current.checklistItems,
+            contentSelection = sel,
         )
         if (undoStack.lastOrNull() != snapshot) {
             undoStack.addLast(snapshot)
             if (undoStack.size > 50) undoStack.removeFirst()
         }
         redoStack.clear()
+        resetEditBurst()
     }
 
     fun onTitleChange(newTitle: String) {
-        val now = System.currentTimeMillis()
+        val now = clock()
         _uiState.update { current ->
-            if (current.title != newTitle) pushUndoSnapshot(current)
+            val oldTitle = current.title
+            if (oldTitle != newTitle) {
+                val withinPause = (now - lastEditTimestampMs) in 0L..UNDO_GROUP_PAUSE_MS
+                val delta = newTitle.length - oldTitle.length
+                if (delta in 1..4 && newTitle.startsWith(oldTitle)) {
+                    val inserted = newTitle.substring(oldTitle.length)
+                    val isSameBurst = lastBurstKind == EditBurstKind.TITLE_INSERT &&
+                        withinPause &&
+                        undoStack.isNotEmpty() &&
+                        lastBurstCursor == oldTitle.length &&
+                        !inserted.contains('\n')
+                    if (!isSameBurst) {
+                        pushUndoSnapshot(current)
+                    } else {
+                        redoStack.clear()
+                    }
+                    lastBurstKind = if (inserted.lastOrNull()?.isWhitespace() == true) {
+                        EditBurstKind.NONE
+                    } else {
+                        EditBurstKind.TITLE_INSERT
+                    }
+                    lastBurstCursor = newTitle.length
+                    lastEditTimestampMs = now
+                } else if (delta in -4..-1 && oldTitle.startsWith(newTitle)) {
+                    val deleted = oldTitle.substring(newTitle.length)
+                    val isSameBurst = lastBurstKind == EditBurstKind.TITLE_DELETE &&
+                        withinPause &&
+                        undoStack.isNotEmpty() &&
+                        lastBurstCursor == oldTitle.length &&
+                        !deleted.contains('\n')
+                    if (!isSameBurst) {
+                        pushUndoSnapshot(current)
+                    } else {
+                        redoStack.clear()
+                    }
+                    lastBurstKind = if (deleted.all { it.isWhitespace() }) {
+                        EditBurstKind.NONE
+                    } else {
+                        EditBurstKind.TITLE_DELETE
+                    }
+                    lastBurstCursor = newTitle.length
+                    lastEditTimestampMs = now
+                } else {
+                    pushUndoSnapshot(current)
+                    resetEditBurst()
+                    lastEditTimestampMs = now
+                }
+            }
             current.copy(
                 title = newTitle,
                 updatedAt = now,
@@ -161,16 +246,114 @@ class EditorViewModel(
         scheduleAutoSave()
     }
 
-    fun onContentChange(newContent: String, newSpans: List<RichTextSpan>? = null) {
-        val now = System.currentTimeMillis()
+    fun onContentChange(
+        newContent: String,
+        newSpans: List<RichTextSpan>? = null,
+        newSelection: TextRange = TextRange(newContent.length),
+    ) {
+        val now = clock()
         _uiState.update { current ->
+            val oldContent = current.content
             val resolvedSpans = RichTextSpanEngine.normalize(
                 spans = newSpans ?: current.spans,
                 textLength = newContent.length,
             )
-            if (current.content != newContent || current.spans != resolvedSpans) {
+            val clampedNewSel = clampedSelection(newSelection, newContent.length)
+            if (oldContent != newContent) {
+                val withinPause = (now - lastEditTimestampMs) in 0L..UNDO_GROUP_PAUSE_MS
+                val delta = newContent.length - oldContent.length
+                val handled = when {
+                    delta in 1..4 -> {
+                        val insertEnd = clampedNewSel.end.coerceIn(delta, newContent.length)
+                        val insertStart = insertEnd - delta
+                        val isPureInsert = oldContent.regionMatches(0, newContent, 0, insertStart) &&
+                            oldContent.regionMatches(
+                                insertStart,
+                                newContent,
+                                insertEnd,
+                                oldContent.length - insertStart,
+                            )
+                        if (isPureInsert) {
+                            val inserted = newContent.substring(insertStart, insertEnd)
+                            val startsWithWhitespace = inserted.first().isWhitespace()
+                            val endsWithWhitespace = inserted.last().isWhitespace()
+                            val allHorizontalSpace = inserted.all { it == ' ' || it == '\t' }
+                            val isContiguous = lastBurstKind == EditBurstKind.BODY_INSERT &&
+                                withinPause &&
+                                undoStack.isNotEmpty() &&
+                                lastBurstCursor == insertStart &&
+                                !inserted.contains('\n')
+
+                            val shouldCoalesce = isContiguous &&
+                                (allHorizontalSpace || !startsWithWhitespace)
+                            val wasInWordBurst = lastBurstKind == EditBurstKind.BODY_INSERT
+                            if (!shouldCoalesce) {
+                                pushUndoSnapshot(current, selectionOverride = TextRange(insertStart))
+                            } else {
+                                redoStack.clear()
+                            }
+                            lastBurstKind = when {
+                                inserted.contains('\n') -> EditBurstKind.NONE
+                                allHorizontalSpace && !wasInWordBurst -> EditBurstKind.BODY_INSERT
+                                endsWithWhitespace -> EditBurstKind.NONE
+                                else -> EditBurstKind.BODY_INSERT
+                            }
+                            lastBurstCursor = insertEnd
+                            lastEditTimestampMs = now
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    delta in -4..-1 -> {
+                        val removeCount = -delta
+                        val delStart = clampedNewSel.start.coerceIn(0, newContent.length)
+                        val delEnd = delStart + removeCount
+                        val isPureDelete = delEnd <= oldContent.length &&
+                            oldContent.regionMatches(0, newContent, 0, delStart) &&
+                            oldContent.regionMatches(
+                                delEnd,
+                                newContent,
+                                delStart,
+                                newContent.length - delStart,
+                            )
+                        if (isPureDelete) {
+                            val deleted = oldContent.substring(delStart, delEnd)
+                            val isContiguous = lastBurstKind == EditBurstKind.BODY_DELETE &&
+                                withinPause &&
+                                undoStack.isNotEmpty() &&
+                                (lastBurstCursor == delEnd || lastBurstCursor == delStart) &&
+                                !deleted.contains('\n')
+                            if (!isContiguous) {
+                                pushUndoSnapshot(current, selectionOverride = TextRange(delEnd))
+                            } else {
+                                redoStack.clear()
+                            }
+                            lastBurstKind = if (deleted.contains('\n') || deleted.all { it.isWhitespace() }) {
+                                EditBurstKind.NONE
+                            } else {
+                                EditBurstKind.BODY_DELETE
+                            }
+                            lastBurstCursor = delStart
+                            lastEditTimestampMs = now
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+                if (!handled) {
+                    pushUndoSnapshot(current)
+                    resetEditBurst()
+                    lastEditTimestampMs = now
+                }
+            } else if (current.spans != resolvedSpans) {
                 pushUndoSnapshot(current)
+                resetEditBurst()
+                lastEditTimestampMs = now
             }
+            currentContentSelection = clampedNewSel
             current.copy(
                 content = newContent,
                 spans = resolvedSpans,
@@ -184,11 +367,12 @@ class EditorViewModel(
     }
 
     fun onSpansChange(newSpans: List<RichTextSpan>) {
-        val now = System.currentTimeMillis()
+        val now = clock()
         _uiState.update { current ->
             val normalized = RichTextSpanEngine.normalize(newSpans, current.content.length)
             if (current.spans == normalized) return@update current
             pushUndoSnapshot(current)
+            resetEditBurst()
             current.copy(
                 spans = normalized,
                 updatedAt = now,
@@ -203,8 +387,20 @@ class EditorViewModel(
     fun onUndo() {
         val previous = undoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        redoStack.addLast(EditorSnapshot(current.title, current.content, current.spans, current.checklistItems))
-        val now = System.currentTimeMillis()
+        val currentSel = clampedSelection(currentContentSelection, current.content.length)
+        redoStack.addLast(
+            EditorSnapshot(
+                title = current.title,
+                content = current.content,
+                spans = current.spans,
+                checklistItems = current.checklistItems,
+                contentSelection = currentSel,
+            ),
+        )
+        resetEditBurst()
+        val restoredSel = clampedSelection(previous.contentSelection, previous.content.length)
+        currentContentSelection = restoredSel
+        val now = clock()
         _uiState.update {
             it.copy(
                 title = previous.title,
@@ -216,6 +412,7 @@ class EditorViewModel(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
+                externalSelection = restoredSel,
             )
         }
         scheduleAutoSave()
@@ -224,8 +421,20 @@ class EditorViewModel(
     fun onRedo() {
         val next = redoStack.removeLastOrNull() ?: return
         val current = _uiState.value
-        undoStack.addLast(EditorSnapshot(current.title, current.content, current.spans, current.checklistItems))
-        val now = System.currentTimeMillis()
+        val currentSel = clampedSelection(currentContentSelection, current.content.length)
+        undoStack.addLast(
+            EditorSnapshot(
+                title = current.title,
+                content = current.content,
+                spans = current.spans,
+                checklistItems = current.checklistItems,
+                contentSelection = currentSel,
+            ),
+        )
+        resetEditBurst()
+        val restoredSel = clampedSelection(next.contentSelection, next.content.length)
+        currentContentSelection = restoredSel
+        val now = clock()
         _uiState.update {
             it.copy(
                 title = next.title,
@@ -237,6 +446,7 @@ class EditorViewModel(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
+                externalSelection = restoredSel,
             )
         }
         scheduleAutoSave()
@@ -272,6 +482,7 @@ class EditorViewModel(
             pushUndoSnapshot(current)
             val createdItems = ChecklistOperations.fromBodyText(current.content)
             focusTargetId = createdItems.last().id
+            currentContentSelection = TextRange(0)
             current.copy(
                 content = "",
                 spans = emptyList(),
@@ -281,6 +492,7 @@ class EditorViewModel(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = current.externalContentVersion + 1,
+                externalSelection = TextRange(0),
             )
         }
         saveImmediately()
@@ -309,6 +521,8 @@ class EditorViewModel(
             } else {
                 RichTextSpanEngine.normalize(current.spans, mergedBody.length)
             }
+            val endSel = TextRange(mergedBody.length)
+            currentContentSelection = endSel
             current.copy(
                 content = mergedBody,
                 spans = nextSpans,
@@ -318,6 +532,7 @@ class EditorViewModel(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = current.externalContentVersion + 1,
+                externalSelection = endSel,
             )
         }
         saveImmediately()
@@ -443,8 +658,7 @@ class EditorViewModel(
     }
 
     fun onTogglePin() {
-        val now = System.currentTimeMillis()
-        _uiState.update { it.copy(isPinned = !it.isPinned, updatedAt = now) }
+        _uiState.update { it.copy(isPinned = !it.isPinned) }
         saveImmediately()
     }
 
@@ -548,7 +762,11 @@ class EditorViewModel(
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return EditorViewModel(noteRepository) as T
+            return EditorViewModel(noteRepository = noteRepository) as T
         }
+    }
+
+    companion object {
+        internal const val UNDO_GROUP_PAUSE_MS = 1_200L
     }
 }

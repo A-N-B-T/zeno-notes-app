@@ -1226,6 +1226,7 @@ fun TrashOverlay(
     onPermanentlyDeleteNote: (String) -> Unit,
     onEmptyTrash: () -> Unit,
     modifier: Modifier = Modifier,
+    nowMillis: Long = System.currentTimeMillis(),
 ) {
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
@@ -1460,16 +1461,33 @@ fun TrashOverlay(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         if (note.content.isNotBlank()) {
+                                            val rawPreview = note.content.trim()
+                                            var adjustedPreview by remember(rawPreview) { mutableStateOf<String?>(null) }
                                             Text(
-                                                text = note.content,
+                                                text = adjustedPreview ?: rawPreview,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = colorScheme.onSurfaceVariant,
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
+                                                onTextLayout = { layout ->
+                                                    if (adjustedPreview == null && layout.hasVisualOverflow && layout.lineCount > 0) {
+                                                        val lastLine = layout.lineCount - 1
+                                                        val rawEnd = layout.getLineEnd(lastLine, visibleEnd = true)
+                                                        if (rawEnd < rawPreview.length) {
+                                                            val cutIndex = NoteFormatters.trimTrailingPeriodBeforeEllipsis(rawPreview, rawEnd)
+                                                            if (cutIndex >= 0) {
+                                                                adjustedPreview = rawPreview.substring(0, cutIndex) + "\u2026"
+                                                            }
+                                                        }
+                                                    }
+                                                },
                                             )
                                         }
                                         Text(
-                                            text = "Deleted ${NoteFormatters.formatRelativeTime(note.deletedAt ?: note.updatedAt)}",
+                                            text = NoteFormatters.formatDeletedRelativeTime(
+                                                timestampMillis = note.deletedAt ?: note.updatedAt,
+                                                nowMillis = nowMillis,
+                                            ),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = colorScheme.outline,
                                         )

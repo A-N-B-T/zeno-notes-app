@@ -163,11 +163,6 @@ private enum class ToolbarColorTarget {
     HIGHLIGHT,
 }
 
-private enum class PendingPhotoPermissionAction {
-    BACKGROUND,
-    INLINE_IMAGE,
-}
-
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
@@ -175,7 +170,7 @@ fun NoteEditorScreen(
     recentCustomColors: List<Long> = emptyList(),
     onAddRecentCustomColor: (Long) -> Unit = {},
     onTitleChange: (String) -> Unit,
-    onContentChange: (String, List<RichTextSpan>?) -> Unit,
+    onContentChange: (String, List<RichTextSpan>?, TextRange) -> Unit,
     onSpansChange: (List<RichTextSpan>) -> Unit,
     onAddChecklistItem: (text: String, afterItemId: String?) -> String,
     onEnableChecklistFromBody: () -> String,
@@ -234,7 +229,8 @@ fun NoteEditorScreen(
         mutableStateOf(TextRange(uiState.content.length))
     }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var pendingPhotoAction by remember { mutableStateOf<PendingPhotoPermissionAction?>(null) }
+    var savedSelectionBeforeColorModal by remember(uiState.noteId) { mutableStateOf<TextRange?>(null) }
+    var restoreBodyFocusAfterColorModal by remember(uiState.noteId) { mutableStateOf(false) }
     var rootLeftPx by remember { mutableFloatStateOf(0f) }
     var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
     var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
@@ -256,6 +252,36 @@ fun NoteEditorScreen(
         checklistFocusRequestNonce++
     }
 
+    fun openCustomColorModal(target: ToolbarColorTarget) {
+        savedSelectionBeforeColorModal = globalBodySelection
+        restoreBodyFocusAfterColorModal = isBodyFocused
+        activeToolbarColorPicker = null
+        // Clear focus so Compose dismisses the floating cursor teardrop popup before showing the modal
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        customColorModalTarget = target
+    }
+
+    fun closeCustomColorModal() {
+        val savedSelection = savedSelectionBeforeColorModal
+        val shouldRestoreFocus = restoreBodyFocusAfterColorModal
+        savedSelectionBeforeColorModal = null
+        restoreBodyFocusAfterColorModal = false
+        customColorModalTarget = null
+        if (savedSelection != null) {
+            val textLen = bodyTextFieldValue.text.length
+            val restored = TextRange(
+                savedSelection.start.coerceIn(0, textLen),
+                savedSelection.end.coerceIn(0, textLen),
+            )
+            bodyTextFieldValue = bodyTextFieldValue.copy(selection = restored)
+            globalBodySelection = restored
+        }
+        if (shouldRestoreFocus) {
+            requestBodyFocus()
+        }
+    }
+
     fun closeAllToolbarPopovers(
         keepInsert: Boolean = false,
         keepFontSize: Boolean = false,
@@ -268,7 +294,9 @@ fun NoteEditorScreen(
         if (!keepAlignment) showAlignmentMenu = false
         if (!keepColorPicker) {
             activeToolbarColorPicker = null
-            customColorModalTarget = null
+            if (customColorModalTarget != null) {
+                closeCustomColorModal()
+            }
         }
     }
 
@@ -279,10 +307,15 @@ fun NoteEditorScreen(
             val targetSel = if (uiState.externalContentVersion == 0) {
                 TextRange(text.length)
             } else {
-                TextRange(
-                    bodyTextFieldValue.selection.start.coerceIn(0, text.length),
-                    bodyTextFieldValue.selection.end.coerceIn(0, text.length),
-                )
+                val desired = uiState.externalSelection
+                if (desired != null) {
+                    TextRange(
+                        desired.start.coerceIn(0, text.length),
+                        desired.end.coerceIn(0, text.length),
+                    )
+                } else {
+                    TextRange(text.length)
+                }
             }
             bodyTextFieldValue = TextFieldValue(text, targetSel)
             localSpans = uiState.spans
@@ -337,8 +370,9 @@ fun NoteEditorScreen(
     fun applyCharacterStyle(
         selectionAction: (spans: List<RichTextSpan>, start: Int, end: Int, len: Int) -> List<RichTextSpan>,
         collapsedTransform: (RichTextStyle) -> RichTextStyle,
+        selectionOverride: TextRange? = null,
     ) {
-        val sel = globalBodySelection
+        val sel = selectionOverride ?: globalBodySelection
         val textLen = bodyTextFieldValue.text.length
         val start = minOf(sel.start, sel.end).coerceIn(0, textLen)
         val end = maxOf(sel.start, sel.end).coerceIn(0, textLen)
@@ -385,7 +419,7 @@ fun NoteEditorScreen(
                 typingStyle = editTypingStyle,
             )
             localSpans = nextSpans
-            onContentChange(resolved.text, nextSpans)
+            onContentChange(resolved.text, nextSpans, resolved.selection)
             if (resolved.text.length < previous.text.length) {
                 typingStyle = RichTextSpanEngine.resolveStyleAt(
                     spans = nextSpans,
@@ -452,7 +486,7 @@ fun NoteEditorScreen(
             bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
             localSpans = nextSpans
             globalBodySelection = nextGlobalSel
-            onContentChange(updatedFull, nextSpans)
+            onContentChange(updatedFull, nextSpans, nextGlobalSel)
             if (updatedFull.length < currentFullText.length) {
                 typingStyle = RichTextSpanEngine.resolveStyleAt(
                     spans = nextSpans,
@@ -634,63 +668,10 @@ fun NoteEditorScreen(
         }
     }
 
-    fun hasPhotoMediaPermission(): Boolean {
-        return when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-            }
-            else -> {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-            }
-        }
-    }
-
-    fun requiredPhotoPermissions(): Array<String> = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-        )
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
-            Manifest.permission.READ_MEDIA_IMAGES,
-        )
-        else -> arrayOf(
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-        )
-    }
-
     fun requiredAudioPermission(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
         Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-
-    val photoPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        val action = pendingPhotoAction
-        pendingPhotoAction = null
-        val granted = results.values.any { it } || hasPhotoMediaPermission()
-        if (!granted) {
-            showEditorToast("Photos permission is required")
-            return@rememberLauncherForActivityResult
-        }
-        when (action) {
-            PendingPhotoPermissionAction.BACKGROUND -> {
-                imagePickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
-            }
-            PendingPhotoPermissionAction.INLINE_IMAGE -> {
-                inlineImagePickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                )
-            }
-            null -> Unit
-        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
@@ -713,24 +694,16 @@ fun NoteEditorScreen(
         }
     }
 
-    fun requestPhotoAction(action: PendingPhotoPermissionAction) {
-        if (hasPhotoMediaPermission()) {
-            when (action) {
-                PendingPhotoPermissionAction.BACKGROUND -> {
-                    imagePickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                }
-                PendingPhotoPermissionAction.INLINE_IMAGE -> {
-                    inlineImagePickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                    )
-                }
-            }
-        } else {
-            pendingPhotoAction = action
-            photoPermissionLauncher.launch(requiredPhotoPermissions())
-        }
+    fun launchBackgroundPhotoPicker() {
+        imagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+
+    fun launchInlinePhotoPicker() {
+        inlineImagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
     }
 
     fun requestCameraAction() {
@@ -781,7 +754,7 @@ fun NoteEditorScreen(
         bodyTextFieldValue = TextFieldValue(updatedText, safeSelection)
         localSpans = nextSpans
         globalBodySelection = safeSelection
-        onContentChange(updatedText, nextSpans)
+        onContentChange(updatedText, nextSpans, safeSelection)
     }
 
     fun applyProgrammaticBodyEdit(updatedText: String, newCursor: Int) {
@@ -921,7 +894,7 @@ fun NoteEditorScreen(
     BackHandler {
         when {
             showSketchPad -> showSketchPad = false
-            customColorModalTarget != null -> customColorModalTarget = null
+            customColorModalTarget != null -> closeCustomColorModal()
             showInsertMenu -> showInsertMenu = false
             showFontSizeMenu -> showFontSizeMenu = false
             showAlignmentMenu -> showAlignmentMenu = false
@@ -1509,7 +1482,7 @@ fun NoteEditorScreen(
                 }
             },
             onChangeBackground = {
-                requestPhotoAction(PendingPhotoPermissionAction.BACKGROUND)
+                launchBackgroundPhotoPicker()
             },
             onRemoveBackground = {
                 val previous = uiState.backgroundUri
@@ -1532,7 +1505,7 @@ fun NoteEditorScreen(
             isDark = isDark,
             onDismiss = { showInsertMenu = false },
             onAddImage = {
-                requestPhotoAction(PendingPhotoPermissionAction.INLINE_IMAGE)
+                launchInlinePhotoPicker()
             },
             onOpenDrawing = {
                 focusManager.clearFocus()
@@ -1642,8 +1615,7 @@ fun NoteEditorScreen(
                                 )
                             },
                             onOpenCustomPicker = {
-                                activeToolbarColorPicker = null
-                                customColorModalTarget = ToolbarColorTarget.TEXT
+                                openCustomColorModal(ToolbarColorTarget.TEXT)
                             },
                             onDismiss = { activeToolbarColorPicker = null },
                         )
@@ -1670,8 +1642,7 @@ fun NoteEditorScreen(
                                 )
                             },
                             onOpenCustomPicker = {
-                                activeToolbarColorPicker = null
-                                customColorModalTarget = ToolbarColorTarget.HIGHLIGHT
+                                openCustomColorModal(ToolbarColorTarget.HIGHLIGHT)
                             },
                             onDismiss = { activeToolbarColorPicker = null },
                         )
@@ -1697,7 +1668,7 @@ fun NoteEditorScreen(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { customColorModalTarget = null },
+                        onClick = { closeCustomColorModal() },
                     )
                     .statusBarsPadding()
                     .imePadding()
@@ -1715,25 +1686,28 @@ fun NoteEditorScreen(
                         initialColor = modalInitialColor,
                         recentColors = recentCustomColors,
                         isDark = isDark,
-                        onDismiss = { customColorModalTarget = null },
+                        onDismiss = { closeCustomColorModal() },
                         onConfirm = { chosen ->
                             val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
+                            val targetSelection = savedSelectionBeforeColorModal ?: globalBodySelection
                             when (modalTarget) {
                                 ToolbarColorTarget.TEXT -> applyCharacterStyle(
                                     selectionAction = { spans, s, e, len ->
                                         RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
                                     },
                                     collapsedTransform = { it.copy(textColorArgb = argb) },
+                                    selectionOverride = targetSelection,
                                 )
                                 ToolbarColorTarget.HIGHLIGHT -> applyCharacterStyle(
                                     selectionAction = { spans, s, e, len ->
                                         RichTextSpanEngine.setHighlightColor(spans, s, e, len, argb)
                                     },
                                     collapsedTransform = { it.copy(highlightColorArgb = argb) },
+                                    selectionOverride = targetSelection,
                                 )
                             }
                             onAddRecentCustomColor(argb)
-                            customColorModalTarget = null
+                            closeCustomColorModal()
                         },
                         modifier = Modifier
                             .animateEnterExit(
@@ -2513,6 +2487,20 @@ private fun HorizontalNotePagerContent(
             var lastPageAutoScrollImeLiftPx by remember { mutableIntStateOf(imeLiftPx) }
             var pageFieldValue by remember(uiState.noteId, pageIndex) {
                 mutableStateOf(TextFieldValue(page.text, TextRange(page.text.length)))
+            }
+            LaunchedEffect(uiState.externalContentVersion, uiState.externalSelection, page.text, page.startIndex, page.endIndex) {
+                if (uiState.externalContentVersion > 0) {
+                    val desired = uiState.externalSelection
+                    val localSel = if (desired != null && desired.start in page.startIndex..page.endIndex && desired.end in page.startIndex..page.endIndex) {
+                        TextRange(
+                            (desired.start - page.startIndex).coerceIn(0, page.text.length),
+                            (desired.end - page.startIndex).coerceIn(0, page.text.length),
+                        )
+                    } else {
+                        TextRange(page.text.length)
+                    }
+                    pageFieldValue = TextFieldValue(page.text, localSel)
+                }
             }
             if (pageFieldValue.text != page.text) {
                 val clampedStart = pageFieldValue.selection.start.coerceIn(0, page.text.length)
