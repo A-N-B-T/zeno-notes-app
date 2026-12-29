@@ -64,12 +64,9 @@ class NotesBackupAndFormatterTest {
     }
 
     @Test
-    fun wordCountAndRelativeTimeFormatCorrectly() {
-        assertEquals(0, NoteFormatters.countWords("   ", "\n"))
-        assertEquals(5, NoteFormatters.countWords("Hello world", "one two\nthree"))
-        assertEquals("5w", NoteFormatters.formatCompactWordCount(5))
-        assertEquals("1 word", NoteFormatters.formatVerboseWordCount(1))
-        assertEquals("5 words", NoteFormatters.formatVerboseWordCount(5))
+    fun noteCountAndRelativeTimeFormatCorrectly() {
+        assertEquals("1 note", NoteFormatters.formatNoteCount(1))
+        assertEquals("5 notes", NoteFormatters.formatNoteCount(5))
 
         val now = 1_700_000_000_000L
         assertEquals("Just now", NoteFormatters.formatRelativeTime(now - 10_000L, now))

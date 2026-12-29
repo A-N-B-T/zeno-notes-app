@@ -8,17 +8,6 @@ import kotlin.math.abs
 
 object NoteFormatters {
 
-    fun countWords(title: String, content: String, checklistTexts: List<String> = emptyList()): Int {
-        val extra = if (checklistTexts.isEmpty()) "" else checklistTexts.joinToString(" ")
-        val combined = "$title $content $extra".trim()
-        if (combined.isEmpty()) return 0
-        return combined.split(Regex("\\s+")).count { it.isNotEmpty() }
-    }
-
-    fun formatCompactWordCount(count: Int): String = "${count}w"
-
-    fun formatVerboseWordCount(count: Int): String = if (count == 1) "1 word" else "$count words"
-
     fun formatNoteCount(count: Int): String = if (count == 1) "1 note" else "$count notes"
 
     fun formatRelativeTime(timestampMillis: Long, nowMillis: Long = System.currentTimeMillis()): String {
