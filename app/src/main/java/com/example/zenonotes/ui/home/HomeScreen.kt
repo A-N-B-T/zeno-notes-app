@@ -25,7 +25,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1637,61 +1636,43 @@ fun HomeScreen(
             }
         }
 
-        // Solid theme-matched top header + clean bottom edge fade scrim so scrolled cards
-        // never bleed visually behind the header text, layout toggle, or overflow menu.
-        Column(
+        // Translucent top fading background + floating header
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .zIndex(10f),
+                .background(ScrollEdgeFade.topBrush(colorScheme.surface))
+                .statusBarsPadding()
+                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colorScheme.surface)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
+            AnimatedContent(
+                targetState = uiState.isSelectionMode,
+                transitionSpec = {
+                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
+                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
+                },
+                label = "topBarTransition",
+            ) { selectionMode ->
+                if (selectionMode) {
+                    val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
+                        uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
+                    SelectionTopBar(
+                        selectedCount = uiState.selectedNoteIds.size,
+                        allSelected = allSelected,
+                        onSelectAll = onSelectAll,
+                        onCancel = onClearSelection,
                     )
-                    .statusBarsPadding()
-                    .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-            ) {
-                AnimatedContent(
-                    targetState = uiState.isSelectionMode,
-                    transitionSpec = {
-                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
-                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
-                    },
-                    label = "topBarTransition",
-                ) { selectionMode ->
-                    if (selectionMode) {
-                        val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
-                            uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
-                        SelectionTopBar(
-                            selectedCount = uiState.selectedNoteIds.size,
-                            allSelected = allSelected,
-                            onSelectAll = onSelectAll,
-                            onCancel = onClearSelection,
-                        )
-                    } else {
-                        HomeTopBar(
-                            noteCount = uiState.totalNoteCount,
-                            viewMode = uiState.preferences.viewMode,
-                            authUser = uiState.authUser,
-                            isAuthReady = uiState.isAuthReady,
-                            onCycleViewMode = onCycleViewMode,
-                            onOpenMenu = { menuExpanded = !menuExpanded },
-                        )
-                    }
+                } else {
+                    HomeTopBar(
+                        noteCount = uiState.totalNoteCount,
+                        viewMode = uiState.preferences.viewMode,
+                        authUser = uiState.authUser,
+                        isAuthReady = uiState.isAuthReady,
+                        onCycleViewMode = onCycleViewMode,
+                        onOpenMenu = { menuExpanded = !menuExpanded },
+                    )
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(24.dp)
-                    .background(ScrollEdgeFade.topHeaderScrimBrush(colorScheme.surface)),
-            )
         }
 
         // Translucent bottom fading background + floating bottom dock (GPU-glided with IME)

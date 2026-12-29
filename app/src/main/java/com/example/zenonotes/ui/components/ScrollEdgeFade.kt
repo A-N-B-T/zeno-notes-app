@@ -21,22 +21,6 @@ object ScrollEdgeFade {
             ),
         )
 
-    /**
-     * Bottom-edge fade strip placed immediately beneath the solid theme-matched top header.
-     * Starts at 100% opaque [backgroundColor] for a seamless join with the solid header bar
-     * and dissolves cleanly into transparent so scrolled cards never bleed behind header text.
-     */
-    fun topHeaderScrimBrush(backgroundColor: Color): Brush =
-        Brush.verticalGradient(
-            colorStops = arrayOf(
-                0.00f to backgroundColor.copy(alpha = 1.00f),
-                0.30f to backgroundColor.copy(alpha = 0.78f),
-                0.64f to backgroundColor.copy(alpha = 0.34f),
-                0.88f to backgroundColor.copy(alpha = 0.08f),
-                1.00f to backgroundColor.copy(alpha = 0.00f),
-            ),
-        )
-
     fun bottomBrush(backgroundColor: Color): Brush =
         Brush.verticalGradient(
             colorStops = arrayOf(
