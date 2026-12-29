@@ -60,6 +60,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -102,6 +104,7 @@ fun NoteChecklistSection(
     onRowFocused: (String) -> Unit,
     onRowBlurred: (String) -> Unit,
     onPendingFocusConsumed: (String) -> Unit,
+    onFocusedRowBoundsInRoot: ((Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
@@ -137,6 +140,7 @@ fun NoteChecklistSection(
                         onFocused = { onRowFocused(item.id) },
                         onBlurred = { onRowBlurred(item.id) },
                         onFocusRequestHandled = { onPendingFocusConsumed(item.id) },
+                        onFocusedBoundsInRoot = onFocusedRowBoundsInRoot,
                     )
                 }
             }
@@ -258,6 +262,7 @@ fun NoteChecklistSection(
                                     onFocused = { onRowFocused(item.id) },
                                     onBlurred = { onRowBlurred(item.id) },
                                     onFocusRequestHandled = { onPendingFocusConsumed(item.id) },
+                                    onFocusedBoundsInRoot = onFocusedRowBoundsInRoot,
                                 )
                             }
                         }
@@ -284,11 +289,13 @@ private fun InteractiveChecklistRow(
     onFocused: () -> Unit,
     onBlurred: () -> Unit,
     onFocusRequestHandled: () -> Unit,
+    onFocusedBoundsInRoot: ((Float, Float) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusRequester = remember(item.id) { FocusRequester() }
     var localFocused by remember(item.id) { mutableStateOf(false) }
+    var lastRowBoundsInRoot by remember(item.id) { mutableStateOf<Pair<Float, Float>?>(null) }
 
     var fieldValue by remember(item.id) {
         mutableStateOf(TextFieldValue(item.text, TextRange(item.text.length)))
@@ -352,6 +359,14 @@ private fun InteractiveChecklistRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                val top = coords.positionInRoot().y
+                val bounds = top to (top + coords.size.height)
+                lastRowBoundsInRoot = bounds
+                if (isFocused || localFocused) {
+                    onFocusedBoundsInRoot?.invoke(bounds.first, bounds.second)
+                }
+            }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -458,6 +473,9 @@ private fun InteractiveChecklistRow(
                                     fieldValue = TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
                                 } else {
                                     fieldValue = TextFieldValue(item.text, TextRange(item.text.length))
+                                }
+                                lastRowBoundsInRoot?.let { (top, bottom) ->
+                                    onFocusedBoundsInRoot?.invoke(top, bottom)
                                 }
                                 onFocused()
                             } else {

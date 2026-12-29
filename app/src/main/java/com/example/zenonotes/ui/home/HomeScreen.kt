@@ -25,6 +25,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,8 +61,11 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -88,6 +92,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,6 +149,7 @@ import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import java.util.Calendar
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -383,15 +389,41 @@ fun HomeScreen(
     var showTrashOverlay by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    // Synchronous local TextFieldState for Home Search so async ViewModel filtering never
+    // overwrites active IME composition or drops/transposes fast keystrokes.
+    val searchTextFieldState = rememberTextFieldState(initialText = uiState.searchQuery)
+    val localSearchQuery = searchTextFieldState.text.toString()
+
+    LaunchedEffect(searchTextFieldState) {
+        snapshotFlow { searchTextFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { query ->
+                onSearchQueryChange(query)
+            }
+    }
+
+    fun clearSearch(dismissKeyboard: Boolean) {
+        searchTextFieldState.clearText()
+        onClearSearch()
+        if (dismissKeyboard) {
+            focusManager.clearFocus()
+        }
+    }
+
     // Layered BackHandler: close trash -> close menu -> clear selection -> clear search
-    BackHandler(enabled = showTrashOverlay || menuExpanded || uiState.isSelectionMode || uiState.searchQuery.isNotEmpty()) {
+    BackHandler(
+        enabled = showTrashOverlay ||
+            menuExpanded ||
+            uiState.isSelectionMode ||
+            localSearchQuery.isNotEmpty() ||
+            uiState.searchQuery.isNotEmpty(),
+    ) {
         when {
             showTrashOverlay -> showTrashOverlay = false
             menuExpanded -> menuExpanded = false
             uiState.isSelectionMode -> onClearSelection()
-            uiState.searchQuery.isNotEmpty() -> {
-                onClearSearch()
-                focusManager.clearFocus()
+            localSearchQuery.isNotEmpty() || uiState.searchQuery.isNotEmpty() -> {
+                clearSearch(dismissKeyboard = true)
             }
         }
     }
@@ -483,7 +515,7 @@ fun HomeScreen(
     val latestPinned by rememberUpdatedState(displayedPinned)
     val latestRegular by rememberUpdatedState(displayedRegular)
     val latestSelectionMode by rememberUpdatedState(uiState.isSelectionMode)
-    val latestSearchQuery by rememberUpdatedState(uiState.searchQuery)
+    val latestSearchQuery by rememberUpdatedState(localSearchQuery.ifEmpty { uiState.searchQuery })
     val latestSortMode by rememberUpdatedState(uiState.preferences.sortMode)
     val latestIsStaggered by rememberUpdatedState(isStaggeredMode)
     val latestViewMode by rememberUpdatedState(viewMode)
@@ -591,8 +623,46 @@ fun HomeScreen(
 
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
+
+    // Reset all layout scroll states to (0, 0) whenever search filtering changes or clears so
+    // LazyGrid key-anchoring never jams the Pinned header or first note underneath the top bar.
+    var lastHandledSearchQuery by remember { mutableStateOf(uiState.searchQuery) }
+    LaunchedEffect(
+        uiState.searchQuery,
+        displayedPinned.size,
+        displayedRegular.size,
+    ) {
+        val emittedQuery = uiState.searchQuery
+        if (emittedQuery != lastHandledSearchQuery) {
+            if (emittedQuery.isEmpty() && displayedPinned.isEmpty() && displayedRegular.isEmpty()) {
+                return@LaunchedEffect
+            }
+            lastHandledSearchQuery = emittedQuery
+            staggeredGridState.scrollToItem(0, 0)
+            uniformGridState.scrollToItem(0, 0)
+            listGridState.scrollToItem(0, 0)
+            withFrameNanos { }
+            staggeredGridState.scrollToItem(0, 0)
+            uniformGridState.scrollToItem(0, 0)
+            listGridState.scrollToItem(0, 0)
+        }
+    }
+
+    // Also guarantee clean top-padding scroll alignment once the keyboard finishes dismissing after Search.
+    var hadSearchWithIme by remember { mutableStateOf(false) }
+    LaunchedEffect(imeBottomPx, uiState.searchQuery, localSearchQuery) {
+        if (imeBottomPx > 0 && (localSearchQuery.isNotEmpty() || uiState.searchQuery.isNotEmpty())) {
+            hadSearchWithIme = true
+        } else if (imeBottomPx == 0 && hadSearchWithIme && localSearchQuery.isEmpty() && uiState.searchQuery.isEmpty()) {
+            hadSearchWithIme = false
+            staggeredGridState.scrollToItem(0, 0)
+            uniformGridState.scrollToItem(0, 0)
+            listGridState.scrollToItem(0, 0)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -604,7 +674,7 @@ fun HomeScreen(
             EmptyNotesState(
                 isSearchActive = uiState.searchQuery.isNotBlank(),
                 searchQuery = uiState.searchQuery,
-                onClearSearch = onClearSearch,
+                onClearSearch = { clearSearch(dismissKeyboard = true) },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 32.dp),
@@ -1536,43 +1606,61 @@ fun HomeScreen(
             }
         }
 
-        // Translucent top fading background + floating header
-        Box(
+        // Solid theme-matched top header + clean bottom edge fade scrim so scrolled cards
+        // never bleed visually behind the header text, layout toggle, or overflow menu.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(ScrollEdgeFade.topBrush(colorScheme.surface))
-                .statusBarsPadding()
-                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
+                .zIndex(10f),
         ) {
-            AnimatedContent(
-                targetState = uiState.isSelectionMode,
-                transitionSpec = {
-                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
-                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
-                },
-                label = "topBarTransition",
-            ) { selectionMode ->
-                if (selectionMode) {
-                    val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
-                        uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
-                    SelectionTopBar(
-                        selectedCount = uiState.selectedNoteIds.size,
-                        allSelected = allSelected,
-                        onSelectAll = onSelectAll,
-                        onCancel = onClearSelection,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colorScheme.surface)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
                     )
-                } else {
-                    HomeTopBar(
-                        noteCount = uiState.totalNoteCount,
-                        viewMode = uiState.preferences.viewMode,
-                        authUser = uiState.authUser,
-                        isAuthReady = uiState.isAuthReady,
-                        onCycleViewMode = onCycleViewMode,
-                        onOpenMenu = { menuExpanded = !menuExpanded },
-                    )
+                    .statusBarsPadding()
+                    .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            ) {
+                AnimatedContent(
+                    targetState = uiState.isSelectionMode,
+                    transitionSpec = {
+                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
+                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
+                    },
+                    label = "topBarTransition",
+                ) { selectionMode ->
+                    if (selectionMode) {
+                        val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
+                            uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
+                        SelectionTopBar(
+                            selectedCount = uiState.selectedNoteIds.size,
+                            allSelected = allSelected,
+                            onSelectAll = onSelectAll,
+                            onCancel = onClearSelection,
+                        )
+                    } else {
+                        HomeTopBar(
+                            noteCount = uiState.totalNoteCount,
+                            viewMode = uiState.preferences.viewMode,
+                            authUser = uiState.authUser,
+                            isAuthReady = uiState.isAuthReady,
+                            onCycleViewMode = onCycleViewMode,
+                            onOpenMenu = { menuExpanded = !menuExpanded },
+                        )
+                    }
                 }
             }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(ScrollEdgeFade.topHeaderScrimBrush(colorScheme.surface)),
+            )
         }
 
         // Translucent bottom fading background + floating bottom dock (GPU-glided with IME)
@@ -1606,10 +1694,9 @@ fun HomeScreen(
                     )
                 } else {
                     FloatingSearchAndCreateDock(
-                        searchQuery = uiState.searchQuery,
+                        searchTextFieldState = searchTextFieldState,
                         isDark = isDark,
-                        onSearchQueryChange = onSearchQueryChange,
-                        onClearSearch = onClearSearch,
+                        onClearSearch = { clearSearch(dismissKeyboard = false) },
                         onCreateNote = onCreateNote,
                     )
                 }
@@ -1932,9 +2019,8 @@ private fun SelectionTopBar(
 
 @Composable
 private fun FloatingSearchAndCreateDock(
-    searchQuery: String,
+    searchTextFieldState: TextFieldState,
     isDark: Boolean,
-    onSearchQueryChange: (String) -> Unit,
     onClearSearch: () -> Unit,
     onCreateNote: () -> Unit,
 ) {
@@ -1942,6 +2028,7 @@ private fun FloatingSearchAndCreateDock(
     val focusManager = LocalFocusManager.current
     val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val searchBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val hasSearchText = searchTextFieldState.text.isNotEmpty()
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1975,31 +2062,33 @@ private fun FloatingSearchAndCreateDock(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Search notes",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.outline,
-                        )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                        cursorBrush = SolidColor(colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "Search notes" },
-                    )
-                }
-                if (searchQuery.isNotEmpty()) {
+                BasicTextField(
+                    state = searchTextFieldState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                    cursorBrush = SolidColor(colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    onKeyboardAction = { focusManager.clearFocus() },
+                    decorator = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (!hasSearchText) {
+                                Text(
+                                    text = "Search notes",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colorScheme.outline,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "Search notes" },
+                )
+                if (hasSearchText) {
                     Box(
                         modifier = Modifier
                             .size(28.dp)
