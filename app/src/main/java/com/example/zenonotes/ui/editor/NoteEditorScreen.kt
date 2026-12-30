@@ -180,6 +180,9 @@ private enum class ToolbarColorTarget {
 
 internal const val EDITOR_HANDLE_SCALE = 0.66f
 
+internal fun shouldShowEditorPageIndicator(pageViewMode: EditorPageViewMode): Boolean =
+    pageViewMode == EditorPageViewMode.HORIZONTAL
+
 /**
  * Scales Compose's hardcoded 25.dp cursor/selection teardrop handles down to a sleek ~16.5.dp
  * while keeping all `.sp` typography sizes and line heights 100% invariant (`density * fontScale`),
@@ -1478,6 +1481,7 @@ fun NoteEditorScreen(
                             EditorPageViewMode.HORIZONTAL -> {
                                 HorizontalNotePagerContent(
                                     uiState = uiState,
+                                    showPageIndicator = shouldShowEditorPageIndicator(pageViewMode),
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
                                     globalBodySelection = globalBodySelection,
@@ -2557,6 +2561,7 @@ private fun VerticalNotePageContent(
 @Composable
 private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
+    showPageIndicator: Boolean,
     bodyText: String,
     bodySpans: List<RichTextSpan>,
     globalBodySelection: TextRange,
@@ -2920,15 +2925,17 @@ private fun HorizontalNotePagerContent(
                             .weight(1f)
                             .padding(end = 12.dp),
                     )
-                    Text(
-                        text = "Page ${pageIndex + 1}/${pages.size}",
-                        style = metaStyle,
-                        color = metaColor.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        modifier = Modifier.semantics {
-                            contentDescription = "Page ${pageIndex + 1} of ${pages.size}"
-                        },
-                    )
+                    if (showPageIndicator) {
+                        Text(
+                            text = "Page ${pageIndex + 1}/${pages.size}",
+                            style = metaStyle,
+                            color = metaColor.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            modifier = Modifier.semantics {
+                                contentDescription = "Page ${pageIndex + 1} of ${pages.size}"
+                            },
+                        )
+                    }
                 }
 
                 Box(

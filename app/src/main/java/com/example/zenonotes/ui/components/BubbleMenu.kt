@@ -214,6 +214,18 @@ private fun AvatarInitialsText(initials: String) {
     }
 }
 
+internal enum class SettingsMenuSection {
+    SYNC,
+    SORT,
+    THEME,
+    IMPORT_EXPORT,
+}
+
+internal fun toggleSettingsMenuSection(
+    current: SettingsMenuSection?,
+    clicked: SettingsMenuSection,
+): SettingsMenuSection? = if (current == clicked) null else clicked
+
 /**
  * Buttery-smooth gliding Home Settings Bubble Menu overlay anchored beneath the top-right avatar/menu button.
  * Matches the compact collapsible accordion layout: Account card -> Sync -> Sort by -> Theme (+ Color theme) ->
@@ -255,21 +267,20 @@ fun SettingsBubbleMenuOverlay(
     val shape = RoundedCornerShape(22.dp)
     val scrollState = rememberScrollState()
 
-    var syncExpanded by remember { mutableStateOf(false) }
-    var sortExpanded by remember { mutableStateOf(false) }
-    var themeExpanded by remember { mutableStateOf(false) }
-    var importExportExpanded by remember { mutableStateOf(false) }
+    var expandedSection by remember { mutableStateOf<SettingsMenuSection?>(null) }
     var showCustomAccentPicker by remember { mutableStateOf(false) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val syncExpanded = expandedSection == SettingsMenuSection.SYNC
+    val sortExpanded = expandedSection == SettingsMenuSection.SORT
+    val themeExpanded = expandedSection == SettingsMenuSection.THEME
+    val importExportExpanded = expandedSection == SettingsMenuSection.IMPORT_EXPORT
 
     // Reset accordions cleanly each time menu closes so reopening starts sleek & compact
     LaunchedEffect(expanded) {
         if (!expanded) {
             delay(240L)
-            syncExpanded = false
-            sortExpanded = false
-            themeExpanded = false
-            importExportExpanded = false
+            expandedSection = null
             showCustomAccentPicker = false
         }
     }
@@ -363,7 +374,10 @@ fun SettingsBubbleMenuOverlay(
                         icon = Icons.Rounded.Sync,
                         label = "Sync",
                         expanded = syncExpanded,
-                        onClick = { syncExpanded = !syncExpanded },
+                        onClick = {
+                            expandedSection = toggleSettingsMenuSection(expandedSection, SettingsMenuSection.SYNC)
+                            showCustomAccentPicker = false
+                        },
                     )
 
                     AnimatedVisibility(
@@ -394,7 +408,10 @@ fun SettingsBubbleMenuOverlay(
                         icon = Icons.AutoMirrored.Rounded.Sort,
                         label = "Sort by",
                         expanded = sortExpanded,
-                        onClick = { sortExpanded = !sortExpanded },
+                        onClick = {
+                            expandedSection = toggleSettingsMenuSection(expandedSection, SettingsMenuSection.SORT)
+                            showCustomAccentPicker = false
+                        },
                     )
 
                     AnimatedVisibility(
@@ -420,8 +437,10 @@ fun SettingsBubbleMenuOverlay(
                         label = "Theme",
                         expanded = themeExpanded,
                         onClick = {
-                            themeExpanded = !themeExpanded
-                            if (!themeExpanded) showCustomAccentPicker = false
+                            expandedSection = toggleSettingsMenuSection(expandedSection, SettingsMenuSection.THEME)
+                            if (expandedSection != SettingsMenuSection.THEME) {
+                                showCustomAccentPicker = false
+                            }
                         },
                     )
 
@@ -449,7 +468,10 @@ fun SettingsBubbleMenuOverlay(
                         icon = Icons.Rounded.SwapVert,
                         label = "Import / Export",
                         expanded = importExportExpanded,
-                        onClick = { importExportExpanded = !importExportExpanded },
+                        onClick = {
+                            expandedSection = toggleSettingsMenuSection(expandedSection, SettingsMenuSection.IMPORT_EXPORT)
+                            showCustomAccentPicker = false
+                        },
                     )
 
                     AnimatedVisibility(

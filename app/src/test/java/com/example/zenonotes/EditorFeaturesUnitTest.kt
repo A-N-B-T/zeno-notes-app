@@ -9,7 +9,11 @@ import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.local.RichTextCodec
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
+import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.data.repository.NoteRepository
+import com.example.zenonotes.ui.components.SettingsMenuSection
+import com.example.zenonotes.ui.components.toggleSettingsMenuSection
+import com.example.zenonotes.ui.editor.shouldShowEditorPageIndicator
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
@@ -554,6 +558,36 @@ class EditorFeaturesUnitTest {
         assertEquals("sadfasdfaaaage45y4w5 45qwy", fullContent)
         assertEquals(fullContent, sliceText)
         assertEquals(fullContent.length, liveEnd)
+    }
+
+    @Test
+    fun homeSettingsMenuAccordionsAreMutuallyExclusive() {
+        var open: SettingsMenuSection? = null
+
+        open = toggleSettingsMenuSection(open, SettingsMenuSection.SYNC)
+        assertEquals(SettingsMenuSection.SYNC, open)
+
+        // Opening Sort closes Sync
+        open = toggleSettingsMenuSection(open, SettingsMenuSection.SORT)
+        assertEquals(SettingsMenuSection.SORT, open)
+
+        // Opening Theme closes Sort
+        open = toggleSettingsMenuSection(open, SettingsMenuSection.THEME)
+        assertEquals(SettingsMenuSection.THEME, open)
+
+        // Opening Import / Export closes Theme
+        open = toggleSettingsMenuSection(open, SettingsMenuSection.IMPORT_EXPORT)
+        assertEquals(SettingsMenuSection.IMPORT_EXPORT, open)
+
+        // Re-tapping the currently open section collapses it cleanly
+        open = toggleSettingsMenuSection(open, SettingsMenuSection.IMPORT_EXPORT)
+        assertNull(open)
+    }
+
+    @Test
+    fun editorPageIndicatorOnlyShowsInHorizontalMode() {
+        assertTrue(shouldShowEditorPageIndicator(EditorPageViewMode.HORIZONTAL))
+        assertFalse(shouldShowEditorPageIndicator(EditorPageViewMode.VERTICAL))
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {
