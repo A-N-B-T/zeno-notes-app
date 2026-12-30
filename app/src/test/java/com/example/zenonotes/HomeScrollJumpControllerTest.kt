@@ -1,9 +1,14 @@
 package com.example.zenonotes
 
+import com.example.zenonotes.ui.home.BottomScrollMetrics
 import com.example.zenonotes.ui.home.HomeScrollJumpController
+import com.example.zenonotes.ui.home.SCROLL_JUMP_BOTTOM_BASE_STIFFNESS
+import com.example.zenonotes.ui.home.SCROLL_JUMP_BOTTOM_MAX_STIFFNESS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_IDLE_HIDE_DELAY_MS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_POST_ACTION_HIDE_DELAY_MS
 import com.example.zenonotes.ui.home.ScrollJumpDirection
+import com.example.zenonotes.ui.home.computeBottomApproachStiffness
+import com.example.zenonotes.ui.home.estimateRemainingBottomScrollPx
 import com.example.zenonotes.ui.home.scrollBottomStagingIndex
 import com.example.zenonotes.ui.home.scrollTopStagingIndex
 import org.junit.Assert.assertEquals
@@ -11,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.sqrt
 
 class HomeScrollJumpControllerTest {
 
@@ -213,16 +219,88 @@ class HomeScrollJumpControllerTest {
 
     @Test
     fun scrollStagingIndices_onlyStageWhenFarFromDestination() {
-        // Short lists never teleport
+        // Short and medium lists (including 18-note libraries) never teleport
         assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 5, columns = 2))
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 13, columns = 2))
         assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 4, columns = 1))
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 13, columns = 1))
         assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 10, columns = 2))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 7, totalItemsCount = 20, columns = 2))
         assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 9, columns = 1))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 20, columns = 1))
 
         // Long lists (108 notes) stage ~1 screen from top or bottom so glide stays fast & silky
         assertEquals(8, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 2))
         assertEquals(6, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 1))
         assertEquals(99, scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 108, columns = 2))
         assertEquals(101, scrollBottomStagingIndex(lastVisibleItemIndex = 4, totalItemsCount = 108, columns = 1))
+    }
+
+    @Test
+    fun estimateRemainingBottomScrollPx_returnsExactOverflowOnceLastItemVisible() {
+        val lastVisibleMetrics = BottomScrollMetrics(
+            totalItemsCount = 20,
+            maxVisibleIndex = 19,
+            exactVisibleOverflowPx = 412.5f,
+            averageRowPitchPx = 560f,
+            viewportHeightPx = 2400f,
+            canScrollForward = true,
+        )
+        assertTrue(lastVisibleMetrics.isLastItemVisible)
+        assertEquals(0, lastVisibleMetrics.remainingItems)
+        assertEquals(412.5f, estimateRemainingBottomScrollPx(lastVisibleMetrics, columns = 2), 0.01f)
+
+        val midListMetrics = BottomScrollMetrics(
+            totalItemsCount = 20,
+            maxVisibleIndex = 7,
+            exactVisibleOverflowPx = 180f,
+            averageRowPitchPx = 500f,
+            viewportHeightPx = 2400f,
+            canScrollForward = true,
+        )
+        assertFalse(midListMetrics.isLastItemVisible)
+        assertEquals(12, midListMetrics.remainingItems)
+        // 180 + (12 / 2) * 500 = 3180
+        assertEquals(3180f, estimateRemainingBottomScrollPx(midListMetrics, columns = 2), 0.01f)
+
+        val alreadyAtBottom = lastVisibleMetrics.copy(exactVisibleOverflowPx = 0f, canScrollForward = false)
+        assertEquals(0f, estimateRemainingBottomScrollPx(alreadyAtBottom, columns = 2), 0.01f)
+    }
+
+    @Test
+    fun computeBottomApproachStiffness_preventsOvershootAndRespectsBounds() {
+        // Starting from rest uses base stiffness for a calm glide
+        assertEquals(
+            SCROLL_JUMP_BOTTOM_BASE_STIFFNESS,
+            computeBottomApproachStiffness(initialVelocityPxPerSec = 0f, remainingDistancePx = 500f),
+            0.01f,
+        )
+
+        // Moderate approach velocity where base stiffness already satisfies omega >= v / D
+        assertEquals(
+            SCROLL_JUMP_BOTTOM_BASE_STIFFNESS,
+            computeBottomApproachStiffness(initialVelocityPxPerSec = 5_000f, remainingDistancePx = 800f),
+            0.01f,
+        )
+
+        // High approach velocity into a medium runway scales stiffness so omega = sqrt(k) > v / D
+        val highSpeedStiffness = computeBottomApproachStiffness(
+            initialVelocityPxPerSec = 22_000f,
+            remainingDistancePx = 700f,
+        )
+        assertTrue(highSpeedStiffness > SCROLL_JUMP_BOTTOM_BASE_STIFFNESS)
+        assertTrue(sqrt(highSpeedStiffness) > 22_000f / 700f)
+
+        // Tiny remaining distance clamps cleanly at max stiffness
+        assertEquals(
+            SCROLL_JUMP_BOTTOM_MAX_STIFFNESS,
+            computeBottomApproachStiffness(initialVelocityPxPerSec = 25_000f, remainingDistancePx = 100f),
+            0.01f,
+        )
+        assertEquals(
+            SCROLL_JUMP_BOTTOM_MAX_STIFFNESS,
+            computeBottomApproachStiffness(initialVelocityPxPerSec = 1_000f, remainingDistancePx = 0.5f),
+            0.01f,
+        )
     }
 }

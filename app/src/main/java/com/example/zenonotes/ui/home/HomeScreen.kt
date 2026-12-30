@@ -634,17 +634,28 @@ fun HomeScreen(
             triggerStaggeredMutationAnim()
         }
     }
-    val isAnyGridScrolling = staggeredGridState.isScrollInProgress ||
-        uniformGridState.isScrollInProgress ||
-        listGridState.isScrollInProgress
-    LaunchedEffect(isAnyGridScrolling) {
-        if (isAnyGridScrolling) {
-            allowStaggeredMutationAnim = false
+    LaunchedEffect(allowStaggeredMutationAnim) {
+        if (!allowStaggeredMutationAnim) return@LaunchedEffect
+        snapshotFlow {
+            staggeredGridState.isScrollInProgress ||
+                uniformGridState.isScrollInProgress ||
+                listGridState.isScrollInProgress
+        }.collect { scrolling ->
+            if (scrolling) {
+                allowStaggeredMutationAnim = false
+            }
         }
     }
     val isStaggeredReordering = isDragActive || pendingCommitOrder != null
-    val allowStaggeredPlacement = isStaggeredReordering ||
-        (allowStaggeredMutationAnim && !isAnyGridScrolling)
+    val allowStaggeredPlacement by remember(isStaggeredReordering, allowStaggeredMutationAnim) {
+        derivedStateOf {
+            isStaggeredReordering ||
+                (allowStaggeredMutationAnim &&
+                    !staggeredGridState.isScrollInProgress &&
+                    !uniformGridState.isScrollInProgress &&
+                    !listGridState.isScrollInProgress)
+        }
+    }
 
     val displayedPinned = workingPinned ?: uiState.pinnedNotes
     val displayedRegular = workingRegular ?: uiState.regularNotes
@@ -880,28 +891,6 @@ fun HomeScreen(
         if (isScrollJumpSuppressed) {
             scrollJumpJob?.cancel()
             scrollJumpJob = null
-        }
-    }
-
-    val isActiveGridScrolling = when (viewMode) {
-        NoteViewMode.ADAPTIVE -> staggeredGridState.isScrollInProgress
-        NoteViewMode.GRID -> uniformGridState.isScrollInProgress
-        NoteViewMode.LIST -> listGridState.isScrollInProgress
-    }
-    LaunchedEffect(
-        scrollJumpController.isVisible,
-        isActiveGridScrolling,
-        scrollJumpController.isProgrammaticScrolling,
-        scrollJumpController.activityNonce,
-        scrollJumpController.hideDelayMs,
-    ) {
-        if (
-            scrollJumpController.isVisible &&
-            !isActiveGridScrolling &&
-            !scrollJumpController.isProgrammaticScrolling
-        ) {
-            delay(scrollJumpController.hideDelayMs)
-            scrollJumpController.onAutoHideTimeout()
         }
     }
 
@@ -1471,6 +1460,7 @@ fun HomeScreen(
                                 item(
                                     key = "section_header_pinned",
                                     span = StaggeredGridItemSpan.FullLine,
+                                    contentType = "section_header",
                                 ) {
                                     SectionHeader(
                                         label = "Pinned",
@@ -1481,6 +1471,7 @@ fun HomeScreen(
                                 staggeredItems(
                                     items = displayedPinned,
                                     key = { it.id },
+                                    contentType = { "note_card" },
                                 ) { note ->
                                     val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                     SwipeToDeleteNoteCard(
@@ -1538,6 +1529,7 @@ fun HomeScreen(
                                         item(
                                             key = "date_bucket_$bucketLabel",
                                             span = StaggeredGridItemSpan.FullLine,
+                                            contentType = "section_header",
                                         ) {
                                             SectionHeader(
                                                 label = bucketLabel,
@@ -1549,6 +1541,7 @@ fun HomeScreen(
                                         staggeredItems(
                                             items = bucketNotes,
                                             key = { it.id },
+                                            contentType = { "note_card" },
                                         ) { note ->
                                             val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                             SwipeToDeleteNoteCard(
@@ -1600,6 +1593,7 @@ fun HomeScreen(
                                         item(
                                             key = "section_header_notes",
                                             span = StaggeredGridItemSpan.FullLine,
+                                            contentType = "section_header",
                                         ) {
                                             SectionHeader(
                                                 label = "Notes",
@@ -1612,6 +1606,7 @@ fun HomeScreen(
                                     staggeredItems(
                                         items = displayedRegular,
                                         key = { it.id },
+                                        contentType = { "note_card" },
                                     ) { note ->
                                         val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                         SwipeToDeleteNoteCard(
@@ -1678,6 +1673,7 @@ fun HomeScreen(
                                 item(
                                     key = "section_header_pinned",
                                     span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "section_header",
                                 ) {
                                     SectionHeader(
                                         label = "Pinned",
@@ -1688,6 +1684,7 @@ fun HomeScreen(
                                 gridItems(
                                     items = displayedPinned,
                                     key = { it.id },
+                                    contentType = { "note_card" },
                                 ) { note ->
                                     val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                     SwipeToDeleteNoteCard(
@@ -1745,6 +1742,7 @@ fun HomeScreen(
                                         item(
                                             key = "date_bucket_$bucketLabel",
                                             span = { GridItemSpan(maxLineSpan) },
+                                            contentType = "section_header",
                                         ) {
                                             SectionHeader(
                                                 label = bucketLabel,
@@ -1756,6 +1754,7 @@ fun HomeScreen(
                                         gridItems(
                                             items = bucketNotes,
                                             key = { it.id },
+                                            contentType = { "note_card" },
                                         ) { note ->
                                             val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                             SwipeToDeleteNoteCard(
@@ -1807,6 +1806,7 @@ fun HomeScreen(
                                         item(
                                             key = "section_header_notes",
                                             span = { GridItemSpan(maxLineSpan) },
+                                            contentType = "section_header",
                                         ) {
                                             SectionHeader(
                                                 label = "Notes",
@@ -1819,6 +1819,7 @@ fun HomeScreen(
                                     gridItems(
                                         items = displayedRegular,
                                         key = { it.id },
+                                        contentType = { "note_card" },
                                     ) { note ->
                                         val isDraggedSlot = isCurrentView && activeDrag?.note?.id == note.id
                                         SwipeToDeleteNoteCard(
@@ -2036,10 +2037,17 @@ fun HomeScreen(
                 )
             }
         }
-        // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock
-        HomeScrollJumpButton(
-            visible = scrollJumpController.isVisible,
-            direction = scrollJumpController.direction,
+        // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock.
+        // Hosted in its own leaf composable so scroll state & idle-timer nonces never recompose HomeScreen.
+        HomeScrollJumpHost(
+            controller = scrollJumpController,
+            isGridScrolling = {
+                when (viewMode) {
+                    NoteViewMode.ADAPTIVE -> staggeredGridState.isScrollInProgress
+                    NoteViewMode.GRID -> uniformGridState.isScrollInProgress
+                    NoteViewMode.LIST -> listGridState.isScrollInProgress
+                }
+            },
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 val targetDirection = scrollJumpController.direction
@@ -2741,26 +2749,6 @@ private fun SwipeToDeleteNoteCard(
 
     val isSwiping = swipeDirection != 0
 
-    // Coral red matching the reference delete button (#E06C68)
-    val coralRed = Color(0xFFE06C68)
-    val armedBackdrop = coralRed
-    val unarmedBackdrop = coralRed.copy(alpha = if (isDark) 0.28f else 0.20f)
-    val backdropColor by animateColorAsState(
-        targetValue = if (hasPassedThreshold) armedBackdrop else unarmedBackdrop,
-        animationSpec = tween(durationMillis = 140),
-        label = "swipeBackdropColor",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (hasPassedThreshold) Color(0xFF1C1515) else coralRed,
-        animationSpec = tween(durationMillis = 140),
-        label = "swipeIconTint",
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (hasPassedThreshold) 1.15f else 0.92f,
-        animationSpec = tween(durationMillis = 140),
-        label = "swipeDeleteIconScale",
-    )
-
     // Key strictly on (note.id, restoreGeneration) so pointerInput NEVER restarts mid-drag or on selection toggle
     Box(
         modifier = modifier
@@ -2924,6 +2912,26 @@ private fun SwipeToDeleteNoteCard(
             },
     ) {
         if (isSwiping) {
+            // Allocate swipe backdrop animations only while actively swiping so normal scroll
+            // composition of NoteCards stays lightweight with zero idle coroutine allocations.
+            val coralRed = Color(0xFFE06C68)
+            val armedBackdrop = coralRed
+            val unarmedBackdrop = coralRed.copy(alpha = if (isDark) 0.28f else 0.20f)
+            val backdropColor by animateColorAsState(
+                targetValue = if (hasPassedThreshold) armedBackdrop else unarmedBackdrop,
+                animationSpec = tween(durationMillis = 140),
+                label = "swipeBackdropColor",
+            )
+            val iconTint by animateColorAsState(
+                targetValue = if (hasPassedThreshold) Color(0xFF1C1515) else coralRed,
+                animationSpec = tween(durationMillis = 140),
+                label = "swipeIconTint",
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (hasPassedThreshold) 1.15f else 0.92f,
+                animationSpec = tween(durationMillis = 140),
+                label = "swipeDeleteIconScale",
+            )
             val alignment = if (swipeDirection > 0) Alignment.CenterStart else Alignment.CenterEnd
             Box(
                 modifier = Modifier
