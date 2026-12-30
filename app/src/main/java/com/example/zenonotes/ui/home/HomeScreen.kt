@@ -143,6 +143,7 @@ import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
 import com.example.zenonotes.ui.components.NoteCard
 import com.example.zenonotes.ui.components.ScrollEdgeFade
+import com.example.zenonotes.ui.components.blockScrollEdgeTouches
 import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
 import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
@@ -1839,6 +1840,7 @@ fun HomeScreen(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .zIndex(16f)
+                .blockScrollEdgeTouches()
                 .background(ScrollEdgeFade.topBrush(colorScheme.surface))
                 .statusBarsPadding()
                 .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
@@ -1892,7 +1894,8 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .zIndex(16f),
+                .zIndex(16f)
+                .blockScrollEdgeTouches(),
         ) {
             Box(
                 modifier = Modifier

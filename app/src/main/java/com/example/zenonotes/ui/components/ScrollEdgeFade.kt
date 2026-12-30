@@ -1,7 +1,10 @@
 package com.example.zenonotes.ui.components
 
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * Smooth multi-stop vertical fading background brushes inspired by edge-to-edge
@@ -33,3 +36,18 @@ object ScrollEdgeFade {
             ),
         )
 }
+
+/**
+ * Stops pointer hit-testing from passing through floating edge-fade chrome overlays
+ * to the scrollable note grid underneath, without consuming events on [PointerEventPass.Initial]
+ * or [PointerEventPass.Main] so interactive child controls (buttons, search field) remain
+ * completely unaffected and no visual or accessibility semantics are altered.
+ */
+fun Modifier.blockScrollEdgeTouches(): Modifier =
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Final)
+            }
+        }
+    }
