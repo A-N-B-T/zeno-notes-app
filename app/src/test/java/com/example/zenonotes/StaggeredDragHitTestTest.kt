@@ -5,6 +5,8 @@ import androidx.compose.ui.geometry.Rect
 import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.ui.home.VisibleNoteSlot
 import com.example.zenonotes.ui.home.buildLeadingEdgeProbes
+import com.example.zenonotes.ui.home.clampDraggedCardTopLeft
+import com.example.zenonotes.ui.home.computeDragAutoScrollPx
 import com.example.zenonotes.ui.home.findStaggeredSwapTargetIndex
 import com.example.zenonotes.ui.home.staggeredTargetHitRect
 import org.junit.Assert.assertEquals
@@ -256,5 +258,105 @@ class StaggeredDragHitTestTest {
             columns = 2,
         )
         assertNull(blocked)
+    }
+
+    @Test
+    fun clampDraggedCardTopLeft_keepsCardBelowHeaderAndAboveNavBar() {
+        val headerSafeBottom = 240f
+        val navBottomSafe = 105f
+        val containerHeight = 2400f
+        val cardHeight = 400f
+        val liftExtra = cardHeight * 0.02f // 8f
+
+        // Dragging way up into status bar clamps cleanly below top header (+ lift expansion)
+        val clampedTop = clampDraggedCardTopLeft(
+            rawTopLeft = Offset(40f, -120f),
+            cardHeightPx = cardHeight,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+        )
+        assertEquals(40f, clampedTop.x, 0.01f)
+        assertEquals(headerSafeBottom + liftExtra, clampedTop.y, 0.01f)
+
+        // Dragging way down past nav bar clamps cleanly above system nav padding
+        val clampedBottom = clampDraggedCardTopLeft(
+            rawTopLeft = Offset(40f, 2200f),
+            cardHeightPx = cardHeight,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+        )
+        assertEquals(containerHeight - navBottomSafe - cardHeight - liftExtra, clampedBottom.y, 0.01f)
+
+        // Mid-screen position passes through untouched
+        val mid = clampDraggedCardTopLeft(
+            rawTopLeft = Offset(40f, 900f),
+            cardHeightPx = cardHeight,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+        )
+        assertEquals(900f, mid.y, 0.01f)
+    }
+
+    @Test
+    fun computeDragAutoScrollPx_triggersBelowHeaderAndAboveNavBarWithoutHorizontalFalsePositive() {
+        val containerHeight = 2400f
+        val headerSafeBottom = 240f
+        val navBottomSafe = 105f
+        val topBand = 240f
+        val bottomBand = 250f
+
+        // Card approaching just beneath header while dragging upward -> starts smooth upward scroll
+        val scrollUp = computeDragAutoScrollPx(
+            pointerY = 540f,
+            unclampedCardTopY = 260f,
+            unclampedCardBottomY = 660f,
+            dragDeltaY = -120f,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+            topZoneBandPx = topBand,
+            bottomZoneBandPx = bottomBand,
+            dragIntentThresholdPx = 20f,
+            maxSpeedPxPerSec = 2000f,
+            deltaSec = 0.0083f,
+        )
+        assertTrue("Expected upward auto-scroll (< 0), got $scrollUp", scrollUp < 0f)
+
+        // Horizontal drag on top row (no upward intent, finger below top zone) -> zero accidental scroll
+        val horizontalOnly = computeDragAutoScrollPx(
+            pointerY = 540f,
+            unclampedCardTopY = 260f,
+            unclampedCardBottomY = 660f,
+            dragDeltaY = 4f,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+            topZoneBandPx = topBand,
+            bottomZoneBandPx = bottomBand,
+            dragIntentThresholdPx = 20f,
+            maxSpeedPxPerSec = 2000f,
+            deltaSec = 0.0083f,
+        )
+        assertEquals(0f, horizontalOnly, 0.001f)
+
+        // Dragging down near bottom edge above nav bar -> smooth downward scroll
+        val scrollDown = computeDragAutoScrollPx(
+            pointerY = 2160f,
+            unclampedCardTopY = 1900f,
+            unclampedCardBottomY = 2300f,
+            dragDeltaY = 180f,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = navBottomSafe,
+            topZoneBandPx = topBand,
+            bottomZoneBandPx = bottomBand,
+            dragIntentThresholdPx = 20f,
+            maxSpeedPxPerSec = 2000f,
+            deltaSec = 0.0083f,
+        )
+        assertTrue("Expected downward auto-scroll (> 0), got $scrollDown", scrollDown > 0f)
     }
 }

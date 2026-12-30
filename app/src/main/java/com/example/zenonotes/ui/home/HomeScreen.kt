@@ -186,6 +186,76 @@ internal data class StaggeredSwapTarget(
     val targetCenter: Offset,
 )
 
+internal fun clampDraggedCardTopLeft(
+    rawTopLeft: Offset,
+    cardHeightPx: Float,
+    containerHeightPx: Float,
+    headerSafeBottomPx: Float,
+    navBottomSafePx: Float,
+    liftScaleExtraHalfPx: Float = cardHeightPx * 0.02f,
+): Offset {
+    val minY = (headerSafeBottomPx + liftScaleExtraHalfPx).coerceAtLeast(0f)
+    if (containerHeightPx <= 0f) {
+        return rawTopLeft.copy(y = rawTopLeft.y.coerceAtLeast(minY))
+    }
+    val maxY = (containerHeightPx - navBottomSafePx - cardHeightPx - liftScaleExtraHalfPx)
+        .coerceAtLeast(minY)
+    return rawTopLeft.copy(y = rawTopLeft.y.coerceIn(minY, maxY))
+}
+
+internal fun computeDragAutoScrollPx(
+    pointerY: Float,
+    unclampedCardTopY: Float,
+    unclampedCardBottomY: Float,
+    dragDeltaY: Float,
+    containerHeightPx: Float,
+    headerSafeBottomPx: Float,
+    navBottomSafePx: Float,
+    topZoneBandPx: Float,
+    bottomZoneBandPx: Float,
+    dragIntentThresholdPx: Float,
+    maxSpeedPxPerSec: Float,
+    deltaSec: Float,
+): Float {
+    if (containerHeightPx <= 0f || deltaSec <= 0f) return 0f
+    val clampedDt = deltaSec.coerceIn(0f, 0.05f)
+
+    // Upward auto-scroll begins right below the top header bar so the user never has to drag
+    // into "Zeno / X notes" or the status bar to scroll up.
+    val topTriggerY = headerSafeBottomPx + topZoneBandPx
+    val pointerUpRatio = ((topTriggerY - pointerY) / topZoneBandPx).coerceIn(0f, 1f)
+    val cardUpRatio = if (dragDeltaY < -dragIntentThresholdPx) {
+        val cardTopTriggerY = headerSafeBottomPx + topZoneBandPx * 0.45f
+        ((cardTopTriggerY - unclampedCardTopY) / (topZoneBandPx * 0.85f)).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val upStrength = maxOf(pointerUpRatio, cardUpRatio)
+    if (upStrength > 0f) {
+        val eased = upStrength * (0.35f + 0.65f * upStrength)
+        return -maxSpeedPxPerSec * eased * clampedDt
+    }
+
+    // Downward auto-scroll activates smoothly near the bottom edge with comfortable padding
+    // above the Android system navigation bar.
+    val bottomSafeEdgeY = containerHeightPx - navBottomSafePx
+    val bottomTriggerY = bottomSafeEdgeY - bottomZoneBandPx
+    val pointerDownRatio = ((pointerY - bottomTriggerY) / bottomZoneBandPx).coerceIn(0f, 1f)
+    val cardDownRatio = if (dragDeltaY > dragIntentThresholdPx) {
+        val cardBottomTriggerY = bottomSafeEdgeY - bottomZoneBandPx * 0.45f
+        ((unclampedCardBottomY - cardBottomTriggerY) / (bottomZoneBandPx * 0.85f)).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val downStrength = maxOf(pointerDownRatio, cardDownRatio)
+    if (downStrength > 0f) {
+        val eased = downStrength * (0.35f + 0.65f * downStrength)
+        return maxSpeedPxPerSec * eased * clampedDt
+    }
+
+    return 0f
+}
+
 internal fun staggeredTargetHitRect(rect: Rect, fixedMarginPx: Float): Rect {
     val insetX = fixedMarginPx.coerceAtMost(rect.width * 0.22f)
     val insetY = fixedMarginPx.coerceAtMost(rect.height * 0.22f)
@@ -658,31 +728,6 @@ fun HomeScreen(
         return result
     }
 
-    // Smooth edge auto-scroll during active drag; floating overlay stays locked to finger in container coords
-    LaunchedEffect(activeDrag?.note?.id, isDragActive, isSettlingDrop) {
-        if (activeDrag == null || !isDragActive || isSettlingDrop) return@LaunchedEffect
-        val edgeZonePx = with(density) { 88.dp.toPx() }
-        val maxStepPx = with(density) { 12.dp.toPx() }
-        while (activeDrag != null && isDragActive && !isSettlingDrop) {
-            val containerHeight = layoutTracker.containerCoords?.size?.height?.toFloat() ?: 0f
-            if (containerHeight > 0f) {
-                val scrollAmount = when {
-                    dragPointerY < edgeZonePx -> -maxStepPx * (1f - (dragPointerY / edgeZonePx).coerceIn(0f, 1f))
-                    dragPointerY > containerHeight - edgeZonePx -> maxStepPx * (1f - ((containerHeight - dragPointerY) / edgeZonePx).coerceIn(0f, 1f))
-                    else -> 0f
-                }
-                if (scrollAmount != 0f) {
-                    if (latestIsStaggered) {
-                        staggeredGridState.scrollBy(scrollAmount)
-                    } else {
-                        activeNonStaggeredGridState().scrollBy(scrollAmount)
-                    }
-                }
-            }
-            delay(16L)
-        }
-    }
-
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
@@ -693,6 +738,70 @@ fun HomeScreen(
     }
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
+
+    // Measured bottom edge of the top "Zeno" header bar (+ breathing cushion) so dragged cards
+    // stay strictly below the header and status bar across every density/cutout.
+    var measuredHeaderContentBottomPx by remember { mutableFloatStateOf(0f) }
+    val fallbackHeaderSafeBottomPx = with(density) { (statusTopPadding + 74.dp).toPx() }
+    val headerSafeBottomPx = if (measuredHeaderContentBottomPx > 0f) {
+        measuredHeaderContentBottomPx + with(density) { 14.dp.toPx() }
+    } else {
+        fallbackHeaderSafeBottomPx
+    }
+    val navBottomSafePx = with(density) { (navBottomPadding + 16.dp).toPx() }
+    val latestHeaderSafeBottomPx by rememberUpdatedState(headerSafeBottomPx)
+    val latestNavBottomSafePx by rememberUpdatedState(navBottomSafePx)
+
+    fun clampedDragTopLeft(drag: ActiveDragState, offset: Offset): Offset =
+        clampDraggedCardTopLeft(
+            rawTopLeft = drag.initialTopLeft + offset,
+            cardHeightPx = drag.cardSizePx.height.toFloat(),
+            containerHeightPx = layoutTracker.containerCoords?.size?.height?.toFloat() ?: 0f,
+            headerSafeBottomPx = latestHeaderSafeBottomPx,
+            navBottomSafePx = latestNavBottomSafePx,
+        )
+
+    // Smooth 120 Hz frame-synchronized edge auto-scroll during active drag
+    LaunchedEffect(activeDrag?.note?.id, isDragActive, isSettlingDrop) {
+        if (activeDrag == null || !isDragActive || isSettlingDrop) return@LaunchedEffect
+        val topZoneBandPx = with(density) { 92.dp.toPx() }
+        val bottomZoneBandPx = with(density) { 96.dp.toPx() }
+        val dragIntentThresholdPx = with(density) { 8.dp.toPx() }
+        val maxSpeedPxPerSec = with(density) { 780.dp.toPx() }
+        var lastFrameNanos = withFrameNanos { it }
+        while (activeDrag != null && isDragActive && !isSettlingDrop) {
+            val frameNanos = withFrameNanos { it }
+            val deltaSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            lastFrameNanos = frameNanos
+            val dragSnapshot = activeDrag ?: break
+            val containerHeight = layoutTracker.containerCoords?.size?.height?.toFloat() ?: 0f
+            if (containerHeight > 0f && deltaSec > 0f) {
+                val unclampedTopY = dragSnapshot.initialTopLeft.y + dragTotalOffset.y
+                val unclampedBottomY = unclampedTopY + dragSnapshot.cardSizePx.height
+                val scrollAmount = computeDragAutoScrollPx(
+                    pointerY = dragPointerY,
+                    unclampedCardTopY = unclampedTopY,
+                    unclampedCardBottomY = unclampedBottomY,
+                    dragDeltaY = dragTotalOffset.y,
+                    containerHeightPx = containerHeight,
+                    headerSafeBottomPx = latestHeaderSafeBottomPx,
+                    navBottomSafePx = latestNavBottomSafePx,
+                    topZoneBandPx = topZoneBandPx,
+                    bottomZoneBandPx = bottomZoneBandPx,
+                    dragIntentThresholdPx = dragIntentThresholdPx,
+                    maxSpeedPxPerSec = maxSpeedPxPerSec,
+                    deltaSec = deltaSec,
+                )
+                if (scrollAmount != 0f) {
+                    if (latestIsStaggered) {
+                        staggeredGridState.scrollBy(scrollAmount)
+                    } else {
+                        activeNonStaggeredGridState().scrollBy(scrollAmount)
+                    }
+                }
+            }
+        }
+    }
 
     fun activeScrollBounds(): Pair<Boolean, Boolean> = when (latestViewMode) {
         NoteViewMode.ADAPTIVE -> staggeredGridState.canScrollBackward to staggeredGridState.canScrollForward
@@ -1026,7 +1135,7 @@ fun HomeScreen(
                                             smoothedMoveDir = smoothedMoveDir * 0.55f + delta
                                             val dragSnapshot = activeDrag
                                             if (dragSnapshot != null) {
-                                                val draggedTopLeft = dragSnapshot.initialTopLeft + dragTotalOffset
+                                                val draggedTopLeft = clampedDragTopLeft(dragSnapshot, dragTotalOffset)
                                                 val draggedRect = Rect(
                                                     left = draggedTopLeft.x,
                                                     top = draggedTopLeft.y,
@@ -1244,7 +1353,7 @@ fun HomeScreen(
                                 }
 
                                 if (dragSnapshot != null) {
-                                    val releaseTopLeft = dragSnapshot.initialTopLeft + dragTotalOffset
+                                    val releaseTopLeft = clampedDragTopLeft(dragSnapshot, dragTotalOffset)
                                     isSettlingDrop = true
                                     settleDisplayOffset = releaseTopLeft
                                     scope.launch {
@@ -1770,7 +1879,11 @@ fun HomeScreen(
             LaunchedEffect(drag.note.id, isSettlingDrop) {
                 overlayLifted = !isSettlingDrop
             }
-            val overlayTopLeft = settleDisplayOffset ?: (drag.initialTopLeft + dragTotalOffset)
+            val overlayTopLeft = settleDisplayOffset ?: if (isDragActive) {
+                clampedDragTopLeft(drag, dragTotalOffset)
+            } else {
+                drag.initialTopLeft + dragTotalOffset
+            }
             val cardWidthDp = with(density) { drag.cardSizePx.width.toDp() }
             val cardHeightDp = with(density) { drag.cardSizePx.height.toDp() }
 
@@ -1796,94 +1909,127 @@ fun HomeScreen(
             }
         }
 
-        // Translucent top fading background + floating header
+        // Translucent top fading background + floating header (always above active drag overlay)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .zIndex(16f)
                 .background(ScrollEdgeFade.topBrush(colorScheme.surface))
                 .statusBarsPadding()
                 .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
         ) {
-            AnimatedContent(
-                targetState = uiState.isSelectionMode,
-                transitionSpec = {
-                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
-                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
-                },
-                label = "topBarTransition",
-            ) { selectionMode ->
-                if (selectionMode) {
-                    val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
-                        uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
-                    SelectionTopBar(
-                        selectedCount = uiState.selectedNoteIds.size,
-                        allSelected = allSelected,
-                        onSelectAll = onSelectAll,
-                        onCancel = onClearSelection,
-                    )
-                } else {
-                    HomeTopBar(
-                        noteCount = uiState.totalNoteCount,
-                        viewMode = uiState.preferences.viewMode,
-                        authUser = uiState.authUser,
-                        isAuthReady = uiState.isAuthReady,
-                        onCycleViewMode = onCycleViewMode,
-                        onOpenMenu = { menuExpanded = !menuExpanded },
-                    )
-                }
-            }
-        }
-
-        // Translucent bottom fading background + floating bottom dock locked 1:1 to raw WindowInsets.ime
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter),
-        ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
-                    .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+                    .onGloballyPositioned { coords ->
+                        val container = layoutTracker.containerCoords
+                        if (container != null && container.isAttached && coords.isAttached) {
+                            val topLeft = container.localPositionOf(coords, Offset.Zero)
+                            measuredHeaderContentBottomPx = topLeft.y + coords.size.height
+                        }
+                    },
             ) {
                 AnimatedContent(
                     targetState = uiState.isSelectionMode,
                     transitionSpec = {
-                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
-                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
+                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
+                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
                     },
-                    label = "bottomDockTransition",
+                    label = "topBarTransition",
                 ) { selectionMode ->
                     if (selectionMode) {
-                        val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
-                        val hasSelection = selectedNotes.isNotEmpty()
-                        val allPinned = hasSelection && selectedNotes.all { it.isPinned }
-                        SelectionBottomBar(
-                            hasSelection = hasSelection,
-                            allPinned = allPinned,
-                            onTogglePin = {
-                                triggerStaggeredMutationAnim()
-                                onTogglePinSelected()
-                            },
-                            onDelete = { if (hasSelection) showDeleteConfirm = true },
+                        val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
+                            uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
+                        SelectionTopBar(
+                            selectedCount = uiState.selectedNoteIds.size,
+                            allSelected = allSelected,
+                            onSelectAll = onSelectAll,
+                            onCancel = onClearSelection,
                         )
                     } else {
-                        FloatingSearchAndCreateDock(
-                            searchTextFieldState = searchTextFieldState,
-                            isDark = isDark,
-                            onClearSearch = { clearSearch(dismissKeyboard = false) },
-                            onCreateNote = onCreateNote,
+                        HomeTopBar(
+                            noteCount = uiState.totalNoteCount,
+                            viewMode = uiState.preferences.viewMode,
+                            authUser = uiState.authUser,
+                            isAuthReady = uiState.isAuthReady,
+                            onCycleViewMode = onCycleViewMode,
+                            onOpenMenu = { menuExpanded = !menuExpanded },
                         )
                     }
                 }
             }
-            Spacer(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colorScheme.surface.copy(alpha = 0.98f))
-                    .windowInsetsPadding(bottomImeInsets),
-            )
+        }
+
+        // Translucent bottom fading background + floating bottom dock locked 1:1 to raw WindowInsets.ime,
+        // smoothly sliding down and fading out during active card drag-and-drop so dragged cards
+        // never overlap the Search bar or `+` button.
+        val hideBottomDockForDrag = isDragActive && !isSettlingDrop
+        AnimatedVisibility(
+            visible = !hideBottomDockForDrag,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 175, easing = ZenoMotion.GlideEasing),
+                initialOffsetY = { it },
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 160, easing = ZenoMotion.GlideEasing),
+            ),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 165, easing = ZenoMotion.GlideExitEasing),
+                targetOffsetY = { it },
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 150, easing = ZenoMotion.GlideExitEasing),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
+                        .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+                ) {
+                    AnimatedContent(
+                        targetState = uiState.isSelectionMode,
+                        transitionSpec = {
+                            (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
+                                (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
+                        },
+                        label = "bottomDockTransition",
+                    ) { selectionMode ->
+                        if (selectionMode) {
+                            val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
+                            val hasSelection = selectedNotes.isNotEmpty()
+                            val allPinned = hasSelection && selectedNotes.all { it.isPinned }
+                            SelectionBottomBar(
+                                hasSelection = hasSelection,
+                                allPinned = allPinned,
+                                onTogglePin = {
+                                    triggerStaggeredMutationAnim()
+                                    onTogglePinSelected()
+                                },
+                                onDelete = { if (hasSelection) showDeleteConfirm = true },
+                            )
+                        } else {
+                            FloatingSearchAndCreateDock(
+                                searchTextFieldState = searchTextFieldState,
+                                isDark = isDark,
+                                onClearSearch = { clearSearch(dismissKeyboard = false) },
+                                onCreateNote = onCreateNote,
+                            )
+                        }
+                    }
+                }
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colorScheme.surface.copy(alpha = 0.98f))
+                        .windowInsetsPadding(bottomImeInsets),
+                )
+            }
         }
         // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock
         HomeScrollJumpButton(
