@@ -83,6 +83,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -3258,6 +3259,24 @@ private fun InlineFindBar(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val imeInsets = WindowInsets.ime
+    var isFindFocused by remember { mutableStateOf(false) }
+    var findSawImeOpen by remember { mutableStateOf(false) }
+    val isFindImeOpen by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    LaunchedEffect(isFindFocused, isFindImeOpen) {
+        if (!isFindFocused) {
+            findSawImeOpen = false
+        } else if (isFindImeOpen) {
+            findSawImeOpen = true
+        } else if (findSawImeOpen) {
+            findSawImeOpen = false
+            focusManager.clearFocus(force = true)
+        }
+    }
     val barBg = if (isDark) {
         colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
     } else {
@@ -3310,12 +3329,13 @@ private fun InlineFindBar(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                        cursorBrush = SolidColor(colorScheme.primary),
+                        cursorBrush = SolidColor(if (isFindImeOpen) colorScheme.primary else Color.Transparent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onNextMatch() }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
+                            .onFocusChanged { isFindFocused = it.isFocused }
                             .semantics { contentDescription = "Find in note input" },
                     )
                 }

@@ -761,6 +761,19 @@ fun HomeScreen(
             !isImeOpen -> homeOwnsIme = false
         }
     }
+    // Clear Search focus as soon as the keyboard finishes dismissing so no blinking cursor
+    // remains in the Search bar when the keyboard is closed.
+    var searchSawImeOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(isSearchFocused, isImeOpen, isEditorVisible) {
+        if (!isSearchFocused || isEditorVisible) {
+            searchSawImeOpen = false
+        } else if (isImeOpen) {
+            searchSawImeOpen = true
+        } else if (searchSawImeOpen) {
+            searchSawImeOpen = false
+            focusManager.clearFocus(force = true)
+        }
+    }
     // Only lift Home's floating search dock when Home Search actually owns the keyboard, and
     // track live `WindowInsets.ime` 1:1 so it moves along with the keyboard both up and down.
     val bottomImeInsets = if ((homeOwnsIme || isSearchFocused) && !isEditorVisible) {
@@ -1962,6 +1975,7 @@ fun HomeScreen(
                             FloatingSearchAndCreateDock(
                                 searchTextFieldState = searchTextFieldState,
                                 isDark = isDark,
+                                showCursor = isImeOpen,
                                 onSearchFocusChanged = { focused ->
                                     isSearchFocused = focused
                                     if (focused && !isEditorVisible) {
@@ -2314,6 +2328,7 @@ private fun SelectionTopBar(
 private fun FloatingSearchAndCreateDock(
     searchTextFieldState: TextFieldState,
     isDark: Boolean,
+    showCursor: Boolean,
     onSearchFocusChanged: (Boolean) -> Unit,
     onClearSearch: () -> Unit,
     onCreateNote: () -> Unit,
@@ -2373,7 +2388,7 @@ private fun FloatingSearchAndCreateDock(
                         state = searchTextFieldState,
                         lineLimits = TextFieldLineLimits.SingleLine,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                        cursorBrush = SolidColor(colorScheme.primary),
+                        cursorBrush = SolidColor(if (showCursor) colorScheme.primary else Color.Transparent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         onKeyboardAction = { focusManager.clearFocus() },
                         decorator = { innerTextField ->
