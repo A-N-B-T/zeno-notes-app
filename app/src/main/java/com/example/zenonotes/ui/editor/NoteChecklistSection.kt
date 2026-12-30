@@ -400,7 +400,9 @@ private fun InteractiveChecklistRow(
                     ),
                 )
             }
-            CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+            CompactCursorHandleScope(
+                hideHandles = hideCursorHandles || fieldValue.selection.collapsed,
+            ) {
                 BasicTextField(
                     value = fieldValue,
                     onValueChange = { incoming ->

@@ -2348,7 +2348,7 @@ private fun VerticalNotePageContent(
                         color = metaColor.copy(alpha = 0.65f),
                     )
                 }
-                CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                CompactCursorHandleScope(hideHandles = true) {
                     BasicTextField(
                         value = uiState.title,
                         onValueChange = { incoming ->
@@ -2416,7 +2416,9 @@ private fun VerticalNotePageContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                    CompactCursorHandleScope(
+                        hideHandles = hideCursorHandles || bodyTextFieldValue.selection.collapsed,
+                    ) {
                         BasicTextField(
                             value = bodyTextFieldValue,
                             onValueChange = onBodyValueChange,
@@ -2767,7 +2769,7 @@ private fun HorizontalNotePagerContent(
                                 color = metaColor.copy(alpha = 0.65f),
                             )
                         }
-                        CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                        CompactCursorHandleScope(hideHandles = true) {
                             BasicTextField(
                                 value = uiState.title,
                                 onValueChange = { incoming ->
@@ -2855,7 +2857,9 @@ private fun HorizontalNotePagerContent(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                        CompactCursorHandleScope(
+                            hideHandles = hideCursorHandles || pageFieldValue.selection.collapsed,
+                        ) {
                             BasicTextField(
                                 value = pageFieldValue,
                                 onValueChange = { incomingSlice ->
@@ -3094,19 +3098,21 @@ private fun InlineFindBar(
                         color = colorScheme.outline,
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                    cursorBrush = SolidColor(colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onNextMatch() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester)
-                        .semantics { contentDescription = "Find in note input" },
-                )
+                CompactCursorHandleScope(hideHandles = true) {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onNextMatch() }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .semantics { contentDescription = "Find in note input" },
+                    )
+                }
             }
 
             if (query.isNotEmpty()) {

@@ -65,6 +65,8 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -81,6 +83,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -2436,32 +2439,46 @@ private fun FloatingSearchAndCreateDock(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.width(10.dp))
-                BasicTextField(
-                    state = searchTextFieldState,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                    cursorBrush = SolidColor(colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onKeyboardAction = { focusManager.clearFocus() },
-                    decorator = { innerTextField ->
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (!hasSearchText) {
-                                Text(
-                                    text = "Search notes",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colorScheme.outline,
-                                )
+                val baseSearchSelectionColors = LocalTextSelectionColors.current
+                val hideSearchCursorTeardrop = searchTextFieldState.selection.collapsed
+                val searchSelectionColors = remember(baseSearchSelectionColors, hideSearchCursorTeardrop) {
+                    if (hideSearchCursorTeardrop) {
+                        TextSelectionColors(
+                            handleColor = Color.Transparent,
+                            backgroundColor = baseSearchSelectionColors.backgroundColor,
+                        )
+                    } else {
+                        baseSearchSelectionColors
+                    }
+                }
+                CompositionLocalProvider(LocalTextSelectionColors provides searchSelectionColors) {
+                    BasicTextField(
+                        state = searchTextFieldState,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        onKeyboardAction = { focusManager.clearFocus() },
+                        decorator = { innerTextField ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (!hasSearchText) {
+                                    Text(
+                                        text = "Search notes",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.outline,
+                                    )
+                                }
+                                innerTextField()
                             }
-                            innerTextField()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { contentDescription = "Search notes" },
-                )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { contentDescription = "Search notes" },
+                    )
+                }
                 if (hasSearchText) {
                     Box(
                         modifier = Modifier
