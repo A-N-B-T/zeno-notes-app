@@ -32,11 +32,14 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+private val pendingUndoTokenGenerator = AtomicLong(0L)
 
 data class PendingUndoDeletion(
     val notes: List<NoteEntity>,
     val customMessage: String? = null,
-    val token: Long = System.nanoTime(),
+    val token: Long = pendingUndoTokenGenerator.incrementAndGet(),
 ) {
     val message: String
         get() = customMessage ?: if (notes.size == 1) "Moved to Trash" else "${notes.size} notes moved to Trash"

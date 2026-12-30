@@ -149,8 +149,6 @@ import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
-import com.example.zenonotes.ui.components.ZenoToastPill
-import com.example.zenonotes.ui.components.ZenoToastPopup
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
@@ -168,7 +166,6 @@ import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
 import com.example.zenonotes.ui.viewmodel.EditorUiState
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -307,6 +304,7 @@ fun NoteEditorScreen(
     onTogglePin: () -> Unit,
     onDeleteNote: () -> Unit,
     onSaveImmediately: () -> Unit,
+    onShowToast: (String) -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -699,16 +697,9 @@ fun NoteEditorScreen(
     var findQuery by remember { mutableStateOf("") }
     var activeMatchIndex by remember { mutableIntStateOf(0) }
 
-    // Floating editor toast (e.g. "Image added", "Sketch added", "Background removed")
-    var editorToastMessage by remember { mutableStateOf<String?>(null) }
-    var toastJob by remember { mutableStateOf<Job?>(null) }
+    // Route all editor toasts through the single unified top-level ZenoToastHost
     fun showEditorToast(message: String) {
-        toastJob?.cancel()
-        editorToastMessage = message
-        toastJob = scope.launch {
-            delay(2_600L)
-            editorToastMessage = null
-        }
+        onShowToast(message)
     }
 
     // Reset transient overlays whenever a different note is opened
@@ -1938,26 +1929,7 @@ fun NoteEditorScreen(
             }
         }
 
-        // Layer 5: Floating Editor Toast (e.g. "Image added", "Sketch added", "Background removed")
-        var lastToast by remember { mutableStateOf<String?>(null) }
-        if (editorToastMessage != null) {
-            lastToast = editorToastMessage
-        }
-        ZenoToastPopup(
-            visible = editorToastMessage != null,
-            bottomOffset = 78.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(bottomImeInsets)
-                .zIndex(40f),
-        ) {
-            val text = editorToastMessage ?: lastToast
-            if (!text.isNullOrBlank()) {
-                ZenoToastPill(message = text)
-            }
-        }
-
-        // Layer 6: Full-Screen Native Sketch Pad Overlay
+        // Layer 5: Full-Screen Native Sketch Pad Overlay
         AnimatedVisibility(
             visible = showSketchPad,
             enter = slideInVertically(

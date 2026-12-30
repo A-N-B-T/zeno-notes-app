@@ -19,15 +19,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,24 +35,24 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.zenonotes.di.AppContainer
-import com.example.zenonotes.ui.components.ZenoToastPill
-import com.example.zenonotes.ui.components.ZenoToastShadowBottomBleed
-import com.example.zenonotes.ui.components.ZenoToastShadowHorizontalBleed
-import com.example.zenonotes.ui.components.ZenoToastShadowTopBleed
+import com.example.zenonotes.ui.components.ZenoToastDefaultBottomOffset
+import com.example.zenonotes.ui.components.ZenoToastHost
+import com.example.zenonotes.ui.components.ZenoToastHostState
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -108,26 +103,45 @@ fun ZenoApp(
     }
 
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val toastHostState = remember { ZenoToastHostState() }
 
     var isEditorVisible by rememberSaveable { mutableStateOf(false) }
-    var activeToastJob by remember { mutableStateOf<Job?>(null) }
+    var activeUndoToastId by remember { mutableStateOf<Long?>(null) }
 
     fun showMessage(message: String) {
-        activeToastJob?.cancel()
-        snackbarHostState.currentSnackbarData?.dismiss()
-        activeToastJob = scope.launch {
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Short,
-            )
-        }
+        homeViewModel.dismissPendingUndo()
+        activeUndoToastId = null
+        toastHostState.show(
+            scope = scope,
+            message = message,
+        )
     }
 
     LaunchedEffect(homeViewModel) {
         homeViewModel.messages.collect { message ->
             showMessage(message)
+        }
+    }
+
+    LaunchedEffect(homeState.pendingUndo?.token) {
+        val pending = homeState.pendingUndo
+        if (pending != null) {
+            activeUndoToastId = toastHostState.show(
+                scope = scope,
+                message = pending.message,
+                actionLabel = "Undo",
+                actionContentDescription = "Undo delete",
+                onAction = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    homeViewModel.undoPendingDeletion()
+                },
+                autoDismiss = false,
+            )
+        } else {
+            activeUndoToastId?.let { toastHostState.dismiss(expectedId = it) }
+            activeUndoToastId = null
         }
     }
 
@@ -228,7 +242,6 @@ fun ZenoApp(
                 onClearSelection = homeViewModel::clearSelection,
                 onDeleteSelected = homeViewModel::deleteSelectedNotes,
                 onSwipeDeleteNote = homeViewModel::deleteNoteWithUndo,
-                onUndoDelete = homeViewModel::undoPendingDeletion,
                 onTogglePinSelected = homeViewModel::togglePinSelectedNotes,
                 onPersistReorder = homeViewModel::persistReorderedNotes,
                 onExportJson = {
@@ -241,7 +254,7 @@ fun ZenoApp(
                 onRestoreFromTrash = homeViewModel::restoreFromTrash,
                 onPermanentlyDeleteFromTrash = homeViewModel::permanentlyDeleteFromTrash,
                 onEmptyTrash = homeViewModel::emptyTrash,
-                isToastVisible = snackbarHostState.currentSnackbarData != null,
+                isToastVisible = toastHostState.isVisible,
             )
 
             AnimatedVisibility(
@@ -294,6 +307,7 @@ fun ZenoApp(
                         }
                     },
                     onSaveImmediately = editorViewModel::saveImmediately,
+                    onShowToast = ::showMessage,
                     onBack = {
                         editorViewModel.flushOnExit {
                             isEditorVisible = false
@@ -303,31 +317,14 @@ fun ZenoApp(
             }
 
             val bottomImeInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
-            SnackbarHost(
-                hostState = snackbarHostState,
+            ZenoToastHost(
+                hostState = toastHostState,
+                bottomOffset = ZenoToastDefaultBottomOffset,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(bottomImeInsets)
-                    .padding(bottom = (84.dp - ZenoToastShadowBottomBleed).coerceAtLeast(0.dp)),
-            ) { data ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = ZenoToastShadowHorizontalBleed,
-                            end = ZenoToastShadowHorizontalBleed,
-                            top = ZenoToastShadowTopBleed,
-                            bottom = ZenoToastShadowBottomBleed,
-                        ),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    ZenoToastPill(
-                        message = data.visuals.message,
-                        actionLabel = data.visuals.actionLabel,
-                        onAction = data.visuals.actionLabel?.let { { data.performAction() } },
-                    )
-                }
-            }
+                    .zIndex(100f),
+            )
         }
     }
 }

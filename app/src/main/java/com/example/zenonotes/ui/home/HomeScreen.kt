@@ -148,13 +148,10 @@ import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
 import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
 import com.example.zenonotes.ui.components.ZenoConfirmDialog
-import com.example.zenonotes.ui.components.ZenoToastPill
-import com.example.zenonotes.ui.components.ZenoToastPopup
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
-import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import java.util.Calendar
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -455,7 +452,6 @@ fun HomeScreen(
     onClearSelection: () -> Unit,
     onDeleteSelected: () -> Unit,
     onSwipeDeleteNote: (NoteEntity) -> Unit,
-    onUndoDelete: () -> Unit,
     onTogglePinSelected: () -> Unit,
     onPersistReorder: (List<NoteEntity>, List<NoteEntity>) -> Unit,
     onExportJson: () -> Unit,
@@ -631,6 +627,11 @@ fun HomeScreen(
         if (staggeredMutationNonce > 0) {
             delay(420L)
             allowStaggeredMutationAnim = false
+        }
+    }
+    LaunchedEffect(uiState.restoreGeneration) {
+        if (uiState.restoreGeneration > 0) {
+            triggerStaggeredMutationAnim()
         }
     }
     val isAnyGridScrolling = staggeredGridState.isScrollInProgress ||
@@ -2077,34 +2078,6 @@ fun HomeScreen(
                 .padding(bottom = 82.dp)
                 .zIndex(10f),
         )
-
-        // Pill-shaped Undo popup rising cleanly from the bottom above the floating dock
-        var lastUndoSnapshot by remember { mutableStateOf<PendingUndoDeletion?>(null) }
-        if (uiState.pendingUndo != null) {
-            lastUndoSnapshot = uiState.pendingUndo
-        }
-        ZenoToastPopup(
-            visible = uiState.pendingUndo != null,
-            bottomOffset = 84.dp,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(bottomImeInsets)
-                .zIndex(20f),
-        ) {
-            val undoData = uiState.pendingUndo ?: lastUndoSnapshot
-            if (undoData != null) {
-                ZenoToastPill(
-                    message = undoData.message,
-                    actionLabel = "Undo",
-                    actionContentDescription = "Undo delete",
-                    onAction = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        triggerStaggeredMutationAnim()
-                        onUndoDelete()
-                    },
-                )
-            }
-        }
 
         // Gliding top-right Settings Bubble Menu overlay
         SettingsBubbleMenuOverlay(
