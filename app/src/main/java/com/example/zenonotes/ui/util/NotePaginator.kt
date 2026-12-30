@@ -54,6 +54,21 @@ object NotePaginator {
 
         while (lineIndex < lines.size) {
             val isFirst = pages.isEmpty()
+
+            // Skip inter-page leading blank lines on pages 2..N (unless it is the final empty line
+            // created by pressing Enter past a full page) so pages start cleanly at the top margin.
+            if (!isFirst) {
+                while (lineIndex < lines.lastIndex) {
+                    val s = lines[lineIndex].start.coerceIn(0, content.length)
+                    val e = lines[lineIndex].end.coerceIn(s, content.length)
+                    if (s < e && content.substring(s, e).all { it == '\n' || it == ' ' }) {
+                        lineIndex++
+                    } else {
+                        break
+                    }
+                }
+            }
+
             val maxHeightPx = if (isFirst) safeFirstHeight else safeNextHeight
             val firstLineIndex = lineIndex
             val pageTopPx = lines[firstLineIndex].topPx
@@ -77,10 +92,10 @@ object NotePaginator {
                 content.length
             } else {
                 var end = rawEnd
-                if (end > pageStart && (content[end - 1] == '\n' || content[end - 1] == ' ')) {
+                while (end > pageStart && (content[end - 1] == '\n' || content[end - 1] == ' ')) {
                     end--
                 }
-                end
+                if (end == pageStart) rawEnd else end
             }
 
             pages.add(

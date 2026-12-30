@@ -1,6 +1,11 @@
 package com.example.zenonotes
 
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.zenonotes.ui.editor.EDITOR_HANDLE_SCALE
+import com.example.zenonotes.ui.editor.HandleScaledDensity
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
@@ -588,6 +593,65 @@ class EditorFeaturesUnitTest {
     fun editorPageIndicatorOnlyShowsInHorizontalMode() {
         assertTrue(shouldShowEditorPageIndicator(EditorPageViewMode.HORIZONTAL))
         assertFalse(shouldShowEditorPageIndicator(EditorPageViewMode.VERTICAL))
+    }
+
+    @Test
+    fun handleScaledDensityPreservesExactSpPixelsWhileScalingDpHandles() {
+        val base = Density(density = 2.625f, fontScale = 1.0f)
+        val scaled = HandleScaledDensity(base = base, handleScale = EDITOR_HANDLE_SCALE)
+
+        // Dp handles shrink by EDITOR_HANDLE_SCALE (25.dp -> 16.5.dp equivalent px)
+        val baseHandlePx = with(base) { 25.dp.toPx() }
+        val scaledHandlePx = with(scaled) { 25.dp.toPx() }
+        assertEquals(baseHandlePx * EDITOR_HANDLE_SCALE, scaledHandlePx, 0.01f)
+
+        // Every Sp size (body, lineHeight, title, large headline) stays bit-for-bit invariant
+        // in both directions (sp -> px AND px -> sp, used by Compose's resolveLineHeightInPx).
+        for (sizeSp in listOf(12f, 16f, 24f, 28f, 34f, 72f)) {
+            val basePx = with(base) { sizeSp.sp.toPx() }
+            val scaledPx = with(scaled) { sizeSp.sp.toPx() }
+            assertEquals("sp->px mismatch for ${sizeSp}sp", basePx, scaledPx, 0.01f)
+
+            val roundTripSp = with(scaled) { scaledPx.toSp() }
+            assertEquals("px->sp mismatch for ${sizeSp}sp", sizeSp, roundTripSp.value, 0.01f)
+        }
+    }
+
+    @Test
+    fun paginatorLineMetricsTrimsParagraphBreakNewlinesWithoutPhantomBlankLines() {
+        val content = "Paragraph one.\n\nParagraph two."
+        // Line 0: "Paragraph one.\n" (0..15), Line 1: "\n" (15..16), Line 2: "Paragraph two." (16..30)
+        val measured = listOf(
+            MeasuredVisualLine(start = 0, end = 15, topPx = 0f, bottomPx = 24f),
+            MeasuredVisualLine(start = 15, end = 16, topPx = 24f, bottomPx = 48f),
+            MeasuredVisualLine(start = 16, end = 30, topPx = 48f, bottomPx = 72f),
+        )
+
+        // Case A: Page 1 fits Line 0 + blank Line 1 -> trailing "\n\n" must not leave a trailing '\n' on Page 1
+        val pagesA = NotePaginator.paginateByLineMetrics(
+            content = content,
+            lines = measured,
+            firstPageMaxHeightPx = 50f,
+            subsequentPageMaxHeightPx = 50f,
+        )
+        assertEquals(2, pagesA.size)
+        assertEquals("Paragraph one.", pagesA[0].text)
+        assertEquals("Paragraph two.", pagesA[1].text)
+        assertEquals(
+            "Paragraph one! \n\nParagraph two.",
+            NotePaginator.applyPageEdit(content, pagesA[0], "Paragraph one! "),
+        )
+
+        // Case B: Page 1 fits only Line 0 -> Page 2 must skip the leading blank Line 1
+        val pagesB = NotePaginator.paginateByLineMetrics(
+            content = content,
+            lines = measured,
+            firstPageMaxHeightPx = 24f,
+            subsequentPageMaxHeightPx = 50f,
+        )
+        assertEquals(2, pagesB.size)
+        assertEquals("Paragraph one.", pagesB[0].text)
+        assertEquals("Paragraph two.", pagesB[1].text)
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

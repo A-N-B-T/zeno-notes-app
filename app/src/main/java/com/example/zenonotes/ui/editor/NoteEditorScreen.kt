@@ -136,6 +136,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -184,8 +186,42 @@ internal fun shouldShowEditorPageIndicator(pageViewMode: EditorPageViewMode): Bo
     pageViewMode == EditorPageViewMode.HORIZONTAL
 
 /**
+ * Scales `dp` units (such as Compose's hardcoded 25.dp cursor/selection teardrop handles) by
+ * [handleScale] while delegating all `sp` conversions directly to [base].
+ *
+ * Plain `Density(density * 0.66f, fontScale / 0.66f)` triggers Android 14+ nonlinear font scaling
+ * (`FontScaleConverter` activates whenever `fontScale >= 1.15f`), which shrinks editor titles and
+ * body lines inside `BasicTextField` relative to `TextMeasurer` and creates a large bottom gap in
+ * Horizontal page mode. Delegating `sp` conversions to [base] keeps every `.sp` measurement
+ * bit-for-bit identical to [base] (including the user's OS font scale) while keeping compact handles.
+ */
+internal class HandleScaledDensity(
+    private val base: Density,
+    private val handleScale: Float,
+) : Density {
+    override val density: Float = base.density * handleScale
+    override val fontScale: Float = base.fontScale / handleScale
+
+    override fun TextUnit.toDp(): Dp =
+        (with(base) { this@toDp.toPx() } / this@HandleScaledDensity.density).dp
+
+    override fun Dp.toSp(): TextUnit {
+        val px = this@toSp.value * this@HandleScaledDensity.density
+        return with(base) { px.toSp() }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is HandleScaledDensity) return false
+        return base == other.base && handleScale == other.handleScale
+    }
+
+    override fun hashCode(): Int = 31 * base.hashCode() + handleScale.hashCode()
+}
+
+/**
  * Scales Compose's hardcoded 25.dp cursor/selection teardrop handles down to a sleek ~16.5.dp
- * while keeping all `.sp` typography sizes and line heights 100% invariant (`density * fontScale`),
+ * while keeping all `.sp` typography sizes and line heights 100% invariant with [LocalDensity],
  * and immediately hides handle tinting whenever overlays/menus are active.
  */
 @Composable
@@ -196,9 +232,9 @@ internal fun CompactCursorHandleScope(
 ) {
     val baseDensity = LocalDensity.current
     val compactDensity = remember(baseDensity, handleScale) {
-        Density(
-            density = baseDensity.density * handleScale,
-            fontScale = baseDensity.fontScale / handleScale,
+        HandleScaledDensity(
+            base = baseDensity,
+            handleScale = handleScale,
         )
     }
     val baseSelectionColors = LocalTextSelectionColors.current
@@ -2537,14 +2573,18 @@ private fun VerticalNotePageContent(
                 )
             }
 
-            // Recomposition-free bottom clearance above floating toolbar + keyboard
+            // Recomposition-free bottom clearance above floating toolbar + keyboard.
+            // The parent Column already applies 20.dp bottom padding, and the card sits 74.dp above
+            // navigationBars while the 54.dp toolbar sits 10.dp above nav/IME, so `(imeLift - 10.dp)`
+            // already reaches the top of the floating toolbar; adding 8.dp (+ 20.dp Column padding)
+            // keeps a consistent 28.dp breathing margin whether the keyboard is up or down.
             Spacer(
                 modifier = Modifier.layout { measurable, constraints ->
                     val imeLift = imeAboveNavInsets.getBottom(this)
                     val clearancePx = if (imeLift > 0) {
-                        (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
+                        (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 8.dp.roundToPx()
                     } else {
-                        28.dp.roundToPx()
+                        8.dp.roundToPx()
                     }
                     val placeable = measurable.measure(
                         constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
@@ -2611,7 +2651,7 @@ private fun HorizontalNotePagerContent(
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
     val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }
-    val pageComfortableBottomMarginPx = with(density) { 24.dp.toPx() }
+    val pageComfortableBottomMarginPx = with(density) { 20.dp.toPx() }
     val pageToolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
 
     val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -3138,12 +3178,16 @@ private fun HorizontalNotePagerContent(
                             )
                         }
 
-                        // Recomposition-free bottom clearance above floating toolbar + keyboard
+                        // Recomposition-free bottom clearance above floating toolbar + keyboard.
+                        // Card bottom is 74.dp above navigationBars and the 54.dp toolbar sits
+                        // 10.dp above nav/IME, so `(imeLift - 10.dp)` reaches the toolbar's top
+                        // edge; adding 20.dp keeps the exact same 20.dp bottom margin when the
+                        // keyboard is up as when it is down.
                         Spacer(
                             modifier = Modifier.layout { measurable, constraints ->
                                 val imeLift = imeAboveNavInsets.getBottom(this)
                                 val clearancePx = if (imeLift > 0) {
-                                    (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
+                                    (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 20.dp.roundToPx()
                                 } else {
                                     20.dp.roundToPx()
                                 }
