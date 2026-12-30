@@ -320,13 +320,17 @@ fun ZenoApp(
                 )
             }
 
-            val bottomImeInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
+            val toastInsets = if (toastHostState.isVisible) {
+                WindowInsets.navigationBars.union(WindowInsets.ime)
+            } else {
+                WindowInsets.navigationBars
+            }
             ZenoToastHost(
                 hostState = toastHostState,
                 bottomOffset = ZenoToastDefaultBottomOffset,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(bottomImeInsets)
+                    .windowInsetsPadding(toastInsets)
                     .zIndex(100f),
             )
         }

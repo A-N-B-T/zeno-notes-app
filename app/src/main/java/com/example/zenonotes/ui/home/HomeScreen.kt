@@ -27,7 +27,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +37,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -430,7 +428,6 @@ private fun isNoteItemKey(key: Any): Boolean {
     return !str.startsWith("section_header_") && !str.startsWith("date_bucket_")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -742,12 +739,20 @@ fun HomeScreen(
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
-    val imeTargetInsets = WindowInsets.imeAnimationTarget
     val navInsets = WindowInsets.navigationBars
     var isSearchFocused by remember { mutableStateOf(false) }
     var homeOwnsIme by remember { mutableStateOf(false) }
+    val latestIsEditorVisible by rememberUpdatedState(isEditorVisible)
+    val latestIsSearchFocused by rememberUpdatedState(isSearchFocused)
+    val latestHomeOwnsIme by rememberUpdatedState(homeOwnsIme)
+    // Short-circuit IME reads while the Editor is visible or Home doesn't own the keyboard so
+    // opening/closing the Editor keyboard never recomposes HomeScreen on the UI thread.
     val isImeOpen by remember(imeInsets, density) {
-        derivedStateOf { imeInsets.getBottom(density) > 0 }
+        derivedStateOf {
+            !latestIsEditorVisible &&
+                (latestHomeOwnsIme || latestIsSearchFocused) &&
+                imeInsets.getBottom(density) > 0
+        }
     }
     LaunchedEffect(isSearchFocused, isEditorVisible, isImeOpen) {
         when {
@@ -756,11 +761,10 @@ fun HomeScreen(
             !isImeOpen -> homeOwnsIme = false
         }
     }
-    // Only lift Home's floating search dock when Home Search actually owns the keyboard.
-    // Prevents the Search bar + `+` button from jumping onto the closing Editor keyboard
-    // when exiting a note via back (matching Google Keep).
+    // Only lift Home's floating search dock when Home Search actually owns the keyboard, and
+    // track live `WindowInsets.ime` 1:1 so it moves along with the keyboard both up and down.
     val bottomImeInsets = if ((homeOwnsIme || isSearchFocused) && !isEditorVisible) {
-        navInsets.union(imeInsets).union(imeTargetInsets)
+        navInsets.union(imeInsets)
     } else {
         navInsets
     }

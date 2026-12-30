@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -142,6 +143,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1281,15 +1283,12 @@ fun NoteEditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Combine live IME insets with imeAnimationTarget:
-        // - Going UP: imeAnimationTarget lifts the floating toolbar immediately to its final
-        //   position on Frame 0 (matching Google Keep) so Samsung Keyboard / Gboard never
-        //   covers or sticks over the toolbar while rising.
-        // - Going DOWN: imeAnimationTarget drops to 0 immediately while WindowInsets.ime glides
-        //   down 1:1 with the closing keyboard.
-        val bottomImeInsets = WindowInsets.navigationBars
-            .union(WindowInsets.ime)
-            .union(WindowInsets.imeAnimationTarget)
+        // Live per-frame IME insets so the floating bottom toolbar moves 1:1 along with the
+        // keyboard both going UP and going DOWN. The toolbar uses placement-only `.offset {}`
+        // (zero per-frame re-measure/recomposition) so it never lags behind or jumps ahead.
+        val navBarInsets = WindowInsets.navigationBars
+        val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
+        val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
 
         // Layer 2: Main vertical column — Top Bar + Inline Find Bar + Rounded Note Card
         // Keeping the paper card free of per-frame imePadding() avoids re-measuring BasicTextField
@@ -1708,7 +1707,8 @@ fun NoteEditorScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .windowInsetsPadding(bottomImeInsets)
+                .navigationBarsPadding()
+                .offset { IntOffset(0, -liveImeAboveNavInsets.getBottom(this)) }
                 .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                 .zIndex(20f),
         )
@@ -1785,7 +1785,7 @@ fun NoteEditorScreen(
                 requestCameraAction()
             },
             modifier = Modifier
-                .windowInsetsPadding(bottomImeInsets)
+                .windowInsetsPadding(if (showInsertMenu) liveBottomImeInsets else navBarInsets)
                 .zIndex(32f),
         )
 
@@ -1807,7 +1807,7 @@ fun NoteEditorScreen(
             },
             onDismiss = { showFontSizeMenu = false },
             modifier = Modifier
-                .windowInsetsPadding(bottomImeInsets)
+                .windowInsetsPadding(if (showFontSizeMenu) liveBottomImeInsets else navBarInsets)
                 .zIndex(33f),
         )
 
@@ -1822,7 +1822,7 @@ fun NoteEditorScreen(
             },
             onDismiss = { showAlignmentMenu = false },
             modifier = Modifier
-                .windowInsetsPadding(bottomImeInsets)
+                .windowInsetsPadding(if (showAlignmentMenu) liveBottomImeInsets else navBarInsets)
                 .zIndex(33f),
         )
 
@@ -1830,7 +1830,7 @@ fun NoteEditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(bottomImeInsets)
+                .windowInsetsPadding(if (activeToolbarColorPicker != null) liveBottomImeInsets else navBarInsets)
                 .zIndex(34f),
         ) {
             if (activeToolbarColorPicker != null) {
@@ -1935,7 +1935,7 @@ fun NoteEditorScreen(
                         onClick = { closeCustomColorModal() },
                     )
                     .statusBarsPadding()
-                    .windowInsetsPadding(bottomImeInsets)
+                    .windowInsetsPadding(liveBottomImeInsets)
                     .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
