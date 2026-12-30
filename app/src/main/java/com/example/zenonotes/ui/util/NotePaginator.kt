@@ -10,12 +10,94 @@ data class NotePage(
     val isFirstPage: Boolean,
 )
 
+data class MeasuredVisualLine(
+    val start: Int,
+    val end: Int,
+    val topPx: Float,
+    val bottomPx: Float,
+)
+
 /**
  * Splits note body text into balanced horizontal book-style pages while tracking
  * exact character offsets into the full note string for lossless editing and
  * accurate Find-in-note page navigation.
  */
 object NotePaginator {
+
+    /**
+     * Paginates [content] using exact visual line bounds produced by Compose's `TextMeasurer`
+     * so every page fills cleanly down to the bottom margin with zero oversized gaps regardless
+     * of font size, variable-width characters, rich-text spans, or blank lines.
+     */
+    fun paginateByLineMetrics(
+        content: String,
+        lines: List<MeasuredVisualLine>,
+        firstPageMaxHeightPx: Float,
+        subsequentPageMaxHeightPx: Float,
+    ): List<NotePage> {
+        if (content.isEmpty() || lines.isEmpty()) {
+            return listOf(
+                NotePage(
+                    pageIndex = 0,
+                    startIndex = 0,
+                    endIndex = 0,
+                    text = "",
+                    isFirstPage = true,
+                ),
+            )
+        }
+
+        val safeFirstHeight = firstPageMaxHeightPx.coerceAtLeast(1f)
+        val safeNextHeight = subsequentPageMaxHeightPx.coerceAtLeast(1f)
+        val pages = mutableListOf<NotePage>()
+        var lineIndex = 0
+
+        while (lineIndex < lines.size) {
+            val isFirst = pages.isEmpty()
+            val maxHeightPx = if (isFirst) safeFirstHeight else safeNextHeight
+            val firstLineIndex = lineIndex
+            val pageTopPx = lines[firstLineIndex].topPx
+            var lastFittingLine = firstLineIndex
+
+            var probe = firstLineIndex + 1
+            while (probe < lines.size) {
+                if (lines[probe].bottomPx - pageTopPx <= maxHeightPx + 0.5f) {
+                    lastFittingLine = probe
+                    probe++
+                } else {
+                    break
+                }
+            }
+
+            val pageStart = lines[firstLineIndex].start.coerceIn(0, content.length)
+            val rawEnd = lines[lastFittingLine].end.coerceIn(pageStart, content.length)
+            val hasMoreLines = lastFittingLine + 1 < lines.size
+
+            val visibleEnd = if (!hasMoreLines) {
+                content.length
+            } else {
+                var end = rawEnd
+                if (end > pageStart && (content[end - 1] == '\n' || content[end - 1] == ' ')) {
+                    end--
+                }
+                end
+            }
+
+            pages.add(
+                NotePage(
+                    pageIndex = pages.size,
+                    startIndex = pageStart,
+                    endIndex = visibleEnd,
+                    text = content.substring(pageStart, visibleEnd),
+                    isFirstPage = isFirst,
+                ),
+            )
+
+            lineIndex = lastFittingLine + 1
+        }
+
+        return pages
+    }
 
     fun paginate(
         content: String,
@@ -138,6 +220,7 @@ object NotePaginator {
         var index = start
         var usedLines = 0
         var lastParagraphBreak = -1
+        var linesAtLastParagraphBreak = 0
         var lastLineBreak = -1
 
         while (index < total) {
@@ -153,6 +236,7 @@ object NotePaginator {
                     lastLineBreak = index
                     if (lineLen == 0 || (index < total && content[index] == '\n')) {
                         lastParagraphBreak = index
+                        linesAtLastParagraphBreak = usedLines
                     }
                 }
                 if (usedLines == maxLines) {
@@ -160,8 +244,8 @@ object NotePaginator {
                 }
             } else {
                 val remainingLines = maxLines - usedLines
-                // If we already filled most of the page and have a clean paragraph break, use it
-                if (lastParagraphBreak > start && usedLines >= (maxLines * 0.68f).toInt()) {
+                // Only break early at a paragraph break if that break itself sits near the bottom of the page
+                if (lastParagraphBreak > start && linesAtLastParagraphBreak >= (maxLines * 0.88f).toInt()) {
                     return lastParagraphBreak
                 }
                 if (remainingLines <= 0) {

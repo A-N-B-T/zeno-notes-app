@@ -13,7 +13,9 @@ import com.example.zenonotes.data.repository.NoteRepository
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteFindHelper
+import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import kotlinx.coroutines.Dispatchers
@@ -449,6 +451,109 @@ class EditorFeaturesUnitTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun paginatorLineMetricsFillsFirstPageCompletelyWithoutLargeBottomGap() {
+        // 30 lines, each 24px tall, with an early blank paragraph break at line 6.
+        // Page 1 holds 24 lines (576px); it must fill all 24 lines instead of breaking early at line 6.
+        val rawLines = (1..30).map { i -> if (i == 6) "" else "Line $i content" }
+        val content = rawLines.joinToString("\n")
+        val measured = mutableListOf<MeasuredVisualLine>()
+        var offset = 0
+        rawLines.forEachIndexed { idx, lineText ->
+            val end = if (idx < rawLines.lastIndex) offset + lineText.length + 1 else offset + lineText.length
+            measured.add(
+                MeasuredVisualLine(
+                    start = offset,
+                    end = end,
+                    topPx = idx * 24f,
+                    bottomPx = (idx + 1) * 24f,
+                ),
+            )
+            offset = end
+        }
+
+        val pages = NotePaginator.paginateByLineMetrics(
+            content = content,
+            lines = measured,
+            firstPageMaxHeightPx = 576f,
+            subsequentPageMaxHeightPx = 624f,
+        )
+
+        assertEquals(2, pages.size)
+        assertEquals(24, pages[0].text.split("\n").size)
+        assertTrue(pages[0].text.endsWith("Line 24 content"))
+        assertTrue(pages[1].text.startsWith("Line 25 content"))
+        assertTrue(pages[1].text.endsWith("Line 30 content"))
+
+        // Fallback character paginator must also not leave a huge half-page gap after an early blank line
+        val fallbackPages = NotePaginator.paginate(
+            content = content,
+            charsPerLine = 40,
+            firstPageLines = 24,
+            subsequentPageLines = 26,
+        )
+        assertEquals(2, fallbackPages.size)
+        assertTrue(fallbackPages[0].text.split("\n").size >= 22)
+    }
+
+    @Test
+    fun paginatorLineMetricsCreatesSecondPageWhenPressingEnterPastFullFirstPage() {
+        val rawLines = (1..24).map { "Line $it" }
+        val content = rawLines.joinToString("\n") + "\n"
+        val measured = mutableListOf<MeasuredVisualLine>()
+        var offset = 0
+        rawLines.forEachIndexed { idx, lineText ->
+            val end = offset + lineText.length + 1
+            measured.add(MeasuredVisualLine(offset, end, idx * 24f, (idx + 1) * 24f))
+            offset = end
+        }
+        // Final empty visual line representing the trailing newline
+        measured.add(MeasuredVisualLine(content.length, content.length, 24 * 24f, 25 * 24f))
+
+        val pages = NotePaginator.paginateByLineMetrics(
+            content = content,
+            lines = measured,
+            firstPageMaxHeightPx = 24 * 24f,
+            subsequentPageMaxHeightPx = 26 * 24f,
+        )
+
+        assertEquals(2, pages.size)
+        assertEquals("", pages[1].text)
+        assertEquals(content.length, pages[1].startIndex)
+        assertEquals(1, NotePaginator.pageIndexForContentOffset(pages, content.length))
+
+        // Typing on empty Page 2 splices losslessly after the trailing newline
+        val afterType = NotePaginator.applyPageEdit(content, pages[1], "Next page")
+        assertEquals(content + "Next page", afterType)
+    }
+
+    @Test
+    fun rapidSequentialHorizontalPageEditsWithLiveEndIndexNeverDuplicateCharactersRightOfCursor() {
+        // Simulates multiple fast keystrokes arriving before recomposition updates the NotePage snapshot
+        var fullContent = "sadfasdfaaaag"
+        var liveStart = 0
+        var liveEnd = fullContent.length
+        var sliceText = fullContent
+
+        for (ch in "e45y4w5 45qwy") {
+            val nextSliceText = sliceText + ch
+            val livePage = NotePage(
+                pageIndex = 0,
+                startIndex = liveStart,
+                endIndex = liveEnd,
+                text = sliceText,
+                isFirstPage = true,
+            )
+            fullContent = NotePaginator.applyPageEdit(fullContent, livePage, nextSliceText)
+            liveEnd = liveStart + nextSliceText.length
+            sliceText = nextSliceText
+        }
+
+        assertEquals("sadfasdfaaaage45y4w5 45qwy", fullContent)
+        assertEquals(fullContent, sliceText)
+        assertEquals(fullContent.length, liveEnd)
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

@@ -64,8 +64,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -112,6 +110,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -128,7 +131,10 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -154,6 +160,7 @@ import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFindHelper
@@ -241,6 +248,40 @@ private data class HorizontalCaretScrollState(
     val maxScroll: Int,
 )
 
+private data class HorizontalPageEditOutcome(
+    val pageValue: TextFieldValue,
+    val fullText: String,
+    val globalSelection: TextRange,
+    val textChanged: Boolean,
+)
+
+private class LivePageSliceState(
+    var startIndex: Int,
+    var endIndex: Int,
+    var syncedFullText: String,
+)
+
+private fun mapGlobalSelectionToPage(
+    globalSelection: TextRange,
+    page: NotePage,
+): TextRange {
+    val len = page.text.length
+    val gStart = minOf(globalSelection.start, globalSelection.end)
+    val gEnd = maxOf(globalSelection.start, globalSelection.end)
+    return when {
+        gStart >= page.startIndex && gEnd <= page.endIndex -> TextRange(
+            (globalSelection.start - page.startIndex).coerceIn(0, len),
+            (globalSelection.end - page.startIndex).coerceIn(0, len),
+        )
+        gEnd <= page.startIndex -> TextRange(0)
+        gStart >= page.endIndex -> TextRange(len)
+        else -> TextRange(
+            (globalSelection.start - page.startIndex).coerceIn(0, len),
+            (globalSelection.end - page.startIndex).coerceIn(0, len),
+        )
+    }
+}
+
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
@@ -320,6 +361,7 @@ fun NoteEditorScreen(
     var pendingChecklistFocusId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
     var bodyFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
+    var horizontalEditNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
 
     fun requestBodyFocus() {
@@ -531,10 +573,10 @@ fun NoteEditorScreen(
     }
 
     fun handleHorizontalPageEdit(
-        page: NotePage,
+        livePage: NotePage,
         previousPageValue: TextFieldValue,
         incomingPageValue: TextFieldValue,
-    ): TextFieldValue {
+    ): HorizontalPageEditOutcome {
         val listContinuation = if (incomingPageValue.text != previousPageValue.text) {
             EditorListHelper.handleEnterContinuation(
                 oldText = previousPageValue.text,
@@ -552,17 +594,19 @@ fun NoteEditorScreen(
         }
 
         val currentFullText = bodyTextFieldValue.text
-        val prevGlobalStart = (page.startIndex + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
-        val prevGlobalEnd = (page.startIndex + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
+        val safeStart = livePage.startIndex.coerceIn(0, currentFullText.length)
+        val safeEnd = livePage.endIndex.coerceIn(safeStart, currentFullText.length)
+        val prevGlobalStart = (safeStart + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
+        val prevGlobalEnd = (safeStart + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
 
         if (resolvedPageValue.text != previousPageValue.text) {
             val updatedFull = NotePaginator.applyPageEdit(
                 fullContent = currentFullText,
-                page = page,
+                page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
                 updatedPageText = resolvedPageValue.text,
             )
-            val nextGlobalStart = (page.startIndex + resolvedPageValue.selection.start).coerceIn(0, updatedFull.length)
-            val nextGlobalEnd = (page.startIndex + resolvedPageValue.selection.end).coerceIn(0, updatedFull.length)
+            val nextGlobalStart = (safeStart + resolvedPageValue.selection.start).coerceIn(0, updatedFull.length)
+            val nextGlobalEnd = (safeStart + resolvedPageValue.selection.end).coerceIn(0, updatedFull.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
             val editTypingStyle = if (listContinuation != null) RichTextStyle() else typingStyle
             val nextSpans = RichTextSpanEngine.applyTextEdit(
@@ -578,6 +622,7 @@ fun NoteEditorScreen(
             bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
             localSpans = nextSpans
             globalBodySelection = nextGlobalSel
+            horizontalEditNonce++
             onContentChange(updatedFull, nextSpans, nextGlobalSel)
             if (updatedFull.length < currentFullText.length) {
                 typingStyle = RichTextSpanEngine.resolveStyleAt(
@@ -587,9 +632,15 @@ fun NoteEditorScreen(
                     textLength = updatedFull.length,
                 )
             }
+            return HorizontalPageEditOutcome(
+                pageValue = resolvedPageValue,
+                fullText = updatedFull,
+                globalSelection = nextGlobalSel,
+                textChanged = true,
+            )
         } else if (resolvedPageValue.selection != previousPageValue.selection) {
-            val nextGlobalStart = (page.startIndex + resolvedPageValue.selection.start).coerceIn(0, currentFullText.length)
-            val nextGlobalEnd = (page.startIndex + resolvedPageValue.selection.end).coerceIn(0, currentFullText.length)
+            val nextGlobalStart = (safeStart + resolvedPageValue.selection.start).coerceIn(0, currentFullText.length)
+            val nextGlobalEnd = (safeStart + resolvedPageValue.selection.end).coerceIn(0, currentFullText.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
             bodyTextFieldValue = bodyTextFieldValue.copy(selection = nextGlobalSel)
             globalBodySelection = nextGlobalSel
@@ -599,8 +650,48 @@ fun NoteEditorScreen(
                 selectionEnd = nextGlobalEnd,
                 textLength = currentFullText.length,
             )
+            return HorizontalPageEditOutcome(
+                pageValue = resolvedPageValue,
+                fullText = currentFullText,
+                globalSelection = nextGlobalSel,
+                textChanged = false,
+            )
         }
-        return resolvedPageValue
+        return HorizontalPageEditOutcome(
+            pageValue = resolvedPageValue,
+            fullText = currentFullText,
+            globalSelection = globalBodySelection,
+            textChanged = false,
+        )
+    }
+
+    fun handleHorizontalPageBackspaceAtStart(page: NotePage) {
+        val currentFullText = bodyTextFieldValue.text
+        val deleteIndex = page.startIndex - 1
+        if (deleteIndex < 0 || deleteIndex >= currentFullText.length) return
+        val updatedFull = currentFullText.removeRange(deleteIndex, deleteIndex + 1)
+        val nextSel = TextRange(deleteIndex.coerceIn(0, updatedFull.length))
+        val nextSpans = RichTextSpanEngine.applyTextEdit(
+            oldText = currentFullText,
+            newText = updatedFull,
+            oldSpans = localSpans,
+            oldSelectionStart = page.startIndex.coerceIn(0, currentFullText.length),
+            oldSelectionEnd = page.startIndex.coerceIn(0, currentFullText.length),
+            newSelectionStart = nextSel.start,
+            newSelectionEnd = nextSel.end,
+            typingStyle = typingStyle,
+        )
+        bodyTextFieldValue = TextFieldValue(updatedFull, nextSel)
+        localSpans = nextSpans
+        globalBodySelection = nextSel
+        horizontalEditNonce++
+        onContentChange(updatedFull, nextSpans, nextSel)
+        typingStyle = RichTextSpanEngine.resolveStyleAt(
+            spans = nextSpans,
+            selectionStart = nextSel.start,
+            selectionEnd = nextSel.end,
+            textLength = updatedFull.length,
+        )
     }
 
     // Find in note state
@@ -1398,6 +1489,8 @@ fun NoteEditorScreen(
                                     uiState = uiState,
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
+                                    globalBodySelection = globalBodySelection,
+                                    horizontalEditNonce = horizontalEditNonce,
                                     isBodyFocused = isBodyFocused,
                                     hideCursorHandles = hideCursorHandles,
                                     editedLabel = editedLabel,
@@ -1423,11 +1516,13 @@ fun NoteEditorScreen(
                                         applyProgrammaticBodyEdit(nextBody, overflow.length)
                                     },
                                     onPageBodyValueChange = ::handleHorizontalPageEdit,
+                                    onPageBackspaceAtStart = ::handleHorizontalPageBackspaceAtStart,
                                     onBodyFocusChanged = { focused ->
                                         isBodyFocused = focused
                                         if (focused) focusedChecklistItemId = null
                                     },
                                     onEmptyCanvasTap = ::handleEmptyCanvasTap,
+                                    onClosePopovers = { closeAllToolbarPopovers() },
                                     onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
                                     onToggleChecklistItem = ::handleToggleChecklistItem,
                                     onChecklistItemTextChange = onChecklistItemTextChange,
@@ -2492,6 +2587,8 @@ private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
     bodyText: String,
     bodySpans: List<RichTextSpan>,
+    globalBodySelection: TextRange,
+    horizontalEditNonce: Int,
     isBodyFocused: Boolean,
     hideCursorHandles: Boolean,
     editedLabel: String,
@@ -2513,9 +2610,11 @@ private fun HorizontalNotePagerContent(
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
-    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> TextFieldValue,
+    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> HorizontalPageEditOutcome,
+    onPageBackspaceAtStart: (NotePage) -> Unit,
     onBodyFocusChanged: (Boolean) -> Unit,
     onEmptyCanvasTap: () -> Unit,
+    onClosePopovers: () -> Unit,
     onToggleCompletedExpanded: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onChecklistItemTextChange: (String, String) -> Unit,
@@ -2529,32 +2628,77 @@ private fun HorizontalNotePagerContent(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
+    val textMeasurer = rememberTextMeasurer()
     val metaColor = if (hasCustomBackground) colorScheme.onSurfaceVariant else colorScheme.outline
     val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
-    val pageTopPaddingPx = with(density) { 20.dp.toPx() }
-    val pageTopSafeMarginPx = with(density) { 24.dp.toPx() }
-    val pageComfortableBottomMarginPx = with(density) { 28.dp.toPx() }
+    val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
+    val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }
+    val pageComfortableBottomMarginPx = with(density) { 24.dp.toPx() }
     val pageToolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
-    val closedIndicatorPx = with(density) { 44.dp.toPx() }
+
+    val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
+        color = colorScheme.onSurface,
+        fontSize = fontSizeSp.sp,
+        lineHeight = (fontSizeSp * 1.5f).sp,
+        textAlign = textAlign,
+    )
+    val titleStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface)
+    val metaStyle = MaterialTheme.typography.labelSmall
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Compute responsive page capacity from actual card viewport size
-        val contentWidthDp = (maxWidth.value - 44f).coerceAtLeast(180f)
-        val contentHeightDp = (maxHeight.value - 96f).coerceAtLeast(180f)
-        val charsPerLine = (contentWidthDp / 8.6f).roundToInt().coerceIn(24, 58)
-        val totalLines = (contentHeightDp / 25.5f).toInt().coerceAtLeast(8)
-        val titleBlockLines = if (uiState.title.isBlank()) 4 else (4 + (uiState.title.length / 22).coerceAtMost(3))
-        val firstPageLines = (totalLines - titleBlockLines).coerceAtLeast(6)
-        val subsequentPageLines = (totalLines - 1).coerceAtLeast(8)
+        val contentWidthPx = with(density) {
+            (maxWidth - 44.dp).coerceAtLeast(180.dp).roundToPx()
+        }
+        val cardHeightPx = with(density) { maxHeight.toPx() }
+        val headerMetaHeightPx = remember(metaStyle, density) {
+            textMeasurer.measure(text = "Page 1/1", style = metaStyle).size.height.toFloat() +
+                with(density) { 30.dp.toPx() } // 20.dp top + 10.dp bottom header padding
+        }
+        val titleHeightPx = remember(uiState.title, contentWidthPx, titleStyle) {
+            textMeasurer.measure(
+                text = uiState.title.ifEmpty { "Title" },
+                style = titleStyle,
+                constraints = Constraints(maxWidth = contentWidthPx),
+            ).size.height.toFloat()
+        }
+        val titleSpacerPx = with(density) { 14.dp.toPx() }
+        val bottomMarginPx = with(density) { 20.dp.toPx() }
+        val subsequentPageBodyMaxHeightPx = (
+            cardHeightPx - headerMetaHeightPx - pageContentTopPaddingPx - bottomMarginPx
+        ).coerceAtLeast(with(density) { 140.dp.toPx() })
+        val firstPageBodyMaxHeightPx = (
+            subsequentPageBodyMaxHeightPx - titleHeightPx - titleSpacerPx
+        ).coerceAtLeast(with(density) { 120.dp.toPx() })
 
-        val pages = remember(bodyText, charsPerLine, firstPageLines, subsequentPageLines) {
-            NotePaginator.paginate(
+        val styledBodyForMeasure = remember(bodyText, bodySpans, isDark) {
+            RichTextSpanEngine.toAnnotatedString(bodyText, bodySpans, isDark)
+        }
+        val measuredBodyLines = remember(styledBodyForMeasure, pageBodyStyle, contentWidthPx) {
+            if (styledBodyForMeasure.isEmpty()) {
+                emptyList()
+            } else {
+                val layout = textMeasurer.measure(
+                    text = styledBodyForMeasure,
+                    style = pageBodyStyle,
+                    constraints = Constraints(maxWidth = contentWidthPx),
+                )
+                List(layout.lineCount) { line ->
+                    MeasuredVisualLine(
+                        start = layout.getLineStart(line),
+                        end = layout.getLineEnd(line, visibleEnd = false),
+                        topPx = layout.getLineTop(line),
+                        bottomPx = layout.getLineBottom(line),
+                    )
+                }
+            }
+        }
+        val pages = remember(bodyText, measuredBodyLines, firstPageBodyMaxHeightPx, subsequentPageBodyMaxHeightPx) {
+            NotePaginator.paginateByLineMetrics(
                 content = bodyText,
-                charsPerLine = charsPerLine,
-                firstPageLines = firstPageLines,
-                subsequentPageLines = subsequentPageLines,
+                lines = measuredBodyLines,
+                firstPageMaxHeightPx = firstPageBodyMaxHeightPx,
+                subsequentPageMaxHeightPx = subsequentPageBodyMaxHeightPx,
             )
         }
 
@@ -2562,11 +2706,60 @@ private fun HorizontalNotePagerContent(
             initialPage = 0,
             pageCount = { pages.size },
         )
+        val pageFocusRequesters = remember(uiState.noteId) { mutableMapOf<Int, FocusRequester>() }
+        fun focusRequesterForPage(index: Int): FocusRequester =
+            if (index == 0) bodyFocusRequester else pageFocusRequesters.getOrPut(index) { FocusRequester() }
+
+        val latestPages by rememberUpdatedState(pages)
+        val latestGlobalSelection by rememberUpdatedState(globalBodySelection)
+        val latestExternalSelection by rememberUpdatedState(uiState.externalSelection)
 
         // Clamp page index gracefully if note becomes shorter
         LaunchedEffect(pages.size) {
             if (pagerState.currentPage >= pages.size) {
                 pagerState.scrollToPage((pages.size - 1).coerceAtLeast(0))
+            }
+        }
+
+        // Smoothly follow active typing when text overflows to the next page or pulls back to the previous page
+        LaunchedEffect(horizontalEditNonce) {
+            if (horizontalEditNonce <= 0) return@LaunchedEffect
+            val currentPages = latestPages
+            val targetPage = NotePaginator.pageIndexForContentOffset(
+                pages = currentPages,
+                offset = latestGlobalSelection.end,
+            ).coerceIn(0, (currentPages.size - 1).coerceAtLeast(0))
+            if (targetPage != pagerState.currentPage) {
+                pagerState.scrollToPage(targetPage)
+                val targetRequester = focusRequesterForPage(targetPage)
+                val focusedNow = runCatching { targetRequester.requestFocus() }.isSuccess
+                if (!focusedNow) {
+                    withFrameNanos { }
+                    runCatching { targetRequester.requestFocus() }
+                }
+            }
+        }
+
+        // Navigate cleanly and transfer focus when Undo/Redo restores cursor on a different page
+        LaunchedEffect(uiState.noteId, uiState.externalContentVersion) {
+            if (uiState.externalContentVersion <= 0) return@LaunchedEffect
+            val desired = latestExternalSelection ?: return@LaunchedEffect
+            val currentPages = latestPages
+            val targetPage = NotePaginator.pageIndexForContentOffset(
+                pages = currentPages,
+                offset = desired.end,
+            ).coerceIn(0, (currentPages.size - 1).coerceAtLeast(0))
+            if (targetPage != pagerState.currentPage) {
+                val shouldTransferFocus = latestIsBodyFocused
+                pagerState.scrollToPage(targetPage)
+                if (shouldTransferFocus) {
+                    val targetRequester = focusRequesterForPage(targetPage)
+                    val focusedNow = runCatching { targetRequester.requestFocus() }.isSuccess
+                    if (!focusedNow) {
+                        withFrameNanos { }
+                        runCatching { targetRequester.requestFocus() }
+                    }
+                }
             }
         }
 
@@ -2595,34 +2788,54 @@ private fun HorizontalNotePagerContent(
 
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
         ) { pageIndex ->
             val page: NotePage = pages.getOrElse(pageIndex) { pages.last() }
             val pageScroll = rememberScrollState()
+            val pageFocusRequester = remember(uiState.noteId, pageIndex) {
+                focusRequesterForPage(pageIndex)
+            }
             var pageViewportHeightPx by remember { mutableIntStateOf(0) }
             var pageBodyTopPx by remember { mutableFloatStateOf(0f) }
             var pageBodyLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+            // Track live page slice indices synchronously so rapid multi-keystroke bursts before
+            // recomposition splice cleanly instead of duplicating trailing characters right of the cursor.
+            val liveSlice = remember(uiState.noteId, pageIndex) {
+                LivePageSliceState(
+                    startIndex = page.startIndex,
+                    endIndex = page.endIndex,
+                    syncedFullText = bodyText,
+                )
+            }
+            liveSlice.startIndex = page.startIndex
+            liveSlice.endIndex = page.endIndex
+            liveSlice.syncedFullText = bodyText
+
             var pageFieldValue by remember(uiState.noteId, pageIndex) {
-                mutableStateOf(TextFieldValue(page.text, TextRange(page.text.length)))
+                mutableStateOf(
+                    TextFieldValue(
+                        text = page.text,
+                        selection = mapGlobalSelectionToPage(globalBodySelection, page),
+                    ),
+                )
             }
-            LaunchedEffect(uiState.externalContentVersion, uiState.externalSelection, page.text, page.startIndex, page.endIndex) {
-                if (uiState.externalContentVersion > 0) {
-                    val desired = uiState.externalSelection
-                    val localSel = if (desired != null && desired.start in page.startIndex..page.endIndex && desired.end in page.startIndex..page.endIndex) {
-                        TextRange(
-                            (desired.start - page.startIndex).coerceIn(0, page.text.length),
-                            (desired.end - page.startIndex).coerceIn(0, page.text.length),
-                        )
-                    } else {
-                        TextRange(page.text.length)
-                    }
-                    pageFieldValue = TextFieldValue(page.text, localSel)
-                }
+            var lastHandledExternalVersion by remember(uiState.noteId, pageIndex) {
+                mutableIntStateOf(uiState.externalContentVersion)
             }
-            if (pageFieldValue.text != page.text) {
-                val clampedStart = pageFieldValue.selection.start.coerceIn(0, page.text.length)
-                val clampedEnd = pageFieldValue.selection.end.coerceIn(0, page.text.length)
-                pageFieldValue = TextFieldValue(page.text, TextRange(clampedStart, clampedEnd))
+            if (lastHandledExternalVersion != uiState.externalContentVersion) {
+                lastHandledExternalVersion = uiState.externalContentVersion
+                val desired = uiState.externalSelection ?: globalBodySelection
+                pageFieldValue = TextFieldValue(
+                    text = page.text,
+                    selection = mapGlobalSelectionToPage(desired, page),
+                )
+            } else if (pageFieldValue.text != page.text) {
+                pageFieldValue = TextFieldValue(
+                    text = page.text,
+                    selection = mapGlobalSelectionToPage(globalBodySelection, page),
+                )
             }
 
             // Keep active caret on the current horizontal page visible above toolbar & keyboard
@@ -2655,10 +2868,9 @@ private fun HorizontalNotePagerContent(
                     val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
                     val occludedBottomPx = (state.imeLiftPx - pageToolbarOverlapOffsetPx).coerceAtLeast(0f)
-                    val cursorTopInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.top
-                    val cursorBottomInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.bottom
-                    val extraClosedIndicatorPx = if (state.imeLiftPx > 0) 0f else closedIndicatorPx
-                    val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - extraClosedIndicatorPx - pageComfortableBottomMarginPx)
+                    val cursorTopInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.top
+                    val cursorBottomInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.bottom
+                    val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - pageComfortableBottomMarginPx)
                         .coerceAtLeast(pageTopSafeMarginPx + cursorRect.height)
 
                     val cursorTopInViewport = cursorTopInContent - pageScroll.value
@@ -2716,309 +2928,256 @@ private fun HorizontalNotePagerContent(
                 )
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { pageViewportHeightPx = it.size.height }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onEmptyCanvasTap,
-                    )
-                    .verticalScroll(pageScroll)
-                    .padding(
-                        start = 22.dp,
-                        end = 22.dp,
-                        top = 20.dp,
-                    ),
-            ) {
-                if (page.isFirstPage) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Start,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = editedLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (uiState.title.isEmpty()) {
-                            Text(
-                                text = "Title",
-                                style = MaterialTheme.typography.headlineLarge,
-                                color = metaColor.copy(alpha = 0.65f),
-                            )
-                        }
-                        CompactCursorHandleScope(hideHandles = true) {
-                            BasicTextField(
-                                value = uiState.title,
-                                onValueChange = { incoming ->
-                                    if (incoming.contains('\n')) {
-                                        val parts = incoming.split('\n', limit = 2)
-                                        onTitleChange(parts[0])
-                                        val overflow = parts.getOrNull(1).orEmpty()
-                                        if (overflow.isNotEmpty()) {
-                                            onOverflowIntoBody(overflow)
-                                            runCatching { bodyFocusRequester.requestFocus() }
-                                        } else {
-                                            onTitleNext()
-                                        }
-                                    } else {
-                                        onTitleChange(incoming)
-                                    }
-                                },
-                                textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
-                                cursorBrush = SolidColor(colorScheme.primary),
-                                visualTransformation = titleTransformation,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Sentences,
-                                    imeAction = ImeAction.Next,
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { onTitleNext() },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(titleFocusRequester)
-                                    .semantics { contentDescription = "Note title" },
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-                } else {
-                    // Subtle running header on pages 2..N
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = uiState.title.ifBlank { "Untitled" },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor.copy(alpha = 0.85f),
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "Page ${pageIndex + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = metaColor.copy(alpha = 0.75f),
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                }
-
-                val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = colorScheme.onSurface,
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * 1.5f).sp,
-                    textAlign = textAlign,
-                )
-
-                val pageHasChecklist = page.isFirstPage && uiState.checklistItems.isNotEmpty()
-                val showPageBodyField = !pageHasChecklist || uiState.content.isNotEmpty()
-                if (showPageBodyField) {
-                    val pageBodyMinHeight = when {
-                        pageHasChecklist -> 40.dp
-                        page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
-                        else -> 220.dp
-                    }
-
-                    Box(
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Pinned top header row so `Page X/Y` stays cleanly visible in the top-right corner
+                // even when the on-screen keyboard is open or the page is scrolled.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (page.isFirstPage) editedLabel else uiState.title.ifBlank { "Untitled" },
+                        style = metaStyle,
+                        color = if (page.isFirstPage) metaColor else metaColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = pageBodyMinHeight)
-                            .onGloballyPositioned { pageBodyTopPx = it.positionInParent().y },
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                    )
+                    Text(
+                        text = "Page ${pageIndex + 1}/${pages.size}",
+                        style = metaStyle,
+                        color = metaColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Page ${pageIndex + 1} of ${pages.size}"
+                        },
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { pageViewportHeightPx = it.size.height }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (page.isFirstPage) {
+                                    onEmptyCanvasTap()
+                                } else {
+                                    onClosePopovers()
+                                    val endSel = TextRange(pageFieldValue.text.length)
+                                    if (!isBodyFocused || pageFieldValue.selection != endSel) {
+                                        val nextValue = pageFieldValue.copy(selection = endSel)
+                                        val livePage = page.copy(
+                                            startIndex = liveSlice.startIndex,
+                                            endIndex = liveSlice.endIndex,
+                                            text = pageFieldValue.text,
+                                        )
+                                        val outcome = onPageBodyValueChange(livePage, pageFieldValue, nextValue)
+                                        pageFieldValue = outcome.pageValue
+                                    }
+                                    runCatching { pageFocusRequester.requestFocus() }
+                                }
+                            },
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(pageScroll)
+                            .padding(
+                                start = 22.dp,
+                                end = 22.dp,
+                                top = 4.dp,
+                            ),
                     ) {
-                        if (page.isFirstPage && uiState.content.isEmpty()) {
-                            Text(
-                                text = "Start writing...",
-                                style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        if (page.isFirstPage) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (uiState.title.isEmpty()) {
+                                    Text(
+                                        text = "Title",
+                                        style = titleStyle,
+                                        color = metaColor.copy(alpha = 0.65f),
+                                    )
+                                }
+                                CompactCursorHandleScope(hideHandles = true) {
+                                    BasicTextField(
+                                        value = uiState.title,
+                                        onValueChange = { incoming ->
+                                            if (incoming.contains('\n')) {
+                                                val parts = incoming.split('\n', limit = 2)
+                                                onTitleChange(parts[0])
+                                                val overflow = parts.getOrNull(1).orEmpty()
+                                                if (overflow.isNotEmpty()) {
+                                                    onOverflowIntoBody(overflow)
+                                                    runCatching { bodyFocusRequester.requestFocus() }
+                                                } else {
+                                                    onTitleNext()
+                                                }
+                                            } else {
+                                                onTitleChange(incoming)
+                                            }
+                                        },
+                                        textStyle = titleStyle,
+                                        cursorBrush = SolidColor(colorScheme.primary),
+                                        visualTransformation = titleTransformation,
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.Sentences,
+                                            imeAction = ImeAction.Next,
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onNext = { onTitleNext() },
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(titleFocusRequester)
+                                            .semantics { contentDescription = "Note title" },
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
                         }
-                        CompactCursorHandleScope(
-                            hideHandles = hideCursorHandles || pageFieldValue.selection.collapsed,
-                        ) {
-                            BasicTextField(
-                                value = pageFieldValue,
-                                onValueChange = { incomingSlice ->
-                                    val previousSlice = pageFieldValue
-                                    val resolvedSlice = onPageBodyValueChange(page, previousSlice, incomingSlice)
-                                    pageFieldValue = resolvedSlice
-                                },
-                                textStyle = pageBodyStyle,
-                                cursorBrush = SolidColor(colorScheme.primary),
-                                visualTransformation = pageBodyTransformation,
-                                onTextLayout = { pageBodyLayoutResult = it },
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Sentences,
-                                ),
+
+                        val pageHasChecklist = page.isFirstPage && uiState.checklistItems.isNotEmpty()
+                        val showPageBodyField = !pageHasChecklist || uiState.content.isNotEmpty()
+                        if (showPageBodyField) {
+                            val pageBodyMinHeight = when {
+                                pageHasChecklist -> 40.dp
+                                page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
+                                else -> 220.dp
+                            }
+
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .defaultMinSize(minHeight = pageBodyMinHeight / EDITOR_HANDLE_SCALE)
-                                    .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
-                                    .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                                    .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                                    .defaultMinSize(minHeight = pageBodyMinHeight)
+                                    .onGloballyPositioned { pageBodyTopPx = it.positionInParent().y },
+                            ) {
+                                if (page.isFirstPage && uiState.content.isEmpty()) {
+                                    Text(
+                                        text = "Start writing...",
+                                        style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                CompactCursorHandleScope(
+                                    hideHandles = hideCursorHandles || pageFieldValue.selection.collapsed,
+                                ) {
+                                    BasicTextField(
+                                        value = pageFieldValue,
+                                        onValueChange = { incomingSlice ->
+                                            val previousSlice = pageFieldValue
+                                            val livePage = page.copy(
+                                                startIndex = liveSlice.startIndex,
+                                                endIndex = liveSlice.endIndex,
+                                                text = previousSlice.text,
+                                            )
+                                            val outcome = onPageBodyValueChange(livePage, previousSlice, incomingSlice)
+                                            if (outcome.textChanged) {
+                                                liveSlice.endIndex = liveSlice.startIndex + outcome.pageValue.text.length
+                                                liveSlice.syncedFullText = outcome.fullText
+                                            }
+                                            pageFieldValue = outcome.pageValue
+                                        },
+                                        textStyle = pageBodyStyle,
+                                        cursorBrush = SolidColor(colorScheme.primary),
+                                        visualTransformation = pageBodyTransformation,
+                                        onTextLayout = { pageBodyLayoutResult = it },
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.Sentences,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = pageBodyMinHeight / EDITOR_HANDLE_SCALE)
+                                            .focusRequester(pageFocusRequester)
+                                            .onPreviewKeyEvent { keyEvent ->
+                                                if (
+                                                    !page.isFirstPage &&
+                                                    keyEvent.type == KeyEventType.KeyDown &&
+                                                    keyEvent.key == Key.Backspace &&
+                                                    pageFieldValue.selection.collapsed &&
+                                                    pageFieldValue.selection.start == 0 &&
+                                                    liveSlice.startIndex > 0
+                                                ) {
+                                                    onPageBackspaceAtStart(
+                                                        page.copy(
+                                                            startIndex = liveSlice.startIndex,
+                                                            endIndex = liveSlice.endIndex,
+                                                        ),
+                                                    )
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
+                                            .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (pageHasChecklist) {
+                            if (showPageBodyField) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
+                            NoteChecklistSection(
+                                items = uiState.checklistItems,
+                                isDark = isDark,
+                                fontSizeSp = fontSizeSp,
+                                hideCursorHandles = hideCursorHandles,
+                                focusedItemId = focusedChecklistItemId,
+                                pendingFocusItemId = pendingChecklistFocusId,
+                                focusRequestNonce = checklistFocusRequestNonce,
+                                isCompletedExpanded = isCompletedExpanded,
+                                onToggleCompletedExpanded = onToggleCompletedExpanded,
+                                onToggleItem = onToggleChecklistItem,
+                                onTextChange = onChecklistItemTextChange,
+                                onAddItemAfter = onAddChecklistItemAfter,
+                                onRemoveItem = onRemoveChecklistItem,
+                                onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
+                                onRowFocused = onChecklistRowFocused,
+                                onRowBlurred = onChecklistRowBlurred,
+                                onPendingFocusConsumed = onPendingChecklistFocusConsumed,
                             )
                         }
-                    }
-                }
 
-                if (pageHasChecklist) {
-                    if (showPageBodyField) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-                    NoteChecklistSection(
-                        items = uiState.checklistItems,
-                        isDark = isDark,
-                        fontSizeSp = fontSizeSp,
-                        hideCursorHandles = hideCursorHandles,
-                        focusedItemId = focusedChecklistItemId,
-                        pendingFocusItemId = pendingChecklistFocusId,
-                        focusRequestNonce = checklistFocusRequestNonce,
-                        isCompletedExpanded = isCompletedExpanded,
-                        onToggleCompletedExpanded = onToggleCompletedExpanded,
-                        onToggleItem = onToggleChecklistItem,
-                        onTextChange = onChecklistItemTextChange,
-                        onAddItemAfter = onAddChecklistItemAfter,
-                        onRemoveItem = onRemoveChecklistItem,
-                        onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
-                        onRowFocused = onChecklistRowFocused,
-                        onRowBlurred = onChecklistRowBlurred,
-                        onPendingFocusConsumed = onPendingChecklistFocusConsumed,
-                    )
-                }
-
-                if (page.isFirstPage && uiState.attachments.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    NoteAttachmentsSection(
-                        attachments = uiState.attachments,
-                        isDark = isDark,
-                        onRemoveAttachment = onRemoveAttachment,
-                    )
-                }
-
-                // Recomposition-free bottom clearance above floating toolbar + keyboard
-                Spacer(
-                    modifier = Modifier.layout { measurable, constraints ->
-                        val imeLift = imeAboveNavInsets.getBottom(this)
-                        val clearancePx = if (imeLift > 0) {
-                            (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
-                        } else {
-                            72.dp.roundToPx()
+                        if (page.isFirstPage && uiState.attachments.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            NoteAttachmentsSection(
+                                attachments = uiState.attachments,
+                                isDark = isDark,
+                                onRemoveAttachment = onRemoveAttachment,
+                            )
                         }
-                        val placeable = measurable.measure(
-                            constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
+
+                        // Recomposition-free bottom clearance above floating toolbar + keyboard
+                        Spacer(
+                            modifier = Modifier.layout { measurable, constraints ->
+                                val imeLift = imeAboveNavInsets.getBottom(this)
+                                val clearancePx = if (imeLift > 0) {
+                                    (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
+                                } else {
+                                    20.dp.roundToPx()
+                                }
+                                val placeable = measurable.measure(
+                                    constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
+                                )
+                                layout(placeable.width, clearancePx) {
+                                    placeable.place(0, 0)
+                                }
+                            },
                         )
-                        layout(placeable.width, clearancePx) {
-                            placeable.place(0, 0)
-                        }
-                    },
-                )
-            }
-        }
-
-        // Floating `< Page 1 / N >` bar centered at the bottom of the card
-        FloatingPageIndicatorBar(
-            currentPage = pagerState.currentPage + 1,
-            totalPages = pages.size,
-            isDark = isDark,
-            onPrevious = {
-                if (pagerState.currentPage > 0) {
-                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                    }
                 }
-            },
-            onNext = {
-                if (pagerState.currentPage < pages.lastIndex) {
-                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp),
-        )
-    }
-}
-
-@Composable
-private fun FloatingPageIndicatorBar(
-    currentPage: Int,
-    totalPages: Int,
-    isDark: Boolean,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val pillBg = if (isDark) {
-        colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
-    } else {
-        colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
-    }
-    val pillShadow = if (isDark) Color.Black.copy(alpha = 0.45f) else Color(0xFF23201D).copy(alpha = 0.14f)
-    val canPrev = currentPage > 1
-    val canNext = currentPage < totalPages
-
-    Surface(
-        modifier = modifier.shadow(
-            elevation = 8.dp,
-            shape = CircleShape,
-            ambientColor = pillShadow,
-            spotColor = pillShadow,
-        ),
-        shape = CircleShape,
-        color = pillBg,
-        border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.45f else 0.55f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = canPrev, onClick = onPrevious)
-                    .semantics { contentDescription = "Previous page" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = null,
-                    tint = colorScheme.onSurface.copy(alpha = if (canPrev) 0.90f else 0.28f),
-                    modifier = Modifier.size(19.dp),
-                )
-            }
-
-            Text(
-                text = "Page $currentPage / $totalPages",
-                style = MaterialTheme.typography.labelSmall,
-                color = colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 6.dp),
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = canNext, onClick = onNext)
-                    .semantics { contentDescription = "Next page" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = colorScheme.onSurface.copy(alpha = if (canNext) 0.90f else 0.28f),
-                    modifier = Modifier.size(19.dp),
-                )
             }
         }
     }
