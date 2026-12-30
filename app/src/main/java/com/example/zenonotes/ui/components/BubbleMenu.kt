@@ -4,7 +4,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,6 +27,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +49,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,7 +89,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -97,8 +105,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -124,8 +134,10 @@ import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoAccentPresets
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
 
 @Composable
 fun UserAvatarCircle(
@@ -1214,6 +1226,69 @@ private fun AccountHeaderRow(
     }
 }
 
+internal const val EMPTY_TRASH_CARD_DURATION_MS = 175
+internal const val EMPTY_TRASH_NOMINAL_STAGGER_MS = 40
+internal const val EMPTY_TRASH_MAX_TOTAL_DURATION_MS = 315
+internal const val EMPTY_TRASH_EXIT_SCALE = 0.92f
+internal val EMPTY_TRASH_EXIT_SHIFT_DP = 12.dp
+internal const val EMPTY_TRASH_REVEAL_DURATION_MS = 200
+private val EmptyTrashExitEasing = LinearOutSlowInEasing
+
+internal data class EmptyTrashCascadePlan(
+    val cardDelaysMs: Map<String, Float>,
+    val cardDurationMs: Float,
+    val totalDurationMs: Int,
+)
+
+internal fun buildEmptyTrashCascadePlan(
+    visibleNoteIds: List<String>,
+    cardDurationMs: Int = EMPTY_TRASH_CARD_DURATION_MS,
+    nominalStaggerMs: Int = EMPTY_TRASH_NOMINAL_STAGGER_MS,
+    maxTotalDurationMs: Int = EMPTY_TRASH_MAX_TOTAL_DURATION_MS,
+): EmptyTrashCascadePlan {
+    val ids = visibleNoteIds.distinct()
+    val safeCardDurationMs = cardDurationMs.coerceAtLeast(1)
+    val safeMaxTotalMs = maxTotalDurationMs.coerceAtLeast(safeCardDurationMs)
+    val durationFloat = safeCardDurationMs.toFloat()
+    if (ids.isEmpty()) {
+        return EmptyTrashCascadePlan(
+            cardDelaysMs = emptyMap(),
+            cardDurationMs = durationFloat,
+            totalDurationMs = safeCardDurationMs,
+        )
+    }
+    val maxSpreadMs = (safeMaxTotalMs - safeCardDurationMs).coerceAtLeast(0).toFloat()
+    val effectiveStaggerMs = if (ids.size <= 1) {
+        0f
+    } else {
+        minOf(nominalStaggerMs.coerceAtLeast(0).toFloat(), maxSpreadMs / (ids.size - 1))
+    }
+    val delays = LinkedHashMap<String, Float>(ids.size)
+    var lastDelay = 0f
+    ids.forEachIndexed { index, id ->
+        val delay = if (index == 0) 0f else (index * effectiveStaggerMs).coerceAtMost(maxSpreadMs)
+        delays[id] = delay
+        lastDelay = delay
+    }
+    val totalMs = ceil(lastDelay + durationFloat).toInt()
+        .coerceIn(safeCardDurationMs, safeMaxTotalMs)
+    return EmptyTrashCascadePlan(
+        cardDelaysMs = delays,
+        cardDurationMs = durationFloat,
+        totalDurationMs = totalMs,
+    )
+}
+
+internal fun computeEmptyTrashCardProgress(
+    plan: EmptyTrashCascadePlan,
+    noteId: String,
+    elapsedMs: Float,
+): Float {
+    val startDelay = plan.cardDelaysMs[noteId] ?: return 1f
+    if (plan.cardDurationMs <= 0f) return 1f
+    return ((elapsedMs - startDelay) / plan.cardDurationMs).coerceIn(0f, 1f)
+}
+
 /**
  * Full-screen gliding Trash overlay for reviewing, restoring, or permanently deleting trashed notes.
  */
@@ -1231,11 +1306,20 @@ fun TrashOverlay(
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val cardShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.10f)
+    val density = LocalDensity.current
+    val exitShiftPx = with(density) { EMPTY_TRASH_EXIT_SHIFT_DP.toPx() }
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val latestOnEmptyTrash by rememberUpdatedState(onEmptyTrash)
 
     var pendingDeleteNoteId by remember { mutableStateOf<String?>(null) }
     var deletingNoteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showEmptyConfirmDialog by remember { mutableStateOf(false) }
+    var emptyCascadePlan by remember { mutableStateOf<EmptyTrashCascadePlan?>(null) }
+    var emptyTrashDeleteDispatched by remember { mutableStateOf(false) }
+    var emptyTrashJob by remember { mutableStateOf<Job?>(null) }
+    val emptyCascadeElapsedMs = remember { Animatable(0f) }
+    val isEmptyingTrash = emptyCascadePlan != null
 
     // Reset transient confirmation states when Trash closes or armed note disappears
     LaunchedEffect(visible) {
@@ -1261,6 +1345,28 @@ fun TrashOverlay(
         }
         if (trashedNotes.isEmpty()) {
             showEmptyConfirmDialog = false
+        }
+    }
+    // Keep cards hidden after cascade completes until Room emits the empty Trash list
+    LaunchedEffect(emptyCascadePlan, emptyTrashDeleteDispatched, trashedNotes.isEmpty(), visible) {
+        val plan = emptyCascadePlan ?: return@LaunchedEffect
+        if (trashedNotes.isEmpty()) {
+            emptyCascadePlan = null
+            emptyTrashDeleteDispatched = false
+            emptyCascadeElapsedMs.snapTo(0f)
+        } else if (emptyTrashDeleteDispatched) {
+            if (!visible) {
+                emptyCascadePlan = null
+                emptyTrashDeleteDispatched = false
+                emptyCascadeElapsedMs.snapTo(0f)
+            } else {
+                delay(1_500L)
+                if (emptyCascadePlan === plan) {
+                    emptyCascadePlan = null
+                    emptyTrashDeleteDispatched = false
+                    emptyCascadeElapsedMs.snapTo(0f)
+                }
+            }
         }
     }
 
@@ -1294,7 +1400,8 @@ fun TrashOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -1343,9 +1450,15 @@ fun TrashOverlay(
                     }
                 }
 
-                if (trashedNotes.isNotEmpty()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = trashedNotes.isNotEmpty() && !isEmptyingTrash,
+                    enter = fadeIn(tween(durationMillis = 180, easing = LinearOutSlowInEasing)),
+                    exit = fadeOut(tween(durationMillis = 150, easing = LinearOutSlowInEasing)),
+                ) {
                     TextButton(
+                        enabled = !isEmptyingTrash,
                         onClick = {
+                            if (isEmptyingTrash) return@TextButton
                             pendingDeleteNoteId = null
                             showEmptyConfirmDialog = true
                         },
@@ -1359,192 +1472,251 @@ fun TrashOverlay(
                 }
             }
 
-            if (trashedNotes.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (trashedNotes.isNotEmpty()) {
+                    LazyColumn(
+                        state = listState,
+                        userScrollEnabled = !isEmptyingTrash,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = null,
-                            tint = colorScheme.outline,
-                            modifier = Modifier.size(36.dp),
-                        )
-                        Text(
-                            text = "Trash is empty",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "Deleted notes appear here so you can restore them anytime.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
-                ) {
-                    items(trashedNotes, key = { it.id }) { note ->
-                        val cardShape = RoundedCornerShape(18.dp)
-                        val isDeleting = note.id in deletingNoteIds
-                        val isConfirming = pendingDeleteNoteId == note.id || isDeleting
-                        val cardScale by animateFloatAsState(
-                            targetValue = if (isDeleting) 0.96f else 1f,
-                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                            label = "trashCardDeleteScale",
-                        )
+                        items(trashedNotes, key = { it.id }) { note ->
+                            val cardShape = RoundedCornerShape(18.dp)
+                            val isDeleting = note.id in deletingNoteIds
+                            val isConfirming = pendingDeleteNoteId == note.id || isDeleting
+                            val cardInteractionsEnabled = !isDeleting && !isEmptyingTrash
+                            val cardScale by animateFloatAsState(
+                                targetValue = if (isDeleting) 0.96f else 1f,
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                label = "trashCardDeleteScale",
+                            )
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(
-                                    fadeInSpec = tween(200),
-                                    fadeOutSpec = tween(200),
-                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                ),
-                        ) {
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = !isDeleting,
-                                enter = fadeIn(tween(200)),
-                                exit = fadeOut(tween(180)) + shrinkVertically(
-                                    animationSpec = tween(240),
-                                    shrinkTowards = Alignment.Top,
-                                ),
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem(
+                                        fadeInSpec = tween(200),
+                                        fadeOutSpec = tween(200),
+                                        placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    ),
                             ) {
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
-                                        .graphicsLayer {
-                                            scaleX = cardScale
-                                            scaleY = cardScale
-                                            transformOrigin = TransformOrigin(0.5f, 0.35f)
-                                        }
-                                        .shadow(
-                                            elevation = 5.dp,
-                                            shape = cardShape,
-                                            ambientColor = cardShadow,
-                                            spotColor = cardShadow,
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                        ) {
-                                            if (pendingDeleteNoteId != null) {
-                                                pendingDeleteNoteId = null
-                                            }
-                                        },
-                                    shape = cardShape,
-                                    color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
-                                    border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !isDeleting,
+                                    enter = fadeIn(tween(200)),
+                                    exit = fadeOut(tween(180)) + shrinkVertically(
+                                        animationSpec = tween(240),
+                                        shrinkTowards = Alignment.Top,
+                                    ),
                                 ) {
-                                    Column(
+                                    Surface(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
+                                            .graphicsLayer {
+                                                val plan = emptyCascadePlan
+                                                if (plan != null) {
+                                                    val rawProgress = computeEmptyTrashCardProgress(
+                                                        plan = plan,
+                                                        noteId = note.id,
+                                                        elapsedMs = emptyCascadeElapsedMs.value,
+                                                    )
+                                                    val eased = EmptyTrashExitEasing.transform(rawProgress)
+                                                    val cascadeScale = 1f - ((1f - EMPTY_TRASH_EXIT_SCALE) * eased)
+                                                    alpha = (1f - eased).coerceIn(0f, 1f)
+                                                    scaleX = cardScale * cascadeScale
+                                                    scaleY = cardScale * cascadeScale
+                                                    translationY = -exitShiftPx * eased
+                                                    transformOrigin = TransformOrigin(0.5f, 0.35f)
+                                                } else {
+                                                    scaleX = cardScale
+                                                    scaleY = cardScale
+                                                    transformOrigin = TransformOrigin(0.5f, 0.35f)
+                                                }
+                                            }
+                                            .shadow(
+                                                elevation = 5.dp,
+                                                shape = cardShape,
+                                                ambientColor = cardShadow,
+                                                spotColor = cardShadow,
+                                            )
+                                            .clickable(
+                                                enabled = !isEmptyingTrash,
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                            ) {
+                                                if (pendingDeleteNoteId != null) {
+                                                    pendingDeleteNoteId = null
+                                                }
+                                            },
+                                        shape = cardShape,
+                                        color = if (isDark) colorScheme.surfaceContainer else colorScheme.surfaceContainerLowest,
+                                        border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
                                     ) {
-                                        Text(
-                                            text = note.title.ifBlank { "Untitled note" },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (note.content.isNotBlank()) {
-                                            val rawPreview = note.content.trim()
-                                            var adjustedPreview by remember(rawPreview) { mutableStateOf<String?>(null) }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
                                             Text(
-                                                text = adjustedPreview ?: rawPreview,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
+                                                text = note.title.ifBlank { "Untitled note" },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                onTextLayout = { layout ->
-                                                    if (adjustedPreview == null && layout.hasVisualOverflow && layout.lineCount > 0) {
-                                                        val lastLine = layout.lineCount - 1
-                                                        val rawEnd = layout.getLineEnd(lastLine, visibleEnd = true)
-                                                        if (rawEnd < rawPreview.length) {
-                                                            val cutIndex = NoteFormatters.trimTrailingPeriodBeforeEllipsis(rawPreview, rawEnd)
-                                                            if (cutIndex >= 0) {
-                                                                adjustedPreview = rawPreview.substring(0, cutIndex) + "\u2026"
+                                            )
+                                            if (note.content.isNotBlank()) {
+                                                val rawPreview = note.content.trim()
+                                                var adjustedPreview by remember(rawPreview) { mutableStateOf<String?>(null) }
+                                                Text(
+                                                    text = adjustedPreview ?: rawPreview,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    onTextLayout = { layout ->
+                                                        if (adjustedPreview == null && layout.hasVisualOverflow && layout.lineCount > 0) {
+                                                            val lastLine = layout.lineCount - 1
+                                                            val rawEnd = layout.getLineEnd(lastLine, visibleEnd = true)
+                                                            if (rawEnd < rawPreview.length) {
+                                                                val cutIndex = NoteFormatters.trimTrailingPeriodBeforeEllipsis(rawPreview, rawEnd)
+                                                                if (cutIndex >= 0) {
+                                                                    adjustedPreview = rawPreview.substring(0, cutIndex) + "\u2026"
+                                                                }
                                                             }
                                                         }
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        Text(
-                                            text = NoteFormatters.formatDeletedRelativeTime(
-                                                timestampMillis = note.deletedAt ?: note.updatedAt,
-                                                nowMillis = nowMillis,
-                                            ),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colorScheme.outline,
-                                        )
-
-                                        Spacer(modifier = Modifier.height(6.dp))
-
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Surface(
-                                                onClick = {
-                                                    if (isDeleting) return@Surface
-                                                    pendingDeleteNoteId = null
-                                                    onRestoreNote(note)
-                                                },
-                                                enabled = !isDeleting,
-                                                shape = CircleShape,
-                                                color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
-                                                contentColor = colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.semantics { contentDescription = "Restore" },
-                                            ) {
-                                                Text(
-                                                    text = "Restore",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    },
                                                 )
                                             }
-
-                                            TrashDeleteConfirmButton(
-                                                isConfirming = isConfirming,
-                                                enabled = !isDeleting,
-                                                onClick = {
-                                                    if (note.id in deletingNoteIds) return@TrashDeleteConfirmButton
-                                                    if (pendingDeleteNoteId == note.id) {
-                                                        pendingDeleteNoteId = null
-                                                        deletingNoteIds = deletingNoteIds + note.id
-                                                        scope.launch {
-                                                            delay(240L)
-                                                            onPermanentlyDeleteNote(note.id)
-                                                            delay(1_500L)
-                                                            if (note.id in deletingNoteIds) {
-                                                                deletingNoteIds = deletingNoteIds - note.id
-                                                            }
-                                                        }
-                                                    } else {
-                                                        pendingDeleteNoteId = note.id
-                                                    }
-                                                },
+                                            Text(
+                                                text = NoteFormatters.formatDeletedRelativeTime(
+                                                    timestampMillis = note.deletedAt ?: note.updatedAt,
+                                                    nowMillis = nowMillis,
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colorScheme.outline,
                                             )
+
+                                            Spacer(modifier = Modifier.height(6.dp))
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Surface(
+                                                    onClick = {
+                                                        if (!cardInteractionsEnabled) return@Surface
+                                                        pendingDeleteNoteId = null
+                                                        onRestoreNote(note)
+                                                    },
+                                                    enabled = cardInteractionsEnabled,
+                                                    shape = CircleShape,
+                                                    color = colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.72f),
+                                                    contentColor = colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.semantics { contentDescription = "Restore" },
+                                                ) {
+                                                    Text(
+                                                        text = "Restore",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    )
+                                                }
+
+                                                TrashDeleteConfirmButton(
+                                                    isConfirming = isConfirming,
+                                                    enabled = cardInteractionsEnabled,
+                                                    onClick = {
+                                                        if (!cardInteractionsEnabled) return@TrashDeleteConfirmButton
+                                                        if (pendingDeleteNoteId == note.id) {
+                                                            pendingDeleteNoteId = null
+                                                            deletingNoteIds = deletingNoteIds + note.id
+                                                            scope.launch {
+                                                                delay(240L)
+                                                                onPermanentlyDeleteNote(note.id)
+                                                                delay(1_500L)
+                                                                if (note.id in deletingNoteIds) {
+                                                                    deletingNoteIds = deletingNoteIds - note.id
+                                                                }
+                                                            }
+                                                        } else {
+                                                            pendingDeleteNoteId = note.id
+                                                        }
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    if (isEmptyingTrash) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            event.changes.forEach { it.consume() }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                },
+                        )
+                    }
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = trashedNotes.isEmpty(),
+                    enter = fadeIn(
+                        animationSpec = tween(
+                            durationMillis = EMPTY_TRASH_REVEAL_DURATION_MS,
+                            easing = LinearOutSlowInEasing,
+                        ),
+                    ),
+                    exit = fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 120,
+                            easing = LinearOutSlowInEasing,
+                        ),
+                    ),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = colorScheme.outline,
+                                modifier = Modifier.size(36.dp),
+                            )
+                            Text(
+                                text = "Trash is empty",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Deleted notes appear here so you can restore them anytime.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -1552,7 +1724,7 @@ fun TrashOverlay(
         }
     }
 
-    if (visible && showEmptyConfirmDialog) {
+    if (visible && showEmptyConfirmDialog && !isEmptyingTrash) {
         val count = trashedNotes.size
         ZenoConfirmDialog(
             icon = Icons.Outlined.DeleteOutline,
@@ -1569,9 +1741,45 @@ fun TrashOverlay(
             isDestructive = true,
             onDismiss = { showEmptyConfirmDialog = false },
             onConfirm = {
+                if (isEmptyingTrash || trashedNotes.isEmpty()) {
+                    showEmptyConfirmDialog = false
+                    return@ZenoConfirmDialog
+                }
                 showEmptyConfirmDialog = false
                 pendingDeleteNoteId = null
-                onEmptyTrash()
+
+                val visibleKeys = listState.layoutInfo.visibleItemsInfo
+                    .sortedBy { it.offset }
+                    .mapNotNull { it.key as? String }
+                val activeVisibleKeys = visibleKeys
+                    .filterNot { it in deletingNoteIds }
+                    .ifEmpty { visibleKeys }
+                    .ifEmpty { trashedNotes.take(6).map { it.id } }
+
+                val plan = buildEmptyTrashCascadePlan(activeVisibleKeys)
+                emptyCascadePlan = plan
+                emptyTrashDeleteDispatched = false
+                emptyTrashJob?.cancel()
+                emptyTrashJob = scope.launch {
+                    try {
+                        emptyCascadeElapsedMs.snapTo(0f)
+                        // Let the confirmation Dialog window finish tearing down so the first
+                        // visible card's staggered exit is never obscured behind the dialog.
+                        withFrameNanos { }
+                        emptyCascadeElapsedMs.animateTo(
+                            targetValue = plan.totalDurationMs.toFloat(),
+                            animationSpec = tween(
+                                durationMillis = plan.totalDurationMs,
+                                easing = LinearEasing,
+                            ),
+                        )
+                    } finally {
+                        if (!emptyTrashDeleteDispatched) {
+                            emptyTrashDeleteDispatched = true
+                            latestOnEmptyTrash()
+                        }
+                    }
+                }
             },
         )
     }
