@@ -448,4 +448,46 @@ class StaggeredDragHitTestTest {
         assertEquals("n2", downTarget!!.targetId)
         assertEquals(2, downTarget.targetIndex)
     }
+
+    @Test
+    fun clampAndAutoScroll_respectBottomDockBoundaryLikeTopHeader() {
+        val containerHeight = 2400f
+        val headerSafeBottom = 240f
+        // Bottom dock top at 2153px + 37px (14dp) cushion => 284px clearance from bottom
+        val bottomDockSafe = (containerHeight - 2153f) + 37f
+        val cardHeight = 472f
+        val liftExtra = cardHeight * 0.02f
+
+        // Dragging down onto the bottom Search/Create dock stops strictly above bottomDockSafe
+        val clamped = clampDraggedCardTopLeft(
+            rawTopLeft = Offset(40f, 1950f),
+            cardHeightPx = cardHeight,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = bottomDockSafe,
+        )
+        val expectedMaxY = containerHeight - bottomDockSafe - cardHeight - liftExtra
+        assertEquals(expectedMaxY, clamped.y, 0.01f)
+        assertTrue(
+            "Card bottom (${clamped.y + cardHeight + liftExtra}) must remain above bottom dock (2153)",
+            clamped.y + cardHeight + liftExtra < 2153f,
+        )
+
+        // Downward auto-scroll begins smoothly right above the bottom dock without dragging onto it
+        val scrollDown = computeDragAutoScrollPx(
+            pointerY = 1980f,
+            unclampedCardTopY = 1650f,
+            unclampedCardBottomY = 2122f,
+            dragDeltaY = 160f,
+            containerHeightPx = containerHeight,
+            headerSafeBottomPx = headerSafeBottom,
+            navBottomSafePx = bottomDockSafe,
+            topZoneBandPx = 240f,
+            bottomZoneBandPx = 250f,
+            dragIntentThresholdPx = 20f,
+            maxSpeedPxPerSec = 2000f,
+            deltaSec = 0.0083f,
+        )
+        assertTrue("Expected downward auto-scroll (> 0) above bottom dock, got $scrollDown", scrollDown > 0f)
+    }
 }

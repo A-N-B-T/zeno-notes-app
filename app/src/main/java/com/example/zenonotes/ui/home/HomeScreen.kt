@@ -2,7 +2,6 @@ package com.example.zenonotes.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -766,18 +765,26 @@ fun HomeScreen(
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
 
-    // Measured bottom edge of the top "Zeno" header bar (+ breathing cushion) so dragged cards
-    // stay strictly below the header and status bar across every density/cutout.
+    // Measured bottom edge of the top "Zeno" header bar and top edge of the bottom Search/Create
+    // dock (+ breathing cushion) so dragged cards stay strictly between both bars across every
+    // density/cutout without hiding the bottom dock or glitching through it.
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
     var measuredHeaderContentBottomPx by remember { mutableFloatStateOf(0f) }
+    var measuredBottomDockTopPx by remember { mutableFloatStateOf(0f) }
     val fallbackHeaderSafeBottomPx = with(density) { (statusTopPadding + 74.dp).toPx() }
     val headerSafeBottomPx = if (measuredHeaderContentBottomPx > 0f) {
         measuredHeaderContentBottomPx + with(density) { 14.dp.toPx() }
     } else {
         fallbackHeaderSafeBottomPx
     }
-    val navBottomSafePx = with(density) { (navBottomPadding + 16.dp).toPx() }
+    val fallbackBottomDockSafePx = with(density) { (navBottomPadding + 88.dp).toPx() }
+    val bottomDockSafePx = if (containerHeightPx > 0f && measuredBottomDockTopPx > 0f) {
+        (containerHeightPx - measuredBottomDockTopPx).coerceAtLeast(0f) + with(density) { 14.dp.toPx() }
+    } else {
+        fallbackBottomDockSafePx
+    }
     val latestHeaderSafeBottomPx by rememberUpdatedState(headerSafeBottomPx)
-    val latestNavBottomSafePx by rememberUpdatedState(navBottomSafePx)
+    val latestBottomDockSafePx by rememberUpdatedState(bottomDockSafePx)
 
     fun clampedDragTopLeft(drag: ActiveDragState, offset: Offset): Offset =
         clampDraggedCardTopLeft(
@@ -785,7 +792,7 @@ fun HomeScreen(
             cardHeightPx = drag.cardSizePx.height.toFloat(),
             containerHeightPx = layoutTracker.containerCoords?.size?.height?.toFloat() ?: 0f,
             headerSafeBottomPx = latestHeaderSafeBottomPx,
-            navBottomSafePx = latestNavBottomSafePx,
+            navBottomSafePx = latestBottomDockSafePx,
         )
 
     // Smooth 120 Hz frame-synchronized edge auto-scroll during active drag
@@ -812,7 +819,7 @@ fun HomeScreen(
                     dragDeltaY = dragTotalOffset.y,
                     containerHeightPx = containerHeight,
                     headerSafeBottomPx = latestHeaderSafeBottomPx,
-                    navBottomSafePx = latestNavBottomSafePx,
+                    navBottomSafePx = latestBottomDockSafePx,
                     topZoneBandPx = topZoneBandPx,
                     bottomZoneBandPx = bottomZoneBandPx,
                     dragIntentThresholdPx = dragIntentThresholdPx,
@@ -946,7 +953,10 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface)
-            .onGloballyPositioned { layoutTracker.containerCoords = it },
+            .onGloballyPositioned {
+                layoutTracker.containerCoords = it
+                containerHeightPx = it.size.height.toFloat()
+            },
     ) {
         if (!uiState.isLoading && displayedPinned.isEmpty() && displayedRegular.isEmpty()) {
             EmptyNotesState(
@@ -1915,35 +1925,30 @@ fun HomeScreen(
         }
 
         // Translucent bottom fading background + floating bottom dock locked 1:1 to raw WindowInsets.ime,
-        // smoothly sliding down and fading out during active card drag-and-drop so dragged cards
-        // never overlap the Search bar or `+` button.
-        val hideBottomDockForDrag = isDragActive && !isSettlingDrop
-        AnimatedVisibility(
-            visible = !hideBottomDockForDrag,
-            enter = slideInVertically(
-                animationSpec = tween(durationMillis = 175, easing = ZenoMotion.GlideEasing),
-                initialOffsetY = { it },
-            ) + fadeIn(
-                animationSpec = tween(durationMillis = 160, easing = ZenoMotion.GlideEasing),
-            ),
-            exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 165, easing = ZenoMotion.GlideExitEasing),
-                targetOffsetY = { it },
-            ) + fadeOut(
-                animationSpec = tween(durationMillis = 150, easing = ZenoMotion.GlideExitEasing),
-            ),
+        // always above active drag overlay (matching the top header bar) so dragged cards clamp cleanly
+        // above it and never glitch through the Search bar or `+` button.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter),
+                .align(Alignment.BottomCenter)
+                .zIndex(16f),
         ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
+                    .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
-                        .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+                        .onGloballyPositioned { coords ->
+                            val container = layoutTracker.containerCoords
+                            if (container != null && container.isAttached && coords.isAttached) {
+                                val topLeft = container.localPositionOf(coords, Offset.Zero)
+                                measuredBottomDockTopPx = topLeft.y
+                            }
+                        },
                 ) {
                     AnimatedContent(
                         targetState = uiState.isSelectionMode,
@@ -1976,13 +1981,13 @@ fun HomeScreen(
                         }
                     }
                 }
-                Spacer(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colorScheme.surface.copy(alpha = 0.98f))
-                        .windowInsetsPadding(bottomImeInsets),
-                )
             }
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colorScheme.surface.copy(alpha = 0.98f))
+                    .windowInsetsPadding(bottomImeInsets),
+            )
         }
         // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock.
         // Hosted in its own leaf composable so scroll state & idle-timer nonces never recompose HomeScreen.
@@ -2031,7 +2036,7 @@ fun HomeScreen(
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(bottomImeInsets)
                 .padding(bottom = 82.dp)
-                .zIndex(10f),
+                .zIndex(17f),
         )
 
         // Gliding top-right Settings Bubble Menu overlay
