@@ -105,6 +105,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -151,6 +152,7 @@ import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import java.util.Calendar
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -345,6 +347,13 @@ private class DragLayoutTracker {
     val cardBoundsInContainer = HashMap<String, Rect>()
 }
 
+private data class HomeScrollSnapshot(
+    val canScrollBackward: Boolean,
+    val canScrollForward: Boolean,
+    val isScrollInProgress: Boolean,
+    val isSuppressed: Boolean,
+)
+
 private fun isNoteItemKey(key: Any): Boolean {
     val str = key as? String ?: return false
     return !str.startsWith("section_header_") && !str.startsWith("date_bucket_")
@@ -380,6 +389,7 @@ fun HomeScreen(
     onRestoreFromTrash: (NoteEntity) -> Unit,
     onPermanentlyDeleteFromTrash: (String) -> Unit,
     onEmptyTrash: () -> Unit,
+    isToastVisible: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -679,6 +689,103 @@ fun HomeScreen(
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
 
+    fun activeScrollBounds(): Pair<Boolean, Boolean> = when (latestViewMode) {
+        NoteViewMode.ADAPTIVE -> staggeredGridState.canScrollBackward to staggeredGridState.canScrollForward
+        NoteViewMode.GRID -> uniformGridState.canScrollBackward to uniformGridState.canScrollForward
+        NoteViewMode.LIST -> listGridState.canScrollBackward to listGridState.canScrollForward
+    }
+
+    val scrollDeadzonePx = with(density) { 12.dp.toPx().coerceIn(24f, 36f) }
+    val scrollJumpController = remember(scrollDeadzonePx) {
+        HomeScrollJumpController(
+            deadzonePx = scrollDeadzonePx,
+            scrollBoundsProvider = { activeScrollBounds() },
+        )
+    }
+    var scrollJumpJob by remember { mutableStateOf<Job?>(null) }
+
+    val isScrollJumpSuppressed = uiState.isSelectionMode ||
+        activeDrag != null ||
+        isDragActive ||
+        isSettlingDrop ||
+        imeBottomPx > 0 ||
+        uiState.pendingUndo != null ||
+        isToastVisible ||
+        menuExpanded ||
+        showTrashOverlay ||
+        showDeleteConfirm
+    val latestScrollJumpSuppressed by rememberUpdatedState(isScrollJumpSuppressed)
+
+    LaunchedEffect(viewMode) {
+        scrollJumpJob?.cancel()
+        scrollJumpJob = null
+        scrollJumpController.onViewModeChanged()
+        snapshotFlow {
+            val canBack: Boolean
+            val canFwd: Boolean
+            val scrolling: Boolean
+            when (viewMode) {
+                NoteViewMode.ADAPTIVE -> {
+                    canBack = staggeredGridState.canScrollBackward
+                    canFwd = staggeredGridState.canScrollForward
+                    scrolling = staggeredGridState.isScrollInProgress
+                }
+                NoteViewMode.GRID -> {
+                    canBack = uniformGridState.canScrollBackward
+                    canFwd = uniformGridState.canScrollForward
+                    scrolling = uniformGridState.isScrollInProgress
+                }
+                NoteViewMode.LIST -> {
+                    canBack = listGridState.canScrollBackward
+                    canFwd = listGridState.canScrollForward
+                    scrolling = listGridState.isScrollInProgress
+                }
+            }
+            HomeScrollSnapshot(
+                canScrollBackward = canBack,
+                canScrollForward = canFwd,
+                isScrollInProgress = scrolling,
+                isSuppressed = latestScrollJumpSuppressed,
+            )
+        }.distinctUntilChanged().collect { snap ->
+            scrollJumpController.updateEnvironment(
+                canScrollBackward = snap.canScrollBackward,
+                canScrollForward = snap.canScrollForward,
+                isScrollInProgress = snap.isScrollInProgress,
+                isSuppressed = snap.isSuppressed,
+            )
+        }
+    }
+
+    LaunchedEffect(isScrollJumpSuppressed) {
+        if (isScrollJumpSuppressed) {
+            scrollJumpJob?.cancel()
+            scrollJumpJob = null
+        }
+    }
+
+    val isActiveGridScrolling = when (viewMode) {
+        NoteViewMode.ADAPTIVE -> staggeredGridState.isScrollInProgress
+        NoteViewMode.GRID -> uniformGridState.isScrollInProgress
+        NoteViewMode.LIST -> listGridState.isScrollInProgress
+    }
+    LaunchedEffect(
+        scrollJumpController.isVisible,
+        isActiveGridScrolling,
+        scrollJumpController.isProgrammaticScrolling,
+        scrollJumpController.activityNonce,
+        scrollJumpController.hideDelayMs,
+    ) {
+        if (
+            scrollJumpController.isVisible &&
+            !isActiveGridScrolling &&
+            !scrollJumpController.isProgrammaticScrolling
+        ) {
+            delay(scrollJumpController.hideDelayMs)
+            scrollJumpController.onAutoHideTimeout()
+        }
+    }
+
     // Reset all layout scroll states to (0, 0) whenever search filtering changes or clears so
     // LazyGrid key-anchoring never jams the Pinned header or first note underneath the top bar.
     var lastHandledSearchQuery by remember { mutableStateOf(uiState.searchQuery) }
@@ -744,6 +851,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(scrollJumpController.nestedScrollConnection)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -1764,6 +1872,49 @@ fun HomeScreen(
                 }
             }
         }
+        // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock
+        HomeScrollJumpButton(
+            visible = scrollJumpController.isVisible,
+            direction = scrollJumpController.direction,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val targetDirection = scrollJumpController.direction
+                val targetMode = latestViewMode
+                scrollJumpJob?.cancel()
+                scrollJumpJob = scope.launch {
+                    scrollJumpController.onProgrammaticJumpStarted()
+                    var completedCleanly = false
+                    try {
+                        when (targetDirection) {
+                            ScrollJumpDirection.UP -> when (targetMode) {
+                                NoteViewMode.ADAPTIVE -> staggeredGridState.animateScrollToItem(0, 0)
+                                NoteViewMode.GRID -> uniformGridState.animateScrollToItem(0, 0)
+                                NoteViewMode.LIST -> listGridState.animateScrollToItem(0, 0)
+                            }
+                            ScrollJumpDirection.DOWN -> when (targetMode) {
+                                NoteViewMode.ADAPTIVE -> staggeredGridState.smoothScrollToVeryBottom()
+                                NoteViewMode.GRID -> uniformGridState.smoothScrollToVeryBottom()
+                                NoteViewMode.LIST -> listGridState.smoothScrollToVeryBottom()
+                            }
+                        }
+                        completedCleanly = true
+                    } finally {
+                        val (canBack, canFwd) = activeScrollBounds()
+                        scrollJumpController.onProgrammaticJumpFinished(
+                            canScrollBackward = canBack,
+                            canScrollForward = canFwd,
+                            wasInterrupted = !completedCleanly,
+                        )
+                    }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 82.dp)
+                .zIndex(10f),
+        )
+
         // Pill-shaped Undo popup rising cleanly from the bottom above the floating dock
         var lastUndoSnapshot by remember { mutableStateOf<PendingUndoDeletion?>(null) }
         if (uiState.pendingUndo != null) {

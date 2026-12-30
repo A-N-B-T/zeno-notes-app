@@ -242,6 +242,7 @@ fun ZenoApp(
                 onRestoreFromTrash = homeViewModel::restoreFromTrash,
                 onPermanentlyDeleteFromTrash = homeViewModel::permanentlyDeleteFromTrash,
                 onEmptyTrash = homeViewModel::emptyTrash,
+                isToastVisible = snackbarHostState.currentSnackbarData != null,
             )
 
             AnimatedVisibility(
