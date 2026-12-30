@@ -53,12 +53,15 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -81,6 +84,74 @@ import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteFormatters
 import java.io.File
+
+internal const val ADAPTIVE_CARD_MIN_HEIGHT_DP = 88f
+internal const val ADAPTIVE_CARD_MAX_HEIGHT_DP = 360f
+private val WHITESPACE_RUN_REGEX = Regex("[ \\t]+")
+
+private fun countNonBlankWords(text: String): Int {
+    if (text.isBlank()) return 0
+    var count = 0
+    var inWord = false
+    for (ch in text) {
+        if (ch.isWhitespace()) {
+            inWord = false
+        } else if (!inWord) {
+            inWord = true
+            count++
+        }
+    }
+    return count
+}
+
+internal fun computeAdaptiveTextScore(title: String, content: String): Int {
+    val normalizedTitle = title.trim().replace(WHITESPACE_RUN_REGEX, " ")
+    val normalizedBody = content.trim().replace(WHITESPACE_RUN_REGEX, " ")
+    val charCount = normalizedTitle.length + normalizedBody.length
+    val wordCount = countNonBlankWords(normalizedTitle) + countNonBlankWords(normalizedBody)
+    return maxOf(charCount, wordCount * 5)
+}
+
+internal fun computeAdaptiveCardMaxHeightDp(
+    title: String,
+    content: String,
+    hasChecklist: Boolean,
+    hasVisualAttachment: Boolean,
+): Float {
+    if (hasChecklist || hasVisualAttachment) {
+        return ADAPTIVE_CARD_MAX_HEIGHT_DP
+    }
+    val score = computeAdaptiveTextScore(title, content)
+    val startScore = 120f
+    val maxScore = 750f
+    val minCapDp = 238f
+    if (score <= startScore) return minCapDp
+    val fraction = ((score - startScore) / (maxScore - startScore)).coerceIn(0f, 1f)
+    return minCapDp + fraction * (ADAPTIVE_CARD_MAX_HEIGHT_DP - minCapDp)
+}
+
+internal fun computeAdaptiveBodyMaxLines(
+    maxCardHeightDp: Float,
+    titleLines: Int,
+    isPinnedWithoutTitle: Boolean,
+    titleLineHeightDp: Float,
+    bodyLineHeightDp: Float,
+    verticalPaddingDp: Float = 16f,
+    titleBodyGapDp: Float = 6f,
+    footerGapDp: Float = 12f,
+    footerHeightDp: Float = 20f,
+    extraContentHeightDp: Float = 0f,
+): Int {
+    val titleBlockDp = when {
+        titleLines > 0 -> titleLineHeightDp * titleLines + titleBodyGapDp
+        isPinnedWithoutTitle -> 18f
+        else -> 0f
+    }
+    val fixedChromeDp = verticalPaddingDp * 2f + footerGapDp + footerHeightDp
+    val availableBodyDp = (maxCardHeightDp - fixedChromeDp - titleBlockDp - extraContentHeightDp)
+        .coerceAtLeast(bodyLineHeightDp * 2f)
+    return (availableBodyDp / bodyLineHeightDp).toInt().coerceIn(2, 14)
+}
 
 @Composable
 fun NoteCard(
@@ -231,6 +302,58 @@ fun NoteCard(
         viewMode == NoteViewMode.GRID -> 2
         else -> 2
     }
+    val adaptiveMaxHeightDp = if (viewMode == NoteViewMode.ADAPTIVE) {
+        remember(note.title, note.content, hasChecklist, primaryVisual != null) {
+            computeAdaptiveCardMaxHeightDp(
+                title = note.title,
+                content = note.content,
+                hasChecklist = hasChecklist,
+                hasVisualAttachment = primaryVisual != null,
+            )
+        }
+    } else {
+        ADAPTIVE_CARD_MAX_HEIGHT_DP
+    }
+    val adaptiveTextOnlyBodyMaxLines = if (
+        viewMode == NoteViewMode.ADAPTIVE &&
+        !hasChecklist &&
+        primaryVisual == null
+    ) {
+        val configuration = LocalConfiguration.current
+        val textMeasurer = rememberTextMeasurer(cacheSize = 8)
+        val titleStyle = MaterialTheme.typography.titleLarge
+        val bodyStyle = MaterialTheme.typography.bodyMedium
+        val trimmedTitle = note.title.trim()
+        val cardWidthDp = ((configuration.screenWidthDp - 44f) / 2f).coerceAtLeast(100f)
+        val titleAvailableWidthPx = with(density) {
+            (cardWidthDp - 32f - if (note.isPinned) 20f else 0f).coerceAtLeast(48f).dp.roundToPx()
+        }
+        val measuredTitleLines = if (trimmedTitle.isEmpty()) {
+            0
+        } else {
+            remember(trimmedTitle, titleStyle, titleAvailableWidthPx, titleMaxLines) {
+                textMeasurer.measure(
+                    text = trimmedTitle,
+                    style = titleStyle,
+                    maxLines = titleMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = titleAvailableWidthPx),
+                ).lineCount.coerceIn(1, titleMaxLines)
+            }
+        }
+        val titleLineHeightDp = with(density) { titleStyle.lineHeight.toDp().value }
+        val bodyLineHeightDp = with(density) { bodyStyle.lineHeight.toDp().value }
+        computeAdaptiveBodyMaxLines(
+            maxCardHeightDp = adaptiveMaxHeightDp,
+            titleLines = measuredTitleLines,
+            isPinnedWithoutTitle = trimmedTitle.isEmpty() && note.isPinned,
+            titleLineHeightDp = titleLineHeightDp,
+            bodyLineHeightDp = bodyLineHeightDp,
+            extraContentHeightDp = if (audioAttachments.isNotEmpty()) 32f else 0f,
+        )
+    } else {
+        9
+    }
     val bodyMaxLines = when {
         viewMode == NoteViewMode.LIST && hasChecklist -> 1
         viewMode == NoteViewMode.LIST -> 2
@@ -240,7 +363,7 @@ fun NoteCard(
         hasChecklist && primaryVisual != null -> 2
         hasChecklist -> 3
         primaryVisual != null -> 4
-        else -> 9
+        else -> adaptiveTextOnlyBodyMaxLines
     }
     val maxChecklistItems = when {
         viewMode == NoteViewMode.LIST && hasBody -> 1
@@ -255,7 +378,10 @@ fun NoteCard(
     val sizeModifier = when (viewMode) {
         NoteViewMode.GRID -> Modifier.height(180.dp)
         NoteViewMode.LIST -> Modifier.height(124.dp)
-        NoteViewMode.ADAPTIVE -> Modifier.heightIn(min = 88.dp, max = 340.dp)
+        NoteViewMode.ADAPTIVE -> Modifier.heightIn(
+            min = ADAPTIVE_CARD_MIN_HEIGHT_DP.dp,
+            max = adaptiveMaxHeightDp.dp,
+        )
     }
     val verticalPadding = if (viewMode == NoteViewMode.LIST) 13.dp else 16.dp
     val titleBodyGap = if (viewMode == NoteViewMode.LIST) 4.dp else 6.dp
