@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.zenonotes.ui.ZenoApp
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
         val appContainer = (application as ZenoApplication).container
         val homeViewModel: HomeViewModel by viewModels {

@@ -38,13 +38,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -83,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -148,7 +149,6 @@ import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
-import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import com.example.zenonotes.ui.viewmodel.PendingUndoDeletion
 import java.util.Calendar
@@ -685,7 +685,12 @@ fun HomeScreen(
 
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
+    val bottomImeInsets = navInsets.union(imeInsets)
+    val isImeOpen by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
 
@@ -708,7 +713,7 @@ fun HomeScreen(
         activeDrag != null ||
         isDragActive ||
         isSettlingDrop ||
-        imeBottomPx > 0 ||
+        isImeOpen ||
         uiState.pendingUndo != null ||
         isToastVisible ||
         menuExpanded ||
@@ -812,10 +817,10 @@ fun HomeScreen(
 
     // Also guarantee clean top-padding scroll alignment once the keyboard finishes dismissing after Search.
     var hadSearchWithIme by remember { mutableStateOf(false) }
-    LaunchedEffect(imeBottomPx, uiState.searchQuery, localSearchQuery) {
-        if (imeBottomPx > 0 && (localSearchQuery.isNotEmpty() || uiState.searchQuery.isNotEmpty())) {
+    LaunchedEffect(isImeOpen, uiState.searchQuery, localSearchQuery) {
+        if (isImeOpen && (localSearchQuery.isNotEmpty() || uiState.searchQuery.isNotEmpty())) {
             hadSearchWithIme = true
-        } else if (imeBottomPx == 0 && hadSearchWithIme && localSearchQuery.isEmpty() && uiState.searchQuery.isEmpty()) {
+        } else if (!isImeOpen && hadSearchWithIme && localSearchQuery.isEmpty() && uiState.searchQuery.isEmpty()) {
             hadSearchWithIme = false
             staggeredGridState.scrollToItem(0, 0)
             uniformGridState.scrollToItem(0, 0)
@@ -1830,47 +1835,55 @@ fun HomeScreen(
             }
         }
 
-        // Translucent bottom fading background + floating bottom dock (GPU-glided with IME)
-        val smoothImeLiftPx = rememberSmoothImeLiftPx()
-        Box(
+        // Translucent bottom fading background + floating bottom dock locked 1:1 to raw WindowInsets.ime
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
-                .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+                .align(Alignment.BottomCenter),
         ) {
-            AnimatedContent(
-                targetState = uiState.isSelectionMode,
-                transitionSpec = {
-                    (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
-                        (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
-                },
-                label = "bottomDockTransition",
-            ) { selectionMode ->
-                if (selectionMode) {
-                    val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
-                    val hasSelection = selectedNotes.isNotEmpty()
-                    val allPinned = hasSelection && selectedNotes.all { it.isPinned }
-                    SelectionBottomBar(
-                        hasSelection = hasSelection,
-                        allPinned = allPinned,
-                        onTogglePin = {
-                            triggerStaggeredMutationAnim()
-                            onTogglePinSelected()
-                        },
-                        onDelete = { if (hasSelection) showDeleteConfirm = true },
-                    )
-                } else {
-                    FloatingSearchAndCreateDock(
-                        searchTextFieldState = searchTextFieldState,
-                        isDark = isDark,
-                        onClearSearch = { clearSearch(dismissKeyboard = false) },
-                        onCreateNote = onCreateNote,
-                    )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
+                    .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+            ) {
+                AnimatedContent(
+                    targetState = uiState.isSelectionMode,
+                    transitionSpec = {
+                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
+                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
+                    },
+                    label = "bottomDockTransition",
+                ) { selectionMode ->
+                    if (selectionMode) {
+                        val selectedNotes = uiState.allVisibleNotes.filter { it.id in uiState.selectedNoteIds }
+                        val hasSelection = selectedNotes.isNotEmpty()
+                        val allPinned = hasSelection && selectedNotes.all { it.isPinned }
+                        SelectionBottomBar(
+                            hasSelection = hasSelection,
+                            allPinned = allPinned,
+                            onTogglePin = {
+                                triggerStaggeredMutationAnim()
+                                onTogglePinSelected()
+                            },
+                            onDelete = { if (hasSelection) showDeleteConfirm = true },
+                        )
+                    } else {
+                        FloatingSearchAndCreateDock(
+                            searchTextFieldState = searchTextFieldState,
+                            isDark = isDark,
+                            onClearSearch = { clearSearch(dismissKeyboard = false) },
+                            onCreateNote = onCreateNote,
+                        )
+                    }
                 }
             }
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colorScheme.surface.copy(alpha = 0.98f))
+                    .windowInsetsPadding(bottomImeInsets),
+            )
         }
         // Smart auto-hiding Scroll-to-Top / Scroll-to-Bottom button directly above the bottom dock
         HomeScrollJumpButton(
@@ -1910,7 +1923,7 @@ fun HomeScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .padding(bottom = 82.dp)
                 .zIndex(10f),
         )
@@ -1932,8 +1945,7 @@ fun HomeScreen(
             ) + fadeOut(ZenoMotion.glideExitTween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .padding(start = 20.dp, end = 20.dp, bottom = 84.dp)
                 .zIndex(20f),
         ) {

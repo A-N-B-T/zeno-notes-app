@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -85,7 +84,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +110,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
@@ -154,6 +156,7 @@ import com.example.zenonotes.ui.util.NotePaginator
 import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -162,6 +165,35 @@ private enum class ToolbarColorTarget {
     TEXT,
     HIGHLIGHT,
 }
+
+private data class VerticalCaretScrollState(
+    val isFocused: Boolean,
+    val selection: TextRange,
+    val textLength: Int,
+    val layout: TextLayoutResult?,
+    val imeLiftPx: Int,
+    val viewportHeightPx: Int,
+    val maxScroll: Int,
+)
+
+private data class ChecklistScrollState(
+    val focusedItemId: String?,
+    val boundsInRoot: Pair<Float, Float>?,
+    val imeLiftPx: Int,
+    val viewportHeightPx: Int,
+    val maxScroll: Int,
+)
+
+private data class HorizontalCaretScrollState(
+    val isFocused: Boolean,
+    val currentPage: Int,
+    val selection: TextRange,
+    val textLength: Int,
+    val layout: TextLayoutResult?,
+    val imeLiftPx: Int,
+    val viewportHeightPx: Int,
+    val maxScroll: Int,
+)
 
 @Composable
 fun NoteEditorScreen(
@@ -1350,7 +1382,7 @@ fun NoteEditorScreen(
             }
         }
 
-        // Layer 2b: Floating Pill Bottom Editor Toolbar (glides smoothly on GPU with IME open/close)
+        // Layer 2b: Floating Pill Bottom Editor Toolbar (locked 1:1 to raw WindowInsets.ime)
         EditorBottomToolbar(
             isDark = isDark,
             isInsertMenuOpen = showInsertMenu,
@@ -1668,8 +1700,7 @@ fun NoteEditorScreen(
                         onClick = { closeCustomColorModal() },
                     )
                     .statusBarsPadding()
-                    .imePadding()
-                    .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                    .windowInsetsPadding(bottomImeInsets)
                     .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
@@ -1972,18 +2003,7 @@ private fun VerticalNotePageContent(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
-    val imeLiftPx = (imeBottomPx - navBottomPx).coerceAtLeast(0)
-    // Floating toolbar sits 10dp above IME (height 54dp -> top at imeLift + 64dp above nav bar),
-    // while the rounded card ends 74dp above nav bar, so occluded card bottom = (imeLift - 10dp).
-    val occludedBottomPx = (imeLiftPx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
-    val imeLiftDp = with(density) { imeLiftPx.toDp() }
-    val bottomClearanceDp = if (imeLiftPx > 0) {
-        (imeLiftDp - 10.dp).coerceAtLeast(0.dp) + 64.dp
-    } else {
-        28.dp
-    }
+    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
 
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportTopInRootPx by remember { mutableFloatStateOf(0f) }
@@ -1992,94 +2012,111 @@ private fun VerticalNotePageContent(
     var titleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var bodyLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var focusedChecklistBoundsInRoot by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-    var lastAutoScrollImeLiftPx by remember { mutableIntStateOf(imeLiftPx) }
+
+    val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
+    val latestBodyValue by rememberUpdatedState(bodyTextFieldValue)
+    val latestFocusedChecklistId by rememberUpdatedState(focusedChecklistItemId)
 
     val contentTopPaddingPx = with(density) { 20.dp.toPx() }
     val topSafeMarginPx = with(density) { 24.dp.toPx() }
     val comfortableBottomMarginPx = with(density) { 28.dp.toPx() }
+    val toolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
 
     // Auto-scroll to keep the active body caret comfortably above the floating toolbar & keyboard
-    LaunchedEffect(
-        isBodyFocused,
-        bodyTextFieldValue.selection,
-        bodyLayoutResult,
-        imeLiftPx,
-        viewportHeightPx,
-        scrollState.maxValue,
-    ) {
-        val imeChanged = imeLiftPx != lastAutoScrollImeLiftPx
-        if (!isBodyFocused || viewportHeightPx <= 0) {
-            lastAutoScrollImeLiftPx = imeLiftPx
-            return@LaunchedEffect
-        }
-        val layout = bodyLayoutResult ?: return@LaunchedEffect
-        if (layout.layoutInput.text.length != bodyTextFieldValue.text.length) {
-            return@LaunchedEffect
-        }
-        lastAutoScrollImeLiftPx = imeLiftPx
-        val cursorOffset = bodyTextFieldValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
-        val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@LaunchedEffect
-
-        val cursorTopInContent = contentTopPaddingPx + bodyTopPx + cursorRect.top
-        val cursorBottomInContent = contentTopPaddingPx + bodyTopPx + cursorRect.bottom
-        val visibleBottomInViewport = (viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
-            .coerceAtLeast(topSafeMarginPx + cursorRect.height)
-
-        val cursorTopInViewport = cursorTopInContent - scrollState.value
-        val cursorBottomInViewport = cursorBottomInContent - scrollState.value
-
-        val targetScroll = when {
-            cursorBottomInViewport > visibleBottomInViewport -> {
-                (cursorBottomInContent - visibleBottomInViewport)
-                    .roundToInt()
-                    .coerceIn(0, scrollState.maxValue)
+    // without reading WindowInsets.ime during Composition (zero per-frame editor recomposition).
+    LaunchedEffect(scrollState, imeAboveNavInsets, density) {
+        var lastAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
+        snapshotFlow {
+            VerticalCaretScrollState(
+                isFocused = latestIsBodyFocused,
+                selection = latestBodyValue.selection,
+                textLength = latestBodyValue.text.length,
+                layout = bodyLayoutResult,
+                imeLiftPx = imeAboveNavInsets.getBottom(density),
+                viewportHeightPx = viewportHeightPx,
+                maxScroll = scrollState.maxValue,
+            )
+        }.distinctUntilChanged().collect { state ->
+            val imeChanged = state.imeLiftPx != lastAutoScrollImeLiftPx
+            if (!state.isFocused || state.viewportHeightPx <= 0) {
+                lastAutoScrollImeLiftPx = state.imeLiftPx
+                return@collect
             }
-            cursorTopInViewport < topSafeMarginPx -> {
-                (cursorTopInContent - topSafeMarginPx)
-                    .roundToInt()
-                    .coerceIn(0, scrollState.maxValue)
+            val layout = state.layout ?: return@collect
+            if (layout.layoutInput.text.length != state.textLength) {
+                return@collect
             }
-            else -> null
-        }
+            lastAutoScrollImeLiftPx = state.imeLiftPx
+            val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
+            val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
-        if (targetScroll != null && targetScroll != scrollState.value) {
-            if (imeChanged) {
-                scrollState.scrollTo(targetScroll)
-            } else {
-                scrollState.animateScrollTo(
-                    value = targetScroll,
-                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-                )
+            val occludedBottomPx = (state.imeLiftPx - toolbarOverlapOffsetPx).coerceAtLeast(0f)
+            val cursorTopInContent = contentTopPaddingPx + bodyTopPx + cursorRect.top
+            val cursorBottomInContent = contentTopPaddingPx + bodyTopPx + cursorRect.bottom
+            val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
+                .coerceAtLeast(topSafeMarginPx + cursorRect.height)
+
+            val cursorTopInViewport = cursorTopInContent - scrollState.value
+            val cursorBottomInViewport = cursorBottomInContent - scrollState.value
+
+            val targetScroll = when {
+                cursorBottomInViewport > visibleBottomInViewport -> {
+                    (cursorBottomInContent - visibleBottomInViewport)
+                        .roundToInt()
+                        .coerceIn(0, state.maxScroll)
+                }
+                cursorTopInViewport < topSafeMarginPx -> {
+                    (cursorTopInContent - topSafeMarginPx)
+                        .roundToInt()
+                        .coerceIn(0, state.maxScroll)
+                }
+                else -> null
+            }
+
+            if (targetScroll != null && targetScroll != scrollState.value) {
+                if (imeChanged) {
+                    scrollState.scrollTo(targetScroll)
+                } else {
+                    scrollState.animateScrollTo(
+                        value = targetScroll,
+                        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                    )
+                }
             }
         }
     }
 
     // Keep the focused checklist row comfortably above the floating toolbar & keyboard
-    LaunchedEffect(
-        focusedChecklistItemId,
-        focusedChecklistBoundsInRoot,
-        imeLiftPx,
-        viewportHeightPx,
-        scrollState.maxValue,
-    ) {
-        if (focusedChecklistItemId == null || viewportHeightPx <= 0) return@LaunchedEffect
-        val (rowTopInRoot, rowBottomInRoot) = focusedChecklistBoundsInRoot ?: return@LaunchedEffect
-        val visibleTopInRoot = viewportTopInRootPx + topSafeMarginPx
-        val visibleBottomInRoot = (viewportTopInRootPx + viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
-            .coerceAtLeast(visibleTopInRoot + (rowBottomInRoot - rowTopInRoot))
+    LaunchedEffect(scrollState, imeAboveNavInsets, density) {
+        snapshotFlow {
+            ChecklistScrollState(
+                focusedItemId = latestFocusedChecklistId,
+                boundsInRoot = focusedChecklistBoundsInRoot,
+                imeLiftPx = imeAboveNavInsets.getBottom(density),
+                viewportHeightPx = viewportHeightPx,
+                maxScroll = scrollState.maxValue,
+            )
+        }.distinctUntilChanged().collect { state ->
+            if (state.focusedItemId == null || state.viewportHeightPx <= 0) return@collect
+            val (rowTopInRoot, rowBottomInRoot) = state.boundsInRoot ?: return@collect
+            val occludedBottomPx = (state.imeLiftPx - toolbarOverlapOffsetPx).coerceAtLeast(0f)
+            val visibleTopInRoot = viewportTopInRootPx + topSafeMarginPx
+            val visibleBottomInRoot = (viewportTopInRootPx + state.viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
+                .coerceAtLeast(visibleTopInRoot + (rowBottomInRoot - rowTopInRoot))
 
-        val delta = when {
-            rowBottomInRoot > visibleBottomInRoot -> rowBottomInRoot - visibleBottomInRoot
-            rowTopInRoot < visibleTopInRoot -> rowTopInRoot - visibleTopInRoot
-            else -> 0f
-        }
-        if (delta != 0f) {
-            val targetScroll = (scrollState.value + delta).roundToInt().coerceIn(0, scrollState.maxValue)
-            if (targetScroll != scrollState.value) {
-                scrollState.animateScrollTo(
-                    value = targetScroll,
-                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-                )
+            val delta = when {
+                rowBottomInRoot > visibleBottomInRoot -> rowBottomInRoot - visibleBottomInRoot
+                rowTopInRoot < visibleTopInRoot -> rowTopInRoot - visibleTopInRoot
+                else -> 0f
+            }
+            if (delta != 0f) {
+                val targetScroll = (scrollState.value + delta).roundToInt().coerceIn(0, state.maxScroll)
+                if (targetScroll != scrollState.value) {
+                    scrollState.animateScrollTo(
+                        value = targetScroll,
+                        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                    )
+                }
             }
         }
     }
@@ -2353,8 +2390,22 @@ private fun VerticalNotePageContent(
                 )
             }
 
+            // Recomposition-free bottom clearance above floating toolbar + keyboard
             Spacer(
-                modifier = Modifier.height(bottomClearanceDp),
+                modifier = Modifier.layout { measurable, constraints ->
+                    val imeLift = imeAboveNavInsets.getBottom(this)
+                    val clearancePx = if (imeLift > 0) {
+                        (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
+                    } else {
+                        28.dp.roundToPx()
+                    }
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
+                    )
+                    layout(placeable.width, clearancePx) {
+                        placeable.place(0, 0)
+                    }
+                },
             )
         }
     }
@@ -2403,19 +2454,13 @@ private fun HorizontalNotePagerContent(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val metaColor = if (hasCustomBackground) colorScheme.onSurfaceVariant else colorScheme.outline
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
-    val imeLiftPx = (imeBottomPx - navBottomPx).coerceAtLeast(0)
-    val occludedBottomPx = (imeLiftPx - with(density) { 10.dp.toPx() }).coerceAtLeast(0f)
-    val imeLiftDp = with(density) { imeLiftPx.toDp() }
-    val pageBottomClearanceDp = if (imeLiftPx > 0) {
-        (imeLiftDp - 10.dp).coerceAtLeast(0.dp) + 64.dp
-    } else {
-        72.dp
-    }
+    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+    val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
     val pageTopPaddingPx = with(density) { 20.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 24.dp.toPx() }
     val pageComfortableBottomMarginPx = with(density) { 28.dp.toPx() }
+    val pageToolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
+    val closedIndicatorPx = with(density) { 44.dp.toPx() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         // Compute responsive page capacity from actual card viewport size
@@ -2480,7 +2525,6 @@ private fun HorizontalNotePagerContent(
             var pageViewportHeightPx by remember { mutableIntStateOf(0) }
             var pageBodyTopPx by remember { mutableFloatStateOf(0f) }
             var pageBodyLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            var lastPageAutoScrollImeLiftPx by remember { mutableIntStateOf(imeLiftPx) }
             var pageFieldValue by remember(uiState.noteId, pageIndex) {
                 mutableStateOf(TextFieldValue(page.text, TextRange(page.text.length)))
             }
@@ -2505,59 +2549,67 @@ private fun HorizontalNotePagerContent(
             }
 
             // Keep active caret on the current horizontal page visible above toolbar & keyboard
-            LaunchedEffect(
-                isBodyFocused,
-                pagerState.currentPage,
-                pageFieldValue.selection,
-                pageBodyLayoutResult,
-                imeLiftPx,
-                pageViewportHeightPx,
-                pageScroll.maxValue,
-            ) {
-                val imeChanged = imeLiftPx != lastPageAutoScrollImeLiftPx
-                if (!isBodyFocused || pagerState.currentPage != pageIndex || pageViewportHeightPx <= 0) {
-                    lastPageAutoScrollImeLiftPx = imeLiftPx
-                    return@LaunchedEffect
-                }
-                val layout = pageBodyLayoutResult ?: return@LaunchedEffect
-                if (layout.layoutInput.text.length != pageFieldValue.text.length) {
-                    return@LaunchedEffect
-                }
-                lastPageAutoScrollImeLiftPx = imeLiftPx
-                val cursorOffset = pageFieldValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
-                val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@LaunchedEffect
-
-                val cursorTopInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.top
-                val cursorBottomInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.bottom
-                val extraClosedIndicatorPx = if (imeLiftPx > 0) 0f else with(density) { 44.dp.toPx() }
-                val visibleBottomInViewport = (pageViewportHeightPx - occludedBottomPx - extraClosedIndicatorPx - pageComfortableBottomMarginPx)
-                    .coerceAtLeast(pageTopSafeMarginPx + cursorRect.height)
-
-                val cursorTopInViewport = cursorTopInContent - pageScroll.value
-                val cursorBottomInViewport = cursorBottomInContent - pageScroll.value
-
-                val targetScroll = when {
-                    cursorBottomInViewport > visibleBottomInViewport -> {
-                        (cursorBottomInContent - visibleBottomInViewport)
-                            .roundToInt()
-                            .coerceIn(0, pageScroll.maxValue)
+            // without reading WindowInsets.ime during Composition.
+            LaunchedEffect(pageScroll, imeAboveNavInsets, density, pageIndex) {
+                var lastPageAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
+                snapshotFlow {
+                    HorizontalCaretScrollState(
+                        isFocused = latestIsBodyFocused,
+                        currentPage = pagerState.currentPage,
+                        selection = pageFieldValue.selection,
+                        textLength = pageFieldValue.text.length,
+                        layout = pageBodyLayoutResult,
+                        imeLiftPx = imeAboveNavInsets.getBottom(density),
+                        viewportHeightPx = pageViewportHeightPx,
+                        maxScroll = pageScroll.maxValue,
+                    )
+                }.distinctUntilChanged().collect { state ->
+                    val imeChanged = state.imeLiftPx != lastPageAutoScrollImeLiftPx
+                    if (!state.isFocused || state.currentPage != pageIndex || state.viewportHeightPx <= 0) {
+                        lastPageAutoScrollImeLiftPx = state.imeLiftPx
+                        return@collect
                     }
-                    cursorTopInViewport < pageTopSafeMarginPx -> {
-                        (cursorTopInContent - pageTopSafeMarginPx)
-                            .roundToInt()
-                            .coerceIn(0, pageScroll.maxValue)
+                    val layout = state.layout ?: return@collect
+                    if (layout.layoutInput.text.length != state.textLength) {
+                        return@collect
                     }
-                    else -> null
-                }
+                    lastPageAutoScrollImeLiftPx = state.imeLiftPx
+                    val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
+                    val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
-                if (targetScroll != null && targetScroll != pageScroll.value) {
-                    if (imeChanged) {
-                        pageScroll.scrollTo(targetScroll)
-                    } else {
-                        pageScroll.animateScrollTo(
-                            value = targetScroll,
-                            animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
-                        )
+                    val occludedBottomPx = (state.imeLiftPx - pageToolbarOverlapOffsetPx).coerceAtLeast(0f)
+                    val cursorTopInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.top
+                    val cursorBottomInContent = pageTopPaddingPx + pageBodyTopPx + cursorRect.bottom
+                    val extraClosedIndicatorPx = if (state.imeLiftPx > 0) 0f else closedIndicatorPx
+                    val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - extraClosedIndicatorPx - pageComfortableBottomMarginPx)
+                        .coerceAtLeast(pageTopSafeMarginPx + cursorRect.height)
+
+                    val cursorTopInViewport = cursorTopInContent - pageScroll.value
+                    val cursorBottomInViewport = cursorBottomInContent - pageScroll.value
+
+                    val targetScroll = when {
+                        cursorBottomInViewport > visibleBottomInViewport -> {
+                            (cursorBottomInContent - visibleBottomInViewport)
+                                .roundToInt()
+                                .coerceIn(0, state.maxScroll)
+                        }
+                        cursorTopInViewport < pageTopSafeMarginPx -> {
+                            (cursorTopInContent - pageTopSafeMarginPx)
+                                .roundToInt()
+                                .coerceIn(0, state.maxScroll)
+                        }
+                        else -> null
+                    }
+
+                    if (targetScroll != null && targetScroll != pageScroll.value) {
+                        if (imeChanged) {
+                            pageScroll.scrollTo(targetScroll)
+                        } else {
+                            pageScroll.animateScrollTo(
+                                value = targetScroll,
+                                animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+                            )
+                        }
                     }
                 }
             }
@@ -2769,7 +2821,23 @@ private fun HorizontalNotePagerContent(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(pageBottomClearanceDp))
+                // Recomposition-free bottom clearance above floating toolbar + keyboard
+                Spacer(
+                    modifier = Modifier.layout { measurable, constraints ->
+                        val imeLift = imeAboveNavInsets.getBottom(this)
+                        val clearancePx = if (imeLift > 0) {
+                            (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 64.dp.roundToPx()
+                        } else {
+                            72.dp.roundToPx()
+                        }
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
+                        )
+                        layout(placeable.width, clearancePx) {
+                            placeable.place(0, 0)
+                        }
+                    },
+                )
             }
         }
 
