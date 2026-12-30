@@ -532,6 +532,35 @@ fun HomeScreen(
         }
     }
 
+    // Suppress grid item placement animations during passive scrolling and staggered lane
+    // recalculations (e.g. scrolling back up after adding a note), while preserving smooth
+    // animations for manual drag-and-drop reordering and stationary delete/restore/pin actions.
+    var allowStaggeredMutationAnim by remember { mutableStateOf(false) }
+    var staggeredMutationNonce by remember { mutableIntStateOf(0) }
+    val triggerStaggeredMutationAnim = remember {
+        {
+            allowStaggeredMutationAnim = true
+            staggeredMutationNonce++
+        }
+    }
+    LaunchedEffect(staggeredMutationNonce) {
+        if (staggeredMutationNonce > 0) {
+            delay(420L)
+            allowStaggeredMutationAnim = false
+        }
+    }
+    val isAnyGridScrolling = staggeredGridState.isScrollInProgress ||
+        uniformGridState.isScrollInProgress ||
+        listGridState.isScrollInProgress
+    LaunchedEffect(isAnyGridScrolling) {
+        if (isAnyGridScrolling) {
+            allowStaggeredMutationAnim = false
+        }
+    }
+    val isStaggeredReordering = isDragActive || pendingCommitOrder != null
+    val allowStaggeredPlacement = isStaggeredReordering ||
+        (allowStaggeredMutationAnim && !isAnyGridScrolling)
+
     val displayedPinned = workingPinned ?: uiState.pinnedNotes
     val displayedRegular = workingRegular ?: uiState.regularNotes
 
@@ -1243,12 +1272,15 @@ fun HomeScreen(
                                                 onNoteClick(note.id)
                                             }
                                         },
-                                        onSwipeDelete = { onSwipeDeleteNote(note) },
+                                        onSwipeDelete = {
+                                            triggerStaggeredMutationAnim()
+                                            onSwipeDeleteNote(note)
+                                        },
                                         modifier = Modifier
                                             .animateItem(
                                                 fadeInSpec = null,
                                                 fadeOutSpec = null,
-                                                placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
+                                                placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                             )
                                             .onGloballyPositioned { coords ->
                                                 if (isCurrentView) {
@@ -1308,12 +1340,15 @@ fun HomeScreen(
                                                         onNoteClick(note.id)
                                                     }
                                                 },
-                                                onSwipeDelete = { onSwipeDeleteNote(note) },
+                                                onSwipeDelete = {
+                                                    triggerStaggeredMutationAnim()
+                                                    onSwipeDeleteNote(note)
+                                                },
                                                 modifier = Modifier
                                                     .animateItem(
-                                                        fadeInSpec = ZenoMotion.glideTween(280),
-                                                        fadeOutSpec = ZenoMotion.glideExitTween(220),
-                                                        placementSpec = calmPlacementSpec,
+                                                        fadeInSpec = null,
+                                                        fadeOutSpec = null,
+                                                        placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                                     )
                                                     .onGloballyPositioned { coords ->
                                                         if (isCurrentView) {
@@ -1368,12 +1403,15 @@ fun HomeScreen(
                                                     onNoteClick(note.id)
                                                 }
                                             },
-                                            onSwipeDelete = { onSwipeDeleteNote(note) },
+                                            onSwipeDelete = {
+                                                triggerStaggeredMutationAnim()
+                                                onSwipeDeleteNote(note)
+                                            },
                                             modifier = Modifier
                                                 .animateItem(
                                                     fadeInSpec = null,
                                                     fadeOutSpec = null,
-                                                    placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
+                                                    placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                                 )
                                                 .onGloballyPositioned { coords ->
                                                     if (isCurrentView) {
@@ -1441,12 +1479,15 @@ fun HomeScreen(
                                                 onNoteClick(note.id)
                                             }
                                         },
-                                        onSwipeDelete = { onSwipeDeleteNote(note) },
+                                        onSwipeDelete = {
+                                            triggerStaggeredMutationAnim()
+                                            onSwipeDeleteNote(note)
+                                        },
                                         modifier = Modifier
                                             .animateItem(
                                                 fadeInSpec = null,
                                                 fadeOutSpec = null,
-                                                placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
+                                                placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                             )
                                             .onGloballyPositioned { coords ->
                                                 if (isCurrentView) {
@@ -1506,12 +1547,15 @@ fun HomeScreen(
                                                         onNoteClick(note.id)
                                                     }
                                                 },
-                                                onSwipeDelete = { onSwipeDeleteNote(note) },
+                                                onSwipeDelete = {
+                                                    triggerStaggeredMutationAnim()
+                                                    onSwipeDeleteNote(note)
+                                                },
                                                 modifier = Modifier
                                                     .animateItem(
-                                                        fadeInSpec = ZenoMotion.glideTween(280),
-                                                        fadeOutSpec = ZenoMotion.glideExitTween(220),
-                                                        placementSpec = calmPlacementSpec,
+                                                        fadeInSpec = null,
+                                                        fadeOutSpec = null,
+                                                        placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                                     )
                                                     .onGloballyPositioned { coords ->
                                                         if (isCurrentView) {
@@ -1566,12 +1610,15 @@ fun HomeScreen(
                                                     onNoteClick(note.id)
                                                 }
                                             },
-                                            onSwipeDelete = { onSwipeDeleteNote(note) },
+                                            onSwipeDelete = {
+                                                triggerStaggeredMutationAnim()
+                                                onSwipeDeleteNote(note)
+                                            },
                                             modifier = Modifier
                                                 .animateItem(
                                                     fadeInSpec = null,
                                                     fadeOutSpec = null,
-                                                    placementSpec = if (isDraggedSlot) null else calmPlacementSpec,
+                                                    placementSpec = if (isDraggedSlot || !allowStaggeredPlacement) null else calmPlacementSpec,
                                                 )
                                                 .onGloballyPositioned { coords ->
                                                     if (isCurrentView) {
@@ -1701,7 +1748,10 @@ fun HomeScreen(
                     SelectionBottomBar(
                         hasSelection = hasSelection,
                         allPinned = allPinned,
-                        onTogglePin = onTogglePinSelected,
+                        onTogglePin = {
+                            triggerStaggeredMutationAnim()
+                            onTogglePinSelected()
+                        },
                         onDelete = { if (hasSelection) showDeleteConfirm = true },
                     )
                 } else {
@@ -1748,6 +1798,7 @@ fun HomeScreen(
                         actionContentDescription = "Undo delete",
                         onAction = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            triggerStaggeredMutationAnim()
                             onUndoDelete()
                         },
                     )
@@ -1817,6 +1868,7 @@ fun HomeScreen(
             onDismiss = { showDeleteConfirm = false },
             onConfirm = {
                 showDeleteConfirm = false
+                triggerStaggeredMutationAnim()
                 onDeleteSelected()
             },
         )

@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
@@ -150,7 +151,6 @@ import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
-import com.example.zenonotes.ui.util.rememberSmoothImeLiftPx
 import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1044,8 +1044,10 @@ fun NoteEditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Smooth GPU-driven IME lift shared across floating toolbar & anchored popovers
-        val smoothImeLiftPx = rememberSmoothImeLiftPx()
+        // Real-time system IME + navigation bar union insets so the floating bottom toolbar
+        // and its anchored popovers ride glued to the native 120 Hz keyboard animation with
+        // zero lag, zero disappearing on open, and zero trailing float on close.
+        val bottomImeInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
 
         // Layer 2: Main vertical column — Top Bar + Inline Find Bar + Rounded Note Card
         // Keeping the paper card free of per-frame imePadding() avoids re-measuring BasicTextField
@@ -1448,8 +1450,7 @@ fun NoteEditorScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
                 .zIndex(20f),
         )
@@ -1518,8 +1519,7 @@ fun NoteEditorScreen(
                 requestCameraAction()
             },
             modifier = Modifier
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .zIndex(32f),
         )
 
@@ -1541,8 +1541,7 @@ fun NoteEditorScreen(
             },
             onDismiss = { showFontSizeMenu = false },
             modifier = Modifier
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .zIndex(33f),
         )
 
@@ -1557,8 +1556,7 @@ fun NoteEditorScreen(
             },
             onDismiss = { showAlignmentMenu = false },
             modifier = Modifier
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .zIndex(33f),
         )
 
@@ -1566,8 +1564,7 @@ fun NoteEditorScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .zIndex(34f),
         ) {
             if (activeToolbarColorPicker != null) {
@@ -1749,8 +1746,7 @@ fun NoteEditorScreen(
             ) + fadeOut(ZenoMotion.glideExitTween(190)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .graphicsLayer { translationY = -smoothImeLiftPx.value }
-                .navigationBarsPadding()
+                .windowInsetsPadding(bottomImeInsets)
                 .padding(bottom = 78.dp)
                 .zIndex(40f),
         ) {
