@@ -359,4 +359,93 @@ class StaggeredDragHitTestTest {
         )
         assertTrue("Expected downward auto-scroll (> 0), got $scrollDown", scrollDown > 0f)
     }
+
+    @Test
+    fun listMode_leadingBottomEdgeSwapsBeforeFingerReachesNextCard() {
+        // 1-column List mode: uniform 372px tall cards (124dp at 3x), 36px gap (12dp)
+        val notes = listOf(note("a"), note("b"), note("c"))
+        val slots = listOf(
+            VisibleNoteSlot("a", Rect(0f, 0f, 1080f, 372f), lane = 0),
+            VisibleNoteSlot("b", Rect(0f, 408f, 1080f, 780f), lane = 0),
+            VisibleNoteSlot("c", Rect(0f, 816f, 1080f, 1188f), lane = 0),
+        )
+        // User grabbed near the top of card "a" and dragged down 90px:
+        // pointer is still inside "a"'s original area (y = 180), well above "b",
+        // while "a"'s bottom edge (462) has entered "b"'s 14dp (42px) hit margin (408 + 42 = 450).
+        val draggedRect = Rect(0f, 90f, 1080f, 462f)
+        val pointer = Offset(540f, 180f)
+        val probes = buildLeadingEdgeProbes(draggedRect, moveDir = Offset(0f, 30f), dirThresholdPx = 4.5f)
+
+        val target = findStaggeredSwapTargetIndex(
+            draggedId = "a",
+            fromIndex = 0,
+            lockedTargetId = null,
+            pointerPos = pointer,
+            leadingProbes = probes,
+            moveDir = Offset(0f, 30f),
+            dirThresholdPx = 4.5f,
+            sectionSlots = slots,
+            sectionList = notes,
+            fixedMarginPx = 42f,
+            columns = 1,
+        )
+
+        assertNotNull(target)
+        assertEquals("b", target!!.targetId)
+        assertEquals(1, target.targetIndex)
+    }
+
+    @Test
+    fun uniformGridMode_horizontalAndVerticalLeadingEdgesSwapImmediately() {
+        // 2-column uniform Grid mode: 500x540px cards, 36px spacing
+        val notes = listOf(note("n0"), note("n1"), note("n2"), note("n3"))
+        val slots = listOf(
+            VisibleNoteSlot("n0", Rect(0f, 0f, 500f, 540f), lane = 0),
+            VisibleNoteSlot("n1", Rect(536f, 0f, 1036f, 540f), lane = 1),
+            VisibleNoteSlot("n2", Rect(0f, 576f, 500f, 1116f), lane = 0),
+            VisibleNoteSlot("n3", Rect(536f, 576f, 1036f, 1116f), lane = 1),
+        )
+
+        // Horizontal drag: "n0" moved right 90px -> right edge at 590 crosses n1's left+42 (578)
+        // even while pointer is still inside column 0 (x = 220).
+        val draggedRightRect = Rect(90f, 0f, 590f, 540f)
+        val rightProbes = buildLeadingEdgeProbes(draggedRightRect, moveDir = Offset(30f, 0f), dirThresholdPx = 4.5f)
+        val rightTarget = findStaggeredSwapTargetIndex(
+            draggedId = "n0",
+            fromIndex = 0,
+            lockedTargetId = null,
+            pointerPos = Offset(220f, 270f),
+            leadingProbes = rightProbes,
+            moveDir = Offset(30f, 0f),
+            dirThresholdPx = 4.5f,
+            sectionSlots = slots,
+            sectionList = notes,
+            fixedMarginPx = 42f,
+            columns = 2,
+        )
+        assertNotNull(rightTarget)
+        assertEquals("n1", rightTarget!!.targetId)
+        assertEquals(1, rightTarget.targetIndex)
+
+        // Vertical drag: "n0" moved down 90px -> bottom edge at 630 crosses n2's top+42 (618)
+        // even while pointer is still inside row 0 (y = 260).
+        val draggedDownRect = Rect(0f, 90f, 500f, 630f)
+        val downProbes = buildLeadingEdgeProbes(draggedDownRect, moveDir = Offset(0f, 30f), dirThresholdPx = 4.5f)
+        val downTarget = findStaggeredSwapTargetIndex(
+            draggedId = "n0",
+            fromIndex = 0,
+            lockedTargetId = null,
+            pointerPos = Offset(250f, 260f),
+            leadingProbes = downProbes,
+            moveDir = Offset(0f, 30f),
+            dirThresholdPx = 4.5f,
+            sectionSlots = slots,
+            sectionList = notes,
+            fixedMarginPx = 42f,
+            columns = 2,
+        )
+        assertNotNull(downTarget)
+        assertEquals("n2", downTarget!!.targetId)
+        assertEquals(2, downTarget.targetIndex)
+    }
 }

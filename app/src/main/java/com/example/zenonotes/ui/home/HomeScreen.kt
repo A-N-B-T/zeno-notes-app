@@ -162,10 +162,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 
 private const val LONG_PRESS_TIMEOUT_MS = 350L
-private const val SWAP_COOLDOWN_MS = 160L
-private const val STAGGERED_SWAP_COOLDOWN_MS = 100L
-private const val TARGET_DEADZONE_X_FRACTION = 0.25f
-private const val TARGET_DEADZONE_Y_FRACTION = 0.27f
+private const val SWAP_COOLDOWN_MS = 100L
 
 private data class ActiveDragState(
     val note: NoteEntity,
@@ -538,10 +535,6 @@ fun HomeScreen(
 
     val viewMode = uiState.preferences.viewMode
     val isStaggeredMode = viewMode == NoteViewMode.ADAPTIVE
-    val columns = when (viewMode) {
-        NoteViewMode.LIST -> 1
-        NoteViewMode.ADAPTIVE, NoteViewMode.GRID -> 2
-    }
 
     // Non-observable coordinate tracker so onGloballyPositioned never causes recomposition
     val layoutTracker = remember { DragLayoutTracker() }
@@ -725,23 +718,41 @@ fun HomeScreen(
         return translated
     }
 
-    fun visibleStaggeredNoteSlots(calibration: Offset? = null): List<VisibleNoteSlot> {
+    fun visibleNoteSlots(calibration: Offset? = null): List<VisibleNoteSlot> {
         val delta = calibration ?: defaultLayoutCalibration()
-        val infos = staggeredGridState.layoutInfo.visibleItemsInfo
-        if (infos.isEmpty()) return emptyList()
-        val result = ArrayList<VisibleNoteSlot>(infos.size)
-        for (info in infos) {
-            if (!isNoteItemKey(info.key)) continue
-            val key = info.key as String
-            val rect = Rect(
-                left = info.offset.x.toFloat(),
-                top = info.offset.y.toFloat(),
-                right = (info.offset.x + info.size.width).toFloat(),
-                bottom = (info.offset.y + info.size.height).toFloat(),
-            ).translate(delta)
-            result.add(VisibleNoteSlot(id = key, rect = rect, lane = info.lane))
+        if (latestIsStaggered) {
+            val infos = staggeredGridState.layoutInfo.visibleItemsInfo
+            if (infos.isEmpty()) return emptyList()
+            val result = ArrayList<VisibleNoteSlot>(infos.size)
+            for (info in infos) {
+                if (!isNoteItemKey(info.key)) continue
+                val key = info.key as String
+                val rect = Rect(
+                    left = info.offset.x.toFloat(),
+                    top = info.offset.y.toFloat(),
+                    right = (info.offset.x + info.size.width).toFloat(),
+                    bottom = (info.offset.y + info.size.height).toFloat(),
+                ).translate(delta)
+                result.add(VisibleNoteSlot(id = key, rect = rect, lane = info.lane))
+            }
+            return result
+        } else {
+            val infos = activeNonStaggeredGridState().layoutInfo.visibleItemsInfo
+            if (infos.isEmpty()) return emptyList()
+            val result = ArrayList<VisibleNoteSlot>(infos.size)
+            for (info in infos) {
+                if (!isNoteItemKey(info.key)) continue
+                val key = info.key as String
+                val rect = Rect(
+                    left = info.offset.x.toFloat(),
+                    top = info.offset.y.toFloat(),
+                    right = (info.offset.x + info.size.width).toFloat(),
+                    bottom = (info.offset.y + info.size.height).toFloat(),
+                ).translate(delta)
+                result.add(VisibleNoteSlot(id = key, rect = rect, lane = info.column))
+            }
+            return result
         }
-        return result
     }
 
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -949,11 +960,9 @@ fun HomeScreen(
         } else {
             val dragThresholdPx = with(density) { 6.dp.toPx() }
             val touchSlopPx = with(density) { 14.dp.toPx() }
-            val minMoveBetweenSwapsPx = with(density) { 10.dp.toPx() }
-            val reenterUnlockDistancePx = with(density) { 32.dp.toPx() }
-            val staggeredEdgeMarginPx = with(density) { 14.dp.toPx() }
-            val staggeredMinMovePx = with(density) { 6.dp.toPx() }
-            val staggeredReversalUnlockPx = with(density) { 20.dp.toPx() }
+            val swapEdgeMarginPx = with(density) { 14.dp.toPx() }
+            val swapMinMovePx = with(density) { 6.dp.toPx() }
+            val swapReversalUnlockPx = with(density) { 20.dp.toPx() }
             val dirThresholdPx = with(density) { 1.5.dp.toPx() }
 
             Box(
@@ -1125,141 +1134,60 @@ fun HomeScreen(
                                         val pointerPos = change.position
                                         dragPointerY = pointerPos.y
 
-                                        if (latestIsStaggered) {
-                                            smoothedMoveDir = smoothedMoveDir * 0.55f + delta
-                                            val dragSnapshot = activeDrag
-                                            if (dragSnapshot != null) {
-                                                val draggedTopLeft = clampedDragTopLeft(dragSnapshot, dragTotalOffset)
-                                                val draggedRect = Rect(
-                                                    left = draggedTopLeft.x,
-                                                    top = draggedTopLeft.y,
-                                                    right = draggedTopLeft.x + dragSnapshot.cardSizePx.width,
-                                                    bottom = draggedTopLeft.y + dragSnapshot.cardSizePx.height,
-                                                )
-                                                val leadingProbes = buildLeadingEdgeProbes(
-                                                    draggedRect = draggedRect,
-                                                    moveDir = smoothedMoveDir,
-                                                    dirThresholdPx = dirThresholdPx,
-                                                )
-                                                val visibleSlots = visibleStaggeredNoteSlots(dragCalibration)
-                                                val nowMs = System.currentTimeMillis()
+                                        smoothedMoveDir = smoothedMoveDir * 0.55f + delta
+                                        val dragSnapshot = activeDrag
+                                        if (dragSnapshot != null) {
+                                            val draggedTopLeft = clampedDragTopLeft(dragSnapshot, dragTotalOffset)
+                                            val draggedRect = Rect(
+                                                left = draggedTopLeft.x,
+                                                top = draggedTopLeft.y,
+                                                right = draggedTopLeft.x + dragSnapshot.cardSizePx.width,
+                                                bottom = draggedTopLeft.y + dragSnapshot.cardSizePx.height,
+                                            )
+                                            val leadingProbes = buildLeadingEdgeProbes(
+                                                draggedRect = draggedRect,
+                                                moveDir = smoothedMoveDir,
+                                                dirThresholdPx = dirThresholdPx,
+                                            )
+                                            val visibleSlots = visibleNoteSlots(dragCalibration)
+                                            val nowMs = System.currentTimeMillis()
 
-                                                // Smart anti-oscillation lock: ignore swapping back with B while moving
-                                                // in the same direction or within ~20dp / ~100ms; unlock immediately on
-                                                // leaving B or reversing direction.
-                                                if (lockedTargetId != null) {
-                                                    val lockedRect = visibleSlots.firstOrNull { it.id == lockedTargetId }?.rect
-                                                    val stillOverLocked = lockedRect != null && (
-                                                        lockedRect.contains(pointerPos) ||
-                                                            leadingProbes.any { lockedRect.contains(it) }
-                                                        )
-                                                    if (!stillOverLocked) {
+                                            // Smart anti-oscillation lock: ignore swapping back with B while moving
+                                            // in the same direction or within ~20dp / ~100ms; unlock immediately on
+                                            // leaving B or reversing direction.
+                                            if (lockedTargetId != null) {
+                                                val lockedRect = visibleSlots.firstOrNull { it.id == lockedTargetId }?.rect
+                                                val stillOverLocked = lockedRect != null && (
+                                                    lockedRect.contains(pointerPos) ||
+                                                        leadingProbes.any { lockedRect.contains(it) }
+                                                    )
+                                                if (!stillOverLocked) {
+                                                    lockedTargetId = null
+                                                    lastSwapDir = Offset.Zero
+                                                    maxProgressAlongSwapDir = 0f
+                                                } else if (lastSwapPointerPos != Offset.Unspecified && lastSwapDir != Offset.Zero) {
+                                                    val disp = pointerPos - lastSwapPointerPos
+                                                    val progress = disp.x * lastSwapDir.x + disp.y * lastSwapDir.y
+                                                    if (progress > maxProgressAlongSwapDir) {
+                                                        maxProgressAlongSwapDir = progress
+                                                    }
+                                                    val reversalDist = maxProgressAlongSwapDir - progress
+                                                    val moveMag = smoothedMoveDir.getDistance()
+                                                    val movingOpposite = moveMag >= dirThresholdPx &&
+                                                        ((smoothedMoveDir.x * lastSwapDir.x + smoothedMoveDir.y * lastSwapDir.y) / moveMag) < -0.25f
+                                                    if (nowMs - lastSwapTimestamp >= SWAP_COOLDOWN_MS &&
+                                                        reversalDist >= swapReversalUnlockPx &&
+                                                        movingOpposite
+                                                    ) {
                                                         lockedTargetId = null
                                                         lastSwapDir = Offset.Zero
                                                         maxProgressAlongSwapDir = 0f
-                                                    } else if (lastSwapPointerPos != Offset.Unspecified && lastSwapDir != Offset.Zero) {
-                                                        val disp = pointerPos - lastSwapPointerPos
-                                                        val progress = disp.x * lastSwapDir.x + disp.y * lastSwapDir.y
-                                                        if (progress > maxProgressAlongSwapDir) {
-                                                            maxProgressAlongSwapDir = progress
-                                                        }
-                                                        val reversalDist = maxProgressAlongSwapDir - progress
-                                                        val moveMag = smoothedMoveDir.getDistance()
-                                                        val movingOpposite = moveMag >= dirThresholdPx &&
-                                                            ((smoothedMoveDir.x * lastSwapDir.x + smoothedMoveDir.y * lastSwapDir.y) / moveMag) < -0.25f
-                                                        if (nowMs - lastSwapTimestamp >= STAGGERED_SWAP_COOLDOWN_MS &&
-                                                            reversalDist >= staggeredReversalUnlockPx &&
-                                                            movingOpposite
-                                                        ) {
-                                                            lockedTargetId = null
-                                                            lastSwapDir = Offset.Zero
-                                                            maxProgressAlongSwapDir = 0f
-                                                        }
-                                                    }
-                                                }
-
-                                                val movedEnoughSinceLastSwap = lastSwapPointerPos == Offset.Unspecified ||
-                                                    (pointerPos - lastSwapPointerPos).getDistance() >= staggeredMinMovePx
-
-                                                if (nowMs - lastSwapTimestamp >= STAGGERED_SWAP_COOLDOWN_MS && movedEnoughSinceLastSwap) {
-                                                    val sectionList = if (isPinnedSection) {
-                                                        workingPinned ?: latestPinned
-                                                    } else {
-                                                        workingRegular ?: latestRegular
-                                                    }
-                                                    val fromIndex = sectionList.indexOfFirst { it.id == hitNoteId }
-                                                    if (fromIndex >= 0) {
-                                                        val sectionIds = sectionList.mapTo(HashSet(sectionList.size)) { it.id }
-                                                        val sectionSlots = visibleSlots.filter { it.id in sectionIds }
-                                                        val swapTarget = findStaggeredSwapTargetIndex(
-                                                            draggedId = hitNoteId,
-                                                            fromIndex = fromIndex,
-                                                            lockedTargetId = lockedTargetId,
-                                                            pointerPos = pointerPos,
-                                                            leadingProbes = leadingProbes,
-                                                            moveDir = smoothedMoveDir,
-                                                            dirThresholdPx = dirThresholdPx,
-                                                            sectionSlots = sectionSlots,
-                                                            sectionList = sectionList,
-                                                            fixedMarginPx = staggeredEdgeMarginPx,
-                                                            columns = columns,
-                                                        )
-                                                        if (swapTarget != null && swapTarget.targetIndex != fromIndex) {
-                                                            val savedFirstIndex = staggeredGridState.firstVisibleItemIndex
-                                                            val savedFirstOffset = staggeredGridState.firstVisibleItemScrollOffset
-
-                                                            val mutable = sectionList.toMutableList()
-                                                            val movedItem = mutable.removeAt(fromIndex)
-                                                            mutable.add(swapTarget.targetIndex, movedItem)
-                                                            if (isPinnedSection) {
-                                                                workingPinned = mutable
-                                                            } else {
-                                                                workingRegular = mutable
-                                                            }
-
-                                                            // Anchor scroll offset so moving the first visible key never jumps the grid
-                                                            staggeredGridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
-
-                                                            val moveMag = smoothedMoveDir.getDistance()
-                                                            lastSwapDir = if (moveMag >= dirThresholdPx) {
-                                                                Offset(smoothedMoveDir.x / moveMag, smoothedMoveDir.y / moveMag)
-                                                            } else {
-                                                                val toTarget = swapTarget.targetCenter - draggedRect.center
-                                                                val dist = toTarget.getDistance()
-                                                                if (dist > 1f) Offset(toTarget.x / dist, toTarget.y / dist) else Offset(0f, 1f)
-                                                            }
-                                                            maxProgressAlongSwapDir = 0f
-                                                            lastSwapTimestamp = nowMs
-                                                            lastSwapPointerPos = pointerPos
-                                                            lockedTargetId = swapTarget.targetId
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            val slotRects = visibleNoteSlotRects(dragCalibration)
-
-                                            // Unlock previously swapped card only after leaving it or intentionally reversing into it
-                                            if (lockedTargetId != null) {
-                                                val lockedRect = slotRects[lockedTargetId]
-                                                if (lockedRect == null || !lockedRect.contains(pointerPos)) {
-                                                    lockedTargetId = null
-                                                } else if (lastSwapPointerPos != Offset.Unspecified) {
-                                                    val movedSinceSwap = (pointerPos - lastSwapPointerPos).getDistance()
-                                                    val distAtSwapToNewCenter = (lastSwapPointerPos - lockedRect.center).getDistance()
-                                                    val currentDistToNewCenter = (pointerPos - lockedRect.center).getDistance()
-                                                    if (movedSinceSwap >= reenterUnlockDistancePx &&
-                                                        currentDistToNewCenter < distAtSwapToNewCenter - minMoveBetweenSwapsPx
-                                                    ) {
-                                                        lockedTargetId = null
                                                     }
                                                 }
                                             }
 
-                                            val nowMs = System.currentTimeMillis()
                                             val movedEnoughSinceLastSwap = lastSwapPointerPos == Offset.Unspecified ||
-                                                (pointerPos - lastSwapPointerPos).getDistance() >= minMoveBetweenSwapsPx
+                                                (pointerPos - lastSwapPointerPos).getDistance() >= swapMinMovePx
 
                                             if (nowMs - lastSwapTimestamp >= SWAP_COOLDOWN_MS && movedEnoughSinceLastSwap) {
                                                 val sectionList = if (isPinnedSection) {
@@ -1268,44 +1196,63 @@ fun HomeScreen(
                                                     workingRegular ?: latestRegular
                                                 }
                                                 val fromIndex = sectionList.indexOfFirst { it.id == hitNoteId }
-
-                                                val targetEntry = slotRects.entries.firstOrNull { (candidateId, rect) ->
-                                                    if (candidateId == hitNoteId || candidateId == lockedTargetId) return@firstOrNull false
-                                                    if (sectionList.none { it.id == candidateId }) return@firstOrNull false
-                                                    val insetX = rect.width * TARGET_DEADZONE_X_FRACTION
-                                                    val insetY = rect.height * TARGET_DEADZONE_Y_FRACTION
-                                                    val coreRect = Rect(
-                                                        left = rect.left + insetX,
-                                                        top = rect.top + insetY,
-                                                        right = rect.right - insetX,
-                                                        bottom = rect.bottom - insetY,
+                                                if (fromIndex >= 0) {
+                                                    val sectionIds = sectionList.mapTo(HashSet(sectionList.size)) { it.id }
+                                                    val sectionSlots = visibleSlots.filter { it.id in sectionIds }
+                                                    val currentColumns = if (latestViewMode == NoteViewMode.LIST) 1 else 2
+                                                    val swapTarget = findStaggeredSwapTargetIndex(
+                                                        draggedId = hitNoteId,
+                                                        fromIndex = fromIndex,
+                                                        lockedTargetId = lockedTargetId,
+                                                        pointerPos = pointerPos,
+                                                        leadingProbes = leadingProbes,
+                                                        moveDir = smoothedMoveDir,
+                                                        dirThresholdPx = dirThresholdPx,
+                                                        sectionSlots = sectionSlots,
+                                                        sectionList = sectionList,
+                                                        fixedMarginPx = swapEdgeMarginPx,
+                                                        columns = currentColumns,
                                                     )
-                                                    coreRect.contains(pointerPos)
-                                                }
-
-                                                if (targetEntry != null && fromIndex >= 0) {
-                                                    val targetId = targetEntry.key
-                                                    val toIndex = sectionList.indexOfFirst { it.id == targetId }
-                                                    if (toIndex >= 0 && toIndex != fromIndex) {
-                                                        val gridState = activeNonStaggeredGridState()
-                                                        val savedFirstIndex = gridState.firstVisibleItemIndex
-                                                        val savedFirstOffset = gridState.firstVisibleItemScrollOffset
-
+                                                    if (swapTarget != null && swapTarget.targetIndex != fromIndex) {
                                                         val mutable = sectionList.toMutableList()
                                                         val movedItem = mutable.removeAt(fromIndex)
-                                                        mutable.add(toIndex, movedItem)
-                                                        if (isPinnedSection) {
-                                                            workingPinned = mutable
+                                                        mutable.add(swapTarget.targetIndex, movedItem)
+
+                                                        if (latestIsStaggered) {
+                                                            val savedFirstIndex = staggeredGridState.firstVisibleItemIndex
+                                                            val savedFirstOffset = staggeredGridState.firstVisibleItemScrollOffset
+                                                            if (isPinnedSection) {
+                                                                workingPinned = mutable
+                                                            } else {
+                                                                workingRegular = mutable
+                                                            }
+                                                            // Anchor scroll offset so moving the first visible key never jumps the grid
+                                                            staggeredGridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
                                                         } else {
-                                                            workingRegular = mutable
+                                                            val gridState = activeNonStaggeredGridState()
+                                                            val savedFirstIndex = gridState.firstVisibleItemIndex
+                                                            val savedFirstOffset = gridState.firstVisibleItemScrollOffset
+                                                            if (isPinnedSection) {
+                                                                workingPinned = mutable
+                                                            } else {
+                                                                workingRegular = mutable
+                                                            }
+                                                            // Anchor scroll offset so moving the first visible key never jumps the grid
+                                                            gridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
                                                         }
 
-                                                        // Anchor scroll offset so moving the first visible key never jumps the grid
-                                                        gridState.requestScrollToItem(savedFirstIndex, savedFirstOffset)
-
+                                                        val moveMag = smoothedMoveDir.getDistance()
+                                                        lastSwapDir = if (moveMag >= dirThresholdPx) {
+                                                            Offset(smoothedMoveDir.x / moveMag, smoothedMoveDir.y / moveMag)
+                                                        } else {
+                                                            val toTarget = swapTarget.targetCenter - draggedRect.center
+                                                            val dist = toTarget.getDistance()
+                                                            if (dist > 1f) Offset(toTarget.x / dist, toTarget.y / dist) else Offset(0f, 1f)
+                                                        }
+                                                        maxProgressAlongSwapDir = 0f
                                                         lastSwapTimestamp = nowMs
                                                         lastSwapPointerPos = pointerPos
-                                                        lockedTargetId = targetId
+                                                        lockedTargetId = swapTarget.targetId
                                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     }
                                                 }
