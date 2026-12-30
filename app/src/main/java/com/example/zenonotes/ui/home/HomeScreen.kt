@@ -149,6 +149,7 @@ import com.example.zenonotes.ui.components.TrashOverlay
 import com.example.zenonotes.ui.components.UserAvatarCircle
 import com.example.zenonotes.ui.components.ZenoConfirmDialog
 import com.example.zenonotes.ui.components.ZenoToastPill
+import com.example.zenonotes.ui.components.ZenoToastPopup
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.NoteFormatters
@@ -2082,39 +2083,26 @@ fun HomeScreen(
         if (uiState.pendingUndo != null) {
             lastUndoSnapshot = uiState.pendingUndo
         }
-        AnimatedVisibility(
+        ZenoToastPopup(
             visible = uiState.pendingUndo != null,
-            enter = slideInVertically(
-                animationSpec = ZenoMotion.glideTween(360),
-                initialOffsetY = { it / 2 },
-            ) + fadeIn(ZenoMotion.glideTween(280)),
-            exit = slideOutVertically(
-                animationSpec = ZenoMotion.glideExitTween(250),
-                targetOffsetY = { it / 2 },
-            ) + fadeOut(ZenoMotion.glideExitTween(200)),
+            bottomOffset = 84.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(bottomImeInsets)
-                .padding(start = 20.dp, end = 20.dp, bottom = 84.dp)
                 .zIndex(20f),
         ) {
             val undoData = uiState.pendingUndo ?: lastUndoSnapshot
             if (undoData != null) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    ZenoToastPill(
-                        message = undoData.message,
-                        actionLabel = "Undo",
-                        actionContentDescription = "Undo delete",
-                        onAction = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            triggerStaggeredMutationAnim()
-                            onUndoDelete()
-                        },
-                    )
-                }
+                ZenoToastPill(
+                    message = undoData.message,
+                    actionLabel = "Undo",
+                    actionContentDescription = "Undo delete",
+                    onAction = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        triggerStaggeredMutationAnim()
+                        onUndoDelete()
+                    },
+                )
             }
         }
 

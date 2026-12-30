@@ -144,6 +144,7 @@ import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.components.ZenoToastPill
+import com.example.zenonotes.ui.components.ZenoToastPopup
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
@@ -1847,32 +1848,17 @@ fun NoteEditorScreen(
         if (editorToastMessage != null) {
             lastToast = editorToastMessage
         }
-        AnimatedVisibility(
+        ZenoToastPopup(
             visible = editorToastMessage != null,
-            enter = slideInVertically(
-                animationSpec = ZenoMotion.glideTween(340),
-                initialOffsetY = { it / 2 },
-            ) + fadeIn(ZenoMotion.glideTween(260)),
-            exit = slideOutVertically(
-                animationSpec = ZenoMotion.glideExitTween(240),
-                targetOffsetY = { it / 2 },
-            ) + fadeOut(ZenoMotion.glideExitTween(190)),
+            bottomOffset = 78.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(bottomImeInsets)
-                .padding(bottom = 78.dp)
                 .zIndex(40f),
         ) {
             val text = editorToastMessage ?: lastToast
             if (!text.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    ZenoToastPill(message = text)
-                }
+                ZenoToastPill(message = text)
             }
         }
 

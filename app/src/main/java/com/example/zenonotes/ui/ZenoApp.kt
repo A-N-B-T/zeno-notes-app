@@ -48,6 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.zenonotes.di.AppContainer
 import com.example.zenonotes.ui.components.ZenoToastPill
+import com.example.zenonotes.ui.components.ZenoToastShadowBottomBleed
+import com.example.zenonotes.ui.components.ZenoToastShadowHorizontalBleed
+import com.example.zenonotes.ui.components.ZenoToastShadowTopBleed
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
 import com.example.zenonotes.ui.theme.ZenoMotion
@@ -305,12 +308,17 @@ fun ZenoApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(bottomImeInsets)
-                    .padding(bottom = 84.dp),
+                    .padding(bottom = (84.dp - ZenoToastShadowBottomBleed).coerceAtLeast(0.dp)),
             ) { data ->
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
+                        .padding(
+                            start = ZenoToastShadowHorizontalBleed,
+                            end = ZenoToastShadowHorizontalBleed,
+                            top = ZenoToastShadowTopBleed,
+                            bottom = ZenoToastShadowBottomBleed,
+                        ),
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     ZenoToastPill(
