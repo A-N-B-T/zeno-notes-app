@@ -4,8 +4,11 @@ import com.example.zenonotes.ui.home.HomeScrollJumpController
 import com.example.zenonotes.ui.home.SCROLL_JUMP_IDLE_HIDE_DELAY_MS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_POST_ACTION_HIDE_DELAY_MS
 import com.example.zenonotes.ui.home.ScrollJumpDirection
+import com.example.zenonotes.ui.home.scrollBottomStagingIndex
+import com.example.zenonotes.ui.home.scrollTopStagingIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -206,5 +209,20 @@ class HomeScrollJumpControllerTest {
             isSuppressed = false,
         )
         assertFalse(controller.isVisible)
+    }
+
+    @Test
+    fun scrollStagingIndices_onlyStageWhenFarFromDestination() {
+        // Short lists never teleport
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 5, columns = 2))
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 4, columns = 1))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 10, columns = 2))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 9, columns = 1))
+
+        // Long lists (108 notes) stage ~1 screen from top or bottom so glide stays fast & silky
+        assertEquals(8, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 2))
+        assertEquals(6, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 1))
+        assertEquals(99, scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 108, columns = 2))
+        assertEquals(101, scrollBottomStagingIndex(lastVisibleItemIndex = 4, totalItemsCount = 108, columns = 1))
     }
 }

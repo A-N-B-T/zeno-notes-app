@@ -1900,14 +1900,14 @@ fun HomeScreen(
                     try {
                         when (targetDirection) {
                             ScrollJumpDirection.UP -> when (targetMode) {
-                                NoteViewMode.ADAPTIVE -> staggeredGridState.animateScrollToItem(0, 0)
-                                NoteViewMode.GRID -> uniformGridState.animateScrollToItem(0, 0)
-                                NoteViewMode.LIST -> listGridState.animateScrollToItem(0, 0)
+                                NoteViewMode.ADAPTIVE -> staggeredGridState.smoothScrollToVeryTop(columns = 2)
+                                NoteViewMode.GRID -> uniformGridState.smoothScrollToVeryTop(columns = 2)
+                                NoteViewMode.LIST -> listGridState.smoothScrollToVeryTop(columns = 1)
                             }
                             ScrollJumpDirection.DOWN -> when (targetMode) {
-                                NoteViewMode.ADAPTIVE -> staggeredGridState.smoothScrollToVeryBottom()
-                                NoteViewMode.GRID -> uniformGridState.smoothScrollToVeryBottom()
-                                NoteViewMode.LIST -> listGridState.smoothScrollToVeryBottom()
+                                NoteViewMode.ADAPTIVE -> staggeredGridState.smoothScrollToVeryBottom(columns = 2)
+                                NoteViewMode.GRID -> uniformGridState.smoothScrollToVeryBottom(columns = 2)
+                                NoteViewMode.LIST -> listGridState.smoothScrollToVeryBottom(columns = 1)
                             }
                         }
                         completedCleanly = true

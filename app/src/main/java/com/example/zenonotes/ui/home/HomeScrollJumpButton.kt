@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import kotlin.math.abs
+import kotlin.math.ceil
 
 internal const val SCROLL_JUMP_IDLE_HIDE_DELAY_MS = 2_500L
 internal const val SCROLL_JUMP_POST_ACTION_HIDE_DELAY_MS = 1_750L
@@ -245,43 +246,115 @@ internal class HomeScrollJumpController(
     }
 }
 
-internal suspend fun LazyGridState.smoothScrollToVeryBottom() {
+internal fun scrollTopStagingIndex(
+    firstVisibleItemIndex: Int,
+    columns: Int,
+): Int? {
+    val runway = if (columns <= 1) 6 else 8
+    return if (firstVisibleItemIndex > runway) runway else null
+}
+
+internal fun scrollBottomStagingIndex(
+    lastVisibleItemIndex: Int,
+    totalItemsCount: Int,
+    columns: Int,
+): Int? {
+    if (totalItemsCount <= 0) return null
+    val lastIndex = totalItemsCount - 1
+    val runway = if (columns <= 1) 6 else 8
+    val targetStage = (lastIndex - runway).coerceAtLeast(0)
+    return if (lastVisibleItemIndex < targetStage) targetStage else null
+}
+
+internal suspend fun LazyGridState.smoothScrollToVeryTop(columns: Int) {
     val totalItems = layoutInfo.totalItemsCount
-    if (totalItems <= 0) return
-    animateScrollToItem(index = totalItems - 1)
-    withFrameNanos { }
+    if (totalItems <= 0 || !canScrollBackward) return
+
+    // For long lists/grids (e.g. 100+ notes), skip composing dozens of off-screen intermediate
+    // cards by staging ~1 screen below the top, then gliding smoothly to (0, 0) in one curve.
+    val stageIndex = scrollTopStagingIndex(firstVisibleItemIndex, columns)
+    if (stageIndex != null) {
+        scrollToItem(index = stageIndex, scrollOffset = 0)
+        withFrameNanos { }
+    }
+    animateScrollToItem(index = 0, scrollOffset = 0)
+}
+
+internal suspend fun LazyStaggeredGridState.smoothScrollToVeryTop(columns: Int) {
+    val totalItems = layoutInfo.totalItemsCount
+    if (totalItems <= 0 || !canScrollBackward) return
+
+    val stageIndex = scrollTopStagingIndex(firstVisibleItemIndex, columns)
+    if (stageIndex != null) {
+        scrollToItem(index = stageIndex, scrollOffset = 0)
+        withFrameNanos { }
+    }
+    animateScrollToItem(index = 0, scrollOffset = 0)
+}
+
+internal suspend fun LazyGridState.smoothScrollToVeryBottom(columns: Int) {
+    val totalItems = layoutInfo.totalItemsCount
+    if (totalItems <= 0 || !canScrollForward) return
+
+    val lastIndex = totalItems - 1
+    val lastVisible = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: firstVisibleItemIndex
+    val stageIndex = scrollBottomStagingIndex(lastVisible, totalItems, columns)
+    if (stageIndex != null) {
+        scrollToItem(index = stageIndex, scrollOffset = 0)
+        withFrameNanos { }
+    }
 
     var attempts = 0
-    while (canScrollForward && attempts < 4) {
+    while (canScrollForward && attempts < 3) {
         attempts++
         val info = layoutInfo
-        val maxBottom = info.visibleItemsInfo.maxOfOrNull { it.offset.y + it.size.height } ?: break
-        val remaining = (maxBottom + info.afterContentPadding - info.viewportEndOffset).toFloat()
-        val delta = if (remaining > 1f) remaining else (info.viewportSize.height * 0.35f).coerceAtLeast(120f)
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) break
+        val maxVisibleIndex = visible.maxOf { it.index }
+        val maxBottom = visible.maxOf { it.offset.y + it.size.height }
+        val visibleOverflow = (maxBottom + info.afterContentPadding - info.viewportEndOffset).toFloat().coerceAtLeast(0f)
+        val remainingItems = (lastIndex - maxVisibleIndex).coerceAtLeast(0)
+        val avgRowPitch = (visible.sumOf { it.size.height }.toFloat() / visible.size) + info.mainAxisItemSpacing
+        val remainingRows = ceil(remainingItems.toFloat() / columns.coerceAtLeast(1))
+        val targetDelta = (visibleOverflow + remainingRows * avgRowPitch).coerceAtLeast(1f)
+        val durationMs = if (attempts == 1) 320 else 150
         animateScrollBy(
-            value = delta,
-            animationSpec = tween(durationMillis = 220, easing = ZenoMotion.GlideEasing),
+            value = targetDelta,
+            animationSpec = tween(durationMillis = durationMs, easing = ZenoMotion.GlideEasing),
         )
         withFrameNanos { }
     }
 }
 
-internal suspend fun LazyStaggeredGridState.smoothScrollToVeryBottom() {
+internal suspend fun LazyStaggeredGridState.smoothScrollToVeryBottom(columns: Int) {
     val totalItems = layoutInfo.totalItemsCount
-    if (totalItems <= 0) return
-    animateScrollToItem(index = totalItems - 1)
-    withFrameNanos { }
+    if (totalItems <= 0 || !canScrollForward) return
+
+    val lastIndex = totalItems - 1
+    val lastVisible = layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: firstVisibleItemIndex
+    val stageIndex = scrollBottomStagingIndex(lastVisible, totalItems, columns)
+    if (stageIndex != null) {
+        scrollToItem(index = stageIndex, scrollOffset = 0)
+        withFrameNanos { }
+    }
 
     var attempts = 0
-    while (canScrollForward && attempts < 4) {
+    while (canScrollForward && attempts < 3) {
         attempts++
         val info = layoutInfo
-        val maxBottom = info.visibleItemsInfo.maxOfOrNull { it.offset.y + it.size.height } ?: break
-        val remaining = (maxBottom + info.afterContentPadding - info.viewportEndOffset).toFloat()
-        val delta = if (remaining > 1f) remaining else (info.viewportSize.height * 0.35f).coerceAtLeast(120f)
+        val visible = info.visibleItemsInfo
+        if (visible.isEmpty()) break
+        val maxVisibleIndex = visible.maxOf { it.index }
+        val maxBottom = visible.maxOf { it.offset.y + it.size.height }
+        val visibleOverflow = (maxBottom + info.afterContentPadding - info.viewportEndOffset).toFloat().coerceAtLeast(0f)
+        val remainingItems = (lastIndex - maxVisibleIndex).coerceAtLeast(0)
+        val avgRowPitch = (visible.sumOf { it.size.height }.toFloat() / visible.size) + info.mainAxisItemSpacing
+        val remainingRows = ceil(remainingItems.toFloat() / columns.coerceAtLeast(1))
+        val targetDelta = (visibleOverflow + remainingRows * avgRowPitch).coerceAtLeast(1f)
+        val durationMs = if (attempts == 1) 320 else 150
         animateScrollBy(
-            value = delta,
-            animationSpec = tween(durationMillis = 220, easing = ZenoMotion.GlideEasing),
+            value = targetDelta,
+            animationSpec = tween(durationMillis = durationMs, easing = ZenoMotion.GlideEasing),
         )
         withFrameNanos { }
     }
