@@ -14,6 +14,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
@@ -60,24 +62,31 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.zenonotes.data.preferences.EditorPageViewMode
+import com.example.zenonotes.ui.components.RainbowColorWheelSwatch
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
 
 @Composable
 fun EditorOverflowMenuOverlay(
     expanded: Boolean,
     hasBackground: Boolean,
+    noteColorKey: String,
     pageViewMode: EditorPageViewMode,
     onDismiss: () -> Unit,
     onFindInNote: () -> Unit,
     onShare: () -> Unit,
     onChangeBackground: () -> Unit,
     onRemoveBackground: () -> Unit,
+    onSelectNoteColor: (String) -> Unit,
+    onOpenCustomNoteColorPicker: () -> Unit,
     onSelectPageView: (EditorPageViewMode) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -222,6 +231,122 @@ fun EditorOverflowMenuOverlay(
                                     }
                                 },
                             )
+
+                            HorizontalDivider(
+                                color = colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+
+                            Text(
+                                text = "Color",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            val isCustomNoteColor = !hasBackground && parseCustomNoteColorArgb(noteColorKey) != null
+                            val activePreset = if (!hasBackground && !isCustomNoteColor) {
+                                NotePaperTone.fromKey(noteColorKey)
+                            } else {
+                                null
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NotePaperTone.entries.forEach { tone ->
+                                    val isSelected = activePreset == tone
+                                    val swatchColor = tone.swatchColor(isDark)
+                                    val checkTint = if (swatchColor.luminance() > 0.50f) {
+                                        Color(0xFF1C1B19)
+                                    } else {
+                                        Color(0xFFFAF9F4)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(25.dp)
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.border(
+                                                        width = 1.5.dp,
+                                                        color = colorScheme.onSurface.copy(alpha = 0.72f),
+                                                        shape = CircleShape,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .padding(if (isSelected) 2.5.dp else 0.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                            .then(
+                                                if (!isSelected) {
+                                                    Modifier.border(
+                                                        width = 0.75.dp,
+                                                        color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.75f),
+                                                        shape = CircleShape,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .clickable { onSelectNoteColor(tone.key) }
+                                            .semantics { contentDescription = "Note color ${tone.label}" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = checkTint,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Custom rainbow spectrum note color picker (matches Home screen Theme picker)
+                                Box(
+                                    modifier = Modifier
+                                        .size(25.dp)
+                                        .then(
+                                            if (isCustomNoteColor) {
+                                                Modifier.border(
+                                                    width = 1.5.dp,
+                                                    color = colorScheme.onSurface.copy(alpha = 0.72f),
+                                                    shape = CircleShape,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(if (isCustomNoteColor) 2.5.dp else 0.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    RainbowColorWheelSwatch(
+                                        size = if (isCustomNoteColor) 20.dp else 25.dp,
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenCustomNoteColorPicker()
+                                        },
+                                        contentDescription = "Custom note color",
+                                    )
+                                    if (isCustomNoteColor) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color(0xFF1C1B19),
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

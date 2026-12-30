@@ -91,6 +91,7 @@ fun NoteChecklistSection(
     items: List<ChecklistItem>,
     isDark: Boolean,
     fontSizeSp: Int,
+    hideCursorHandles: Boolean = false,
     focusedItemId: String?,
     pendingFocusItemId: String?,
     focusRequestNonce: Int,
@@ -127,6 +128,7 @@ fun NoteChecklistSection(
                         item = item,
                         isDark = isDark,
                         fontSizeSp = fontSizeSp,
+                        hideCursorHandles = hideCursorHandles,
                         isFocused = focusedItemId == item.id,
                         shouldRequestFocus = pendingFocusItemId == item.id,
                         focusRequestNonce = focusRequestNonce,
@@ -249,6 +251,7 @@ fun NoteChecklistSection(
                                     item = item,
                                     isDark = isDark,
                                     fontSizeSp = fontSizeSp,
+                                    hideCursorHandles = hideCursorHandles,
                                     isFocused = focusedItemId == item.id,
                                     shouldRequestFocus = pendingFocusItemId == item.id,
                                     focusRequestNonce = focusRequestNonce,
@@ -278,6 +281,7 @@ private fun InteractiveChecklistRow(
     item: ChecklistItem,
     isDark: Boolean,
     fontSizeSp: Int,
+    hideCursorHandles: Boolean,
     isFocused: Boolean,
     shouldRequestFocus: Boolean,
     focusRequestNonce: Int,
@@ -396,125 +400,127 @@ private fun InteractiveChecklistRow(
                     ),
                 )
             }
-            BasicTextField(
-                value = fieldValue,
-                onValueChange = { incoming ->
-                    // Detect software-keyboard Backspace on an empty row via sentinel removal
-                    if (
-                        item.text.isEmpty() &&
-                        localFocused &&
-                        fieldValue.text == EMPTY_FIELD_SENTINEL &&
-                        incoming.text.isEmpty()
-                    ) {
-                        onBackspaceEmpty()
-                        return@BasicTextField
-                    }
+            CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = { incoming ->
+                        // Detect software-keyboard Backspace on an empty row via sentinel removal
+                        if (
+                            item.text.isEmpty() &&
+                            localFocused &&
+                            fieldValue.text == EMPTY_FIELD_SENTINEL &&
+                            incoming.text.isEmpty()
+                        ) {
+                            onBackspaceEmpty()
+                            return@BasicTextField
+                        }
 
-                    // Handle newline inserted by soft keyboard or paste
-                    if (incoming.text.contains('\n')) {
-                        val stripped = incoming.text.replace(EMPTY_FIELD_SENTINEL, "")
-                        val nlIndex = stripped.indexOf('\n')
-                        val before = stripped.substring(0, nlIndex)
-                        val after = stripped.substring(nlIndex + 1).replace('\n', ' ')
-                        fieldValue = if (before.isEmpty() && localFocused) {
-                            TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
-                        } else {
-                            TextFieldValue(before, TextRange(before.length))
-                        }
-                        if (before != item.text) {
-                            onTextChange(before)
-                        }
-                        onEnterSplit(after)
-                        return@BasicTextField
-                    }
-
-                    val cleaned = incoming.text.replace(EMPTY_FIELD_SENTINEL, "")
-                    if (cleaned.isEmpty()) {
-                        fieldValue = if (localFocused) {
-                            TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
-                        } else {
-                            TextFieldValue("", TextRange(0))
-                        }
-                        if (item.text.isNotEmpty()) {
-                            onTextChange("")
-                        }
-                    } else {
-                        val rawStart = incoming.selection.start.coerceIn(0, incoming.text.length)
-                        val rawEnd = incoming.selection.end.coerceIn(0, incoming.text.length)
-                        val adjStart = incoming.text.substring(0, rawStart)
-                            .replace(EMPTY_FIELD_SENTINEL, "").length
-                        val adjEnd = incoming.text.substring(0, rawEnd)
-                            .replace(EMPTY_FIELD_SENTINEL, "").length
-                        fieldValue = TextFieldValue(cleaned, TextRange(adjStart, adjEnd))
-                        if (cleaned != item.text) {
-                            onTextChange(cleaned)
-                        }
-                    }
-                },
-                textStyle = rowTextStyle,
-                cursorBrush = SolidColor(colorScheme.primary),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Next,
-                ),
-                keyboardActions = KeyboardActions(
-                    onNext = { splitAtCursorAndInsertBelow() },
-                    onDone = { splitAtCursorAndInsertBelow() },
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { state ->
-                        val nowFocused = state.isFocused
-                        if (nowFocused != localFocused) {
-                            localFocused = nowFocused
-                            if (nowFocused) {
-                                if (item.text.isEmpty()) {
-                                    fieldValue = TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
-                                } else {
-                                    fieldValue = TextFieldValue(item.text, TextRange(item.text.length))
-                                }
-                                lastRowBoundsInRoot?.let { (top, bottom) ->
-                                    onFocusedBoundsInRoot?.invoke(top, bottom)
-                                }
-                                onFocused()
+                        // Handle newline inserted by soft keyboard or paste
+                        if (incoming.text.contains('\n')) {
+                            val stripped = incoming.text.replace(EMPTY_FIELD_SENTINEL, "")
+                            val nlIndex = stripped.indexOf('\n')
+                            val before = stripped.substring(0, nlIndex)
+                            val after = stripped.substring(nlIndex + 1).replace('\n', ' ')
+                            fieldValue = if (before.isEmpty() && localFocused) {
+                                TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
                             } else {
-                                if (fieldValue.text == EMPTY_FIELD_SENTINEL) {
-                                    fieldValue = TextFieldValue("", TextRange(0))
-                                }
-                                onBlurred()
+                                TextFieldValue(before, TextRange(before.length))
                             }
+                            if (before != item.text) {
+                                onTextChange(before)
+                            }
+                            onEnterSplit(after)
+                            return@BasicTextField
                         }
-                    }
-                    .onPreviewKeyEvent { keyEvent ->
-                        if (keyEvent.type == KeyEventType.KeyDown) {
-                            when (keyEvent.key) {
-                                Key.Enter, Key.NumPadEnter -> {
-                                    splitAtCursorAndInsertBelow()
-                                    true
-                                }
-                                Key.Backspace -> {
-                                    if (item.text.isEmpty()) {
-                                        onBackspaceEmpty()
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                else -> false
+
+                        val cleaned = incoming.text.replace(EMPTY_FIELD_SENTINEL, "")
+                        if (cleaned.isEmpty()) {
+                            fieldValue = if (localFocused) {
+                                TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
+                            } else {
+                                TextFieldValue("", TextRange(0))
+                            }
+                            if (item.text.isNotEmpty()) {
+                                onTextChange("")
                             }
                         } else {
-                            false
-                        }
-                    }
-                    .semantics {
-                        contentDescription = if (item.text.isBlank()) {
-                            "Checklist item input"
-                        } else {
-                            "Checklist item ${item.text}"
+                            val rawStart = incoming.selection.start.coerceIn(0, incoming.text.length)
+                            val rawEnd = incoming.selection.end.coerceIn(0, incoming.text.length)
+                            val adjStart = incoming.text.substring(0, rawStart)
+                                .replace(EMPTY_FIELD_SENTINEL, "").length
+                            val adjEnd = incoming.text.substring(0, rawEnd)
+                                .replace(EMPTY_FIELD_SENTINEL, "").length
+                            fieldValue = TextFieldValue(cleaned, TextRange(adjStart, adjEnd))
+                            if (cleaned != item.text) {
+                                onTextChange(cleaned)
+                            }
                         }
                     },
-            )
+                    textStyle = rowTextStyle,
+                    cursorBrush = SolidColor(colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { splitAtCursorAndInsertBelow() },
+                        onDone = { splitAtCursorAndInsertBelow() },
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { state ->
+                            val nowFocused = state.isFocused
+                            if (nowFocused != localFocused) {
+                                localFocused = nowFocused
+                                if (nowFocused) {
+                                    if (item.text.isEmpty()) {
+                                        fieldValue = TextFieldValue(EMPTY_FIELD_SENTINEL, TextRange(1))
+                                    } else {
+                                        fieldValue = TextFieldValue(item.text, TextRange(item.text.length))
+                                    }
+                                    lastRowBoundsInRoot?.let { (top, bottom) ->
+                                        onFocusedBoundsInRoot?.invoke(top, bottom)
+                                    }
+                                    onFocused()
+                                } else {
+                                    if (fieldValue.text == EMPTY_FIELD_SENTINEL) {
+                                        fieldValue = TextFieldValue("", TextRange(0))
+                                    }
+                                    onBlurred()
+                                }
+                            }
+                        }
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown) {
+                                when (keyEvent.key) {
+                                    Key.Enter, Key.NumPadEnter -> {
+                                        splitAtCursorAndInsertBelow()
+                                        true
+                                    }
+                                    Key.Backspace -> {
+                                        if (item.text.isEmpty()) {
+                                            onBackspaceEmpty()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                        .semantics {
+                            contentDescription = if (item.text.isBlank()) {
+                                "Checklist item input"
+                            } else {
+                                "Checklist item ${item.text}"
+                            }
+                        },
+                )
+            }
         }
 
         // Subtle `×` delete button on the right (visible when that row is focused)

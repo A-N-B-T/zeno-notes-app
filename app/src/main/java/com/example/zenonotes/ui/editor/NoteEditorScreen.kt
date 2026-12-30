@@ -58,6 +58,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -75,6 +77,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -126,6 +129,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -141,8 +145,10 @@ import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.components.ZenoToastPill
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
-import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
+import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
+import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
@@ -164,6 +170,45 @@ import kotlin.math.roundToInt
 private enum class ToolbarColorTarget {
     TEXT,
     HIGHLIGHT,
+    NOTE_BACKGROUND,
+}
+
+internal const val EDITOR_HANDLE_SCALE = 0.66f
+
+/**
+ * Scales Compose's hardcoded 25.dp cursor/selection teardrop handles down to a sleek ~16.5.dp
+ * while keeping all `.sp` typography sizes and line heights 100% invariant (`density * fontScale`),
+ * and immediately hides handle tinting whenever overlays/menus are active.
+ */
+@Composable
+internal fun CompactCursorHandleScope(
+    hideHandles: Boolean,
+    handleScale: Float = EDITOR_HANDLE_SCALE,
+    content: @Composable () -> Unit,
+) {
+    val baseDensity = LocalDensity.current
+    val compactDensity = remember(baseDensity, handleScale) {
+        Density(
+            density = baseDensity.density * handleScale,
+            fontScale = baseDensity.fontScale / handleScale,
+        )
+    }
+    val baseSelectionColors = LocalTextSelectionColors.current
+    val effectiveSelectionColors = remember(baseSelectionColors, hideHandles) {
+        if (hideHandles) {
+            TextSelectionColors(
+                handleColor = Color.Transparent,
+                backgroundColor = baseSelectionColors.backgroundColor,
+            )
+        } else {
+            baseSelectionColors
+        }
+    }
+    CompositionLocalProvider(
+        LocalDensity provides compactDensity,
+        LocalTextSelectionColors provides effectiveSelectionColors,
+        content = content,
+    )
 }
 
 private data class VerticalCaretScrollState(
@@ -214,6 +259,7 @@ fun NoteEditorScreen(
     onRedo: () -> Unit,
     onAddAttachment: (NoteAttachment) -> Unit,
     onRemoveAttachment: (String) -> Unit,
+    onColorChange: (String) -> Unit = {},
     onBackgroundChange: (String?) -> Unit,
     onPageViewSelect: (EditorPageViewMode) -> Unit,
     onTogglePin: () -> Unit,
@@ -229,14 +275,16 @@ fun NoteEditorScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    val paperTone = NotePaperTone.fromKey(uiState.colorKey)
+    val resolvedSurfaceColors = remember(uiState.colorKey, isDark) {
+        resolveNoteSurfaceColors(uiState.colorKey, isDark)
+    }
     val animatedCardColor by animateColorAsState(
-        targetValue = paperTone.cardColor(isDark),
+        targetValue = resolvedSurfaceColors.cardColor,
         animationSpec = tween(durationMillis = 220),
         label = "editorCardBackground",
     )
     val animatedAmbientTint by animateColorAsState(
-        targetValue = paperTone.swatchColor(isDark),
+        targetValue = resolvedSurfaceColors.ambientTint,
         animationSpec = tween(durationMillis = 260),
         label = "editorAmbientTint",
     )
@@ -284,9 +332,20 @@ fun NoteEditorScreen(
         checklistFocusRequestNonce++
     }
 
+    fun handleSelectNoteColor(colorKey: String) {
+        val previousBg = uiState.backgroundUri
+        onColorChange(colorKey)
+        if (!previousBg.isNullOrBlank()) {
+            onBackgroundChange(null)
+            scope.launch {
+                NoteBackgroundManager.deleteBackgroundFileIfUnused(context, previousBg)
+            }
+        }
+    }
+
     fun openCustomColorModal(target: ToolbarColorTarget) {
-        savedSelectionBeforeColorModal = globalBodySelection
-        restoreBodyFocusAfterColorModal = isBodyFocused
+        savedSelectionBeforeColorModal = if (target == ToolbarColorTarget.NOTE_BACKGROUND) null else globalBodySelection
+        restoreBodyFocusAfterColorModal = target != ToolbarColorTarget.NOTE_BACKGROUND && isBodyFocused
         activeToolbarColorPicker = null
         // Clear focus so Compose dismisses the floating cursor teardrop popup before showing the modal
         focusManager.clearFocus(force = true)
@@ -1134,11 +1193,18 @@ fun NoteEditorScreen(
 
                     EditorCircleAction(
                         onClick = {
+                            val nextExpanded = !showOverflowMenu
+                            if (nextExpanded) {
+                                // Clear focus immediately so Android's floating cursor teardrop PopupWindow
+                                // never renders on top of the overflow menu.
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                            }
                             showInsertMenu = false
                             showFontSizeMenu = false
                             showAlignmentMenu = false
                             activeToolbarColorPicker = null
-                            showOverflowMenu = !showOverflowMenu
+                            showOverflowMenu = nextExpanded
                         },
                         contentDescription = "More note options",
                         containerColor = if (showOverflowMenu) {
@@ -1260,6 +1326,8 @@ fun NoteEditorScreen(
                         }
                     }
 
+                    val hideCursorHandles = showOverflowMenu || customColorModalTarget != null || showSketchPad
+
                     // Page View Content: Smooth transition between Vertical and Horizontal modes
                     AnimatedContent(
                         targetState = pageViewMode,
@@ -1276,6 +1344,7 @@ fun NoteEditorScreen(
                                     bodyTextFieldValue = bodyTextFieldValue,
                                     bodySpans = localSpans,
                                     isBodyFocused = isBodyFocused,
+                                    hideCursorHandles = hideCursorHandles,
                                     editedLabel = editedLabel,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
@@ -1329,6 +1398,7 @@ fun NoteEditorScreen(
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
                                     isBodyFocused = isBodyFocused,
+                                    hideCursorHandles = hideCursorHandles,
                                     editedLabel = editedLabel,
                                     findQuery = if (isFindBarOpen) findQuery else "",
                                     activeMatch = activeMatch,
@@ -1491,6 +1561,7 @@ fun NoteEditorScreen(
         EditorOverflowMenuOverlay(
             expanded = showOverflowMenu,
             hasBackground = !uiState.backgroundUri.isNullOrBlank(),
+            noteColorKey = uiState.colorKey,
             pageViewMode = pageViewMode,
             onDismiss = { showOverflowMenu = false },
             onFindInNote = {
@@ -1526,6 +1597,10 @@ fun NoteEditorScreen(
                     }
                 }
                 showEditorToast("Background removed")
+            },
+            onSelectNoteColor = ::handleSelectNoteColor,
+            onOpenCustomNoteColorPicker = {
+                openCustomColorModal(ToolbarColorTarget.NOTE_BACKGROUND)
             },
             onSelectPageView = onPageViewSelect,
             onDelete = onDeleteNote,
@@ -1676,6 +1751,7 @@ fun NoteEditorScreen(
                             onDismiss = { activeToolbarColorPicker = null },
                         )
                     }
+                    ToolbarColorTarget.NOTE_BACKGROUND -> Unit
                     null -> Unit
                 }
             }
@@ -1709,6 +1785,9 @@ fun NoteEditorScreen(
                     val modalInitialColor = when (modalTarget) {
                         ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
                         ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFFFEE32)
+                        ToolbarColorTarget.NOTE_BACKGROUND -> parseCustomNoteColorArgb(uiState.colorKey)
+                            ?.let { Color(it.toInt()) }
+                            ?: resolvedSurfaceColors.ambientTint
                     }
                     SamsungStyleColorPickerModal(
                         initialColor = modalInitialColor,
@@ -1733,6 +1812,9 @@ fun NoteEditorScreen(
                                     collapsedTransform = { it.copy(highlightColorArgb = argb) },
                                     selectionOverride = targetSelection,
                                 )
+                                ToolbarColorTarget.NOTE_BACKGROUND -> {
+                                    handleSelectNoteColor(encodeCustomNoteColorKey(argb))
+                                }
                             }
                             onAddRecentCustomColor(argb)
                             closeCustomColorModal()
@@ -1966,6 +2048,7 @@ private fun VerticalNotePageContent(
     bodyTextFieldValue: TextFieldValue,
     bodySpans: List<RichTextSpan>,
     isBodyFocused: Boolean,
+    hideCursorHandles: Boolean,
     editedLabel: String,
     findQuery: String,
     activeMatch: FindMatch?,
@@ -2265,39 +2348,41 @@ private fun VerticalNotePageContent(
                         color = metaColor.copy(alpha = 0.65f),
                     )
                 }
-                BasicTextField(
-                    value = uiState.title,
-                    onValueChange = { incoming ->
-                        if (incoming.contains('\n')) {
-                            val parts = incoming.split('\n', limit = 2)
-                            onTitleChange(parts[0])
-                            val overflow = parts.getOrNull(1).orEmpty()
-                            if (overflow.isNotEmpty()) {
-                                onOverflowIntoBody(overflow)
-                                runCatching { bodyFocusRequester.requestFocus() }
+                CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                    BasicTextField(
+                        value = uiState.title,
+                        onValueChange = { incoming ->
+                            if (incoming.contains('\n')) {
+                                val parts = incoming.split('\n', limit = 2)
+                                onTitleChange(parts[0])
+                                val overflow = parts.getOrNull(1).orEmpty()
+                                if (overflow.isNotEmpty()) {
+                                    onOverflowIntoBody(overflow)
+                                    runCatching { bodyFocusRequester.requestFocus() }
+                                } else {
+                                    onTitleNext()
+                                }
                             } else {
-                                onTitleNext()
+                                onTitleChange(incoming)
                             }
-                        } else {
-                            onTitleChange(incoming)
-                        }
-                    },
-                    textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
-                    cursorBrush = SolidColor(colorScheme.primary),
-                    visualTransformation = titleTransformation,
-                    onTextLayout = { titleLayoutResult = it },
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Next,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { onTitleNext() },
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(titleFocusRequester)
-                        .semantics { contentDescription = "Note title" },
-                )
+                        },
+                        textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
+                        cursorBrush = SolidColor(colorScheme.primary),
+                        visualTransformation = titleTransformation,
+                        onTextLayout = { titleLayoutResult = it },
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { onTitleNext() },
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(titleFocusRequester)
+                            .semantics { contentDescription = "Note title" },
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -2331,23 +2416,25 @@ private fun VerticalNotePageContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    BasicTextField(
-                        value = bodyTextFieldValue,
-                        onValueChange = onBodyValueChange,
-                        textStyle = bodyTextStyle,
-                        cursorBrush = SolidColor(colorScheme.primary),
-                        visualTransformation = bodyTransformation,
-                        onTextLayout = { bodyLayoutResult = it },
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = bodyMinHeight)
-                            .focusRequester(bodyFocusRequester)
-                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                            .semantics { contentDescription = "Note body" },
-                    )
+                    CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                        BasicTextField(
+                            value = bodyTextFieldValue,
+                            onValueChange = onBodyValueChange,
+                            textStyle = bodyTextStyle,
+                            cursorBrush = SolidColor(colorScheme.primary),
+                            visualTransformation = bodyTransformation,
+                            onTextLayout = { bodyLayoutResult = it },
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = bodyMinHeight / EDITOR_HANDLE_SCALE)
+                                .focusRequester(bodyFocusRequester)
+                                .onFocusChanged { onBodyFocusChanged(it.isFocused) }
+                                .semantics { contentDescription = "Note body" },
+                        )
+                    }
                 }
             }
 
@@ -2359,6 +2446,7 @@ private fun VerticalNotePageContent(
                     items = uiState.checklistItems,
                     isDark = isDark,
                     fontSizeSp = fontSizeSp,
+                    hideCursorHandles = hideCursorHandles,
                     focusedItemId = focusedChecklistItemId,
                     pendingFocusItemId = pendingChecklistFocusId,
                     focusRequestNonce = checklistFocusRequestNonce,
@@ -2417,6 +2505,7 @@ private fun HorizontalNotePagerContent(
     bodyText: String,
     bodySpans: List<RichTextSpan>,
     isBodyFocused: Boolean,
+    hideCursorHandles: Boolean,
     editedLabel: String,
     findQuery: String,
     activeMatch: FindMatch?,
@@ -2678,38 +2767,40 @@ private fun HorizontalNotePagerContent(
                                 color = metaColor.copy(alpha = 0.65f),
                             )
                         }
-                        BasicTextField(
-                            value = uiState.title,
-                            onValueChange = { incoming ->
-                                if (incoming.contains('\n')) {
-                                    val parts = incoming.split('\n', limit = 2)
-                                    onTitleChange(parts[0])
-                                    val overflow = parts.getOrNull(1).orEmpty()
-                                    if (overflow.isNotEmpty()) {
-                                        onOverflowIntoBody(overflow)
-                                        runCatching { bodyFocusRequester.requestFocus() }
+                        CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                            BasicTextField(
+                                value = uiState.title,
+                                onValueChange = { incoming ->
+                                    if (incoming.contains('\n')) {
+                                        val parts = incoming.split('\n', limit = 2)
+                                        onTitleChange(parts[0])
+                                        val overflow = parts.getOrNull(1).orEmpty()
+                                        if (overflow.isNotEmpty()) {
+                                            onOverflowIntoBody(overflow)
+                                            runCatching { bodyFocusRequester.requestFocus() }
+                                        } else {
+                                            onTitleNext()
+                                        }
                                     } else {
-                                        onTitleNext()
+                                        onTitleChange(incoming)
                                     }
-                                } else {
-                                    onTitleChange(incoming)
-                                }
-                            },
-                            textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
-                            cursorBrush = SolidColor(colorScheme.primary),
-                            visualTransformation = titleTransformation,
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Next,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { onTitleNext() },
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(titleFocusRequester)
-                                .semantics { contentDescription = "Note title" },
-                        )
+                                },
+                                textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                visualTransformation = titleTransformation,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Next,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { onTitleNext() },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(titleFocusRequester)
+                                    .semantics { contentDescription = "Note title" },
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -2764,27 +2855,29 @@ private fun HorizontalNotePagerContent(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        BasicTextField(
-                            value = pageFieldValue,
-                            onValueChange = { incomingSlice ->
-                                val previousSlice = pageFieldValue
-                                val resolvedSlice = onPageBodyValueChange(page, previousSlice, incomingSlice)
-                                pageFieldValue = resolvedSlice
-                            },
-                            textStyle = pageBodyStyle,
-                            cursorBrush = SolidColor(colorScheme.primary),
-                            visualTransformation = pageBodyTransformation,
-                            onTextLayout = { pageBodyLayoutResult = it },
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = pageBodyMinHeight)
-                                .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
-                                .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                                .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
-                        )
+                        CompactCursorHandleScope(hideHandles = hideCursorHandles) {
+                            BasicTextField(
+                                value = pageFieldValue,
+                                onValueChange = { incomingSlice ->
+                                    val previousSlice = pageFieldValue
+                                    val resolvedSlice = onPageBodyValueChange(page, previousSlice, incomingSlice)
+                                    pageFieldValue = resolvedSlice
+                                },
+                                textStyle = pageBodyStyle,
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                visualTransformation = pageBodyTransformation,
+                                onTextLayout = { pageBodyLayoutResult = it },
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = pageBodyMinHeight / EDITOR_HANDLE_SCALE)
+                                    .then(if (page.isFirstPage) Modifier.focusRequester(bodyFocusRequester) else Modifier)
+                                    .onFocusChanged { onBodyFocusChanged(it.isFocused) }
+                                    .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
+                            )
+                        }
                     }
                 }
 
@@ -2796,6 +2889,7 @@ private fun HorizontalNotePagerContent(
                         items = uiState.checklistItems,
                         isDark = isDark,
                         fontSizeSp = fontSizeSp,
+                        hideCursorHandles = hideCursorHandles,
                         focusedItemId = focusedChecklistItemId,
                         pendingFocusItemId = pendingChecklistFocusId,
                         focusRequestNonce = checklistFocusRequestNonce,

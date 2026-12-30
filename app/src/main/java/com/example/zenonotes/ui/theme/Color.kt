@@ -5,8 +5,11 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class ZenoAccentPreset(
     val name: String,
@@ -290,4 +293,114 @@ enum class NotePaperTone(
     companion object {
         fun fromKey(key: String?): NotePaperTone = entries.firstOrNull { it.key == key } ?: DEFAULT
     }
+}
+
+const val CUSTOM_NOTE_COLOR_PREFIX = "custom:"
+
+fun encodeCustomNoteColorKey(argb: Long): String =
+    "$CUSTOM_NOTE_COLOR_PREFIX%08X".format(argb and 0xFFFFFFFFL)
+
+fun parseCustomNoteColorArgb(colorKey: String?): Long? {
+    val raw = colorKey?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val hex = when {
+        raw.startsWith(CUSTOM_NOTE_COLOR_PREFIX, ignoreCase = true) ->
+            raw.substring(CUSTOM_NOTE_COLOR_PREFIX.length).removePrefix("#")
+        raw.startsWith("#") -> raw.removePrefix("#")
+        else -> return null
+    }
+    val parsed = hex.toLongOrNull(16) ?: return null
+    return when (hex.length) {
+        6 -> (0xFF000000L or parsed)
+        8 -> (parsed and 0xFFFFFFFFL)
+        else -> null
+    }
+}
+
+data class ResolvedNoteSurfaceColors(
+    val cardColor: Color,
+    val editorColor: Color,
+    val ambientTint: Color,
+)
+
+fun resolveNoteSurfaceColors(
+    colorKey: String?,
+    isDark: Boolean,
+): ResolvedNoteSurfaceColors {
+    val customArgb = parseCustomNoteColorArgb(colorKey)
+    if (customArgb == null) {
+        val tone = NotePaperTone.fromKey(colorKey)
+        return ResolvedNoteSurfaceColors(
+            cardColor = tone.cardColor(isDark),
+            editorColor = tone.editorColor(isDark),
+            ambientTint = tone.swatchColor(isDark),
+        )
+    }
+
+    val rawColor = Color(customArgb.toInt())
+    val (hue, sat, value) = rgbToHsv(rawColor.red, rawColor.green, rawColor.blue)
+
+    return if (isDark) {
+        // Harmonious deep charcoal-tinted dark paper surface so #EFECE6 ink stays crisp
+        val darkSat = (sat * 0.36f).coerceIn(0.04f, 0.36f)
+        val darkCardVal = (0.14f + value * 0.08f).coerceIn(0.14f, 0.22f)
+        val darkEditorVal = (darkCardVal - 0.04f).coerceAtLeast(0.10f)
+        val darkSwatchVal = (darkCardVal + 0.08f).coerceAtMost(0.32f)
+        ResolvedNoteSurfaceColors(
+            cardColor = hsvToComposeColor(hue, darkSat, darkCardVal),
+            editorColor = hsvToComposeColor(hue, darkSat, darkEditorVal),
+            ambientTint = hsvToComposeColor(hue, (darkSat * 1.15f).coerceAtMost(0.45f), darkSwatchVal),
+        )
+    } else {
+        // Harmonious sunlit pastel paper tint so #23201D ink stays crisp and legible
+        val cardColor = if (rawColor.luminance() >= 0.72f) {
+            lerp(Color(0xFFFAF9F4), rawColor, 0.78f)
+        } else {
+            val lightSat = (sat * 0.24f).coerceIn(0.04f, 0.24f)
+            val lightVal = (0.91f + value * 0.05f).coerceIn(0.90f, 0.96f)
+            hsvToComposeColor(hue, lightSat, lightVal)
+        }
+        val editorColor = lerp(Color(0xFFF6F4EE), cardColor, 0.85f)
+        val ambientTint = lerp(cardColor, rawColor, 0.35f)
+        ResolvedNoteSurfaceColors(
+            cardColor = cardColor,
+            editorColor = editorColor,
+            ambientTint = ambientTint,
+        )
+    }
+}
+
+private fun rgbToHsv(r: Float, g: Float, b: Float): Triple<Float, Float, Float> {
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    val hue = when {
+        delta <= 1e-5f -> 0f
+        max == r -> 60f * (((g - b) / delta) % 6f)
+        max == g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    val sat = if (max <= 1e-5f) 0f else delta / max
+    return Triple(hue, sat, max)
+}
+
+private fun hsvToComposeColor(hue: Float, sat: Float, value: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val s = sat.coerceIn(0f, 1f)
+    val v = value.coerceIn(0f, 1f)
+    val c = v * s
+    val x = c * (1f - abs((h / 60f) % 2f - 1f))
+    val m = v - c
+    val (r1, g1, b1) = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        red = ((r1 + m) * 255f).roundToInt().coerceIn(0, 255),
+        green = ((g1 + m) * 255f).roundToInt().coerceIn(0, 255),
+        blue = ((b1 + m) * 255f).roundToInt().coerceIn(0, 255),
+    )
 }

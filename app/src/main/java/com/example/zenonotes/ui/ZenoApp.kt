@@ -276,6 +276,7 @@ fun ZenoApp(
                     onRedo = editorViewModel::onRedo,
                     onAddAttachment = editorViewModel::onAddAttachment,
                     onRemoveAttachment = editorViewModel::onRemoveAttachment,
+                    onColorChange = editorViewModel::onColorSelected,
                     onBackgroundChange = editorViewModel::onBackgroundSelected,
                     onPageViewSelect = homeViewModel::setPageViewMode,
                     onTogglePin = editorViewModel::onTogglePin,

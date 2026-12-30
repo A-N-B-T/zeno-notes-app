@@ -76,8 +76,8 @@ import com.example.zenonotes.data.local.RichTextCodec
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
-import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteFormatters
 import java.io.File
@@ -97,8 +97,7 @@ fun NoteCard(
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val density = LocalDensity.current
-    val paperTone = NotePaperTone.fromKey(note.colorKey)
-    val cardColor = paperTone.cardColor(isDark)
+    val cardColor = resolveNoteSurfaceColors(note.colorKey, isDark).cardColor
 
     val bgUri = note.backgroundUri?.takeIf { it.isNotBlank() }
     val hasBackground = bgUri != null
