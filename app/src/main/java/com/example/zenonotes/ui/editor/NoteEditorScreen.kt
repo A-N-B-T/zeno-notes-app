@@ -1,8 +1,10 @@
 package com.example.zenonotes.ui.editor
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -42,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -124,6 +128,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -318,6 +323,7 @@ private fun mapGlobalSelectionToPage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
@@ -350,9 +356,21 @@ fun NoteEditorScreen(
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+
+    fun dismissKeyboardNow() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            view.windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
+        } else {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+        }
+    }
 
     val resolvedSurfaceColors = remember(uiState.colorKey, isDark) {
         resolveNoteSurfaceColors(uiState.colorKey, isDark)
@@ -1103,6 +1121,12 @@ fun NoteEditorScreen(
         }
     }
 
+    fun handleExitNote() {
+        closeAllToolbarPopovers()
+        dismissKeyboardNow()
+        onBack()
+    }
+
     // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> exit
     BackHandler {
         when {
@@ -1118,7 +1142,7 @@ fun NoteEditorScreen(
                 findQuery = ""
                 focusManager.clearFocus()
             }
-            else -> onBack()
+            else -> handleExitNote()
         }
     }
 
@@ -1257,10 +1281,15 @@ fun NoteEditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Real-time system IME + navigation bar union insets so the floating bottom toolbar
-        // and its anchored popovers ride glued to the native 120 Hz keyboard animation with
-        // zero lag, zero disappearing on open, and zero trailing float on close.
-        val bottomImeInsets = WindowInsets.navigationBars.union(WindowInsets.ime)
+        // Combine live IME insets with imeAnimationTarget:
+        // - Going UP: imeAnimationTarget lifts the floating toolbar immediately to its final
+        //   position on Frame 0 (matching Google Keep) so Samsung Keyboard / Gboard never
+        //   covers or sticks over the toolbar while rising.
+        // - Going DOWN: imeAnimationTarget drops to 0 immediately while WindowInsets.ime glides
+        //   down 1:1 with the closing keyboard.
+        val bottomImeInsets = WindowInsets.navigationBars
+            .union(WindowInsets.ime)
+            .union(WindowInsets.imeAnimationTarget)
 
         // Layer 2: Main vertical column — Top Bar + Inline Find Bar + Rounded Note Card
         // Keeping the paper card free of per-frame imePadding() avoids re-measuring BasicTextField
@@ -1280,7 +1309,7 @@ fun NoteEditorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 EditorCircleAction(
-                    onClick = onBack,
+                    onClick = ::handleExitNote,
                     contentDescription = "Back to notes",
                     containerColor = colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f),
                 ) {
@@ -1730,7 +1759,10 @@ fun NoteEditorScreen(
                 openCustomColorModal(ToolbarColorTarget.NOTE_BACKGROUND)
             },
             onSelectPageView = onPageViewSelect,
-            onDelete = onDeleteNote,
+            onDelete = {
+                dismissKeyboardNow()
+                onDeleteNote()
+            },
             modifier = Modifier.zIndex(30f),
         )
 
@@ -2135,6 +2167,7 @@ private fun AmbientEditorBackdrop(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VerticalNotePageContent(
     uiState: EditorUiState,
@@ -2179,7 +2212,9 @@ private fun VerticalNotePageContent(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
-    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+    val imeAboveNavInsets = WindowInsets.ime
+        .union(WindowInsets.imeAnimationTarget)
+        .exclude(WindowInsets.navigationBars)
 
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportTopInRootPx by remember { mutableFloatStateOf(0f) }
@@ -2598,6 +2633,7 @@ private fun VerticalNotePageContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
@@ -2647,7 +2683,9 @@ private fun HorizontalNotePagerContent(
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val metaColor = if (hasCustomBackground) colorScheme.onSurfaceVariant else colorScheme.outline
-    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
+    val imeAboveNavInsets = WindowInsets.ime
+        .union(WindowInsets.imeAnimationTarget)
+        .exclude(WindowInsets.navigationBars)
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
     val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }

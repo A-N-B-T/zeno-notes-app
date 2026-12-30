@@ -27,6 +27,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -101,6 +103,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -427,6 +430,7 @@ private fun isNoteItemKey(key: Any): Boolean {
     return !str.startsWith("section_header_") && !str.startsWith("date_bucket_")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     uiState: HomeUiState,
@@ -457,6 +461,7 @@ fun HomeScreen(
     onPermanentlyDeleteFromTrash: (String) -> Unit,
     onEmptyTrash: () -> Unit,
     isToastVisible: Boolean = false,
+    isEditorVisible: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -737,10 +742,27 @@ fun HomeScreen(
     val statusTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
+    val imeTargetInsets = WindowInsets.imeAnimationTarget
     val navInsets = WindowInsets.navigationBars
-    val bottomImeInsets = navInsets.union(imeInsets)
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var homeOwnsIme by remember { mutableStateOf(false) }
     val isImeOpen by remember(imeInsets, density) {
         derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    LaunchedEffect(isSearchFocused, isEditorVisible, isImeOpen) {
+        when {
+            isEditorVisible -> homeOwnsIme = false
+            isSearchFocused -> homeOwnsIme = true
+            !isImeOpen -> homeOwnsIme = false
+        }
+    }
+    // Only lift Home's floating search dock when Home Search actually owns the keyboard.
+    // Prevents the Search bar + `+` button from jumping onto the closing Editor keyboard
+    // when exiting a note via back (matching Google Keep).
+    val bottomImeInsets = if ((homeOwnsIme || isSearchFocused) && !isEditorVisible) {
+        navInsets.union(imeInsets).union(imeTargetInsets)
+    } else {
+        navInsets
     }
     val headerContentHeight = 76.dp
     val bottomDockClearance = 116.dp
@@ -1936,8 +1958,17 @@ fun HomeScreen(
                             FloatingSearchAndCreateDock(
                                 searchTextFieldState = searchTextFieldState,
                                 isDark = isDark,
+                                onSearchFocusChanged = { focused ->
+                                    isSearchFocused = focused
+                                    if (focused && !isEditorVisible) {
+                                        homeOwnsIme = true
+                                    }
+                                },
                                 onClearSearch = { clearSearch(dismissKeyboard = false) },
-                                onCreateNote = onCreateNote,
+                                onCreateNote = {
+                                    if (isSearchFocused) focusManager.clearFocus(force = true)
+                                    onCreateNote()
+                                },
                             )
                         }
                     }
@@ -2279,6 +2310,7 @@ private fun SelectionTopBar(
 private fun FloatingSearchAndCreateDock(
     searchTextFieldState: TextFieldState,
     isDark: Boolean,
+    onSearchFocusChanged: (Boolean) -> Unit,
     onClearSearch: () -> Unit,
     onCreateNote: () -> Unit,
 ) {
@@ -2357,6 +2389,7 @@ private fun FloatingSearchAndCreateDock(
                         },
                         modifier = Modifier
                             .weight(1f)
+                            .onFocusChanged { onSearchFocusChanged(it.isFocused) }
                             .semantics { contentDescription = "Search notes" },
                     )
                 }

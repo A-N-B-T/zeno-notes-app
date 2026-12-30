@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -103,6 +104,7 @@ fun ZenoApp(
     }
 
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val toastHostState = remember { ZenoToastHostState() }
@@ -211,10 +213,12 @@ fun ZenoApp(
                     Modifier
                 },
                 onNoteClick = { noteId ->
+                    focusManager.clearFocus(force = true)
                     editorViewModel.openNote(noteId)
                     isEditorVisible = true
                 },
                 onCreateNote = {
+                    focusManager.clearFocus(force = true)
                     editorViewModel.openNote(null)
                     isEditorVisible = true
                 },
@@ -255,6 +259,7 @@ fun ZenoApp(
                 onPermanentlyDeleteFromTrash = homeViewModel::permanentlyDeleteFromTrash,
                 onEmptyTrash = homeViewModel::emptyTrash,
                 isToastVisible = toastHostState.isVisible,
+                isEditorVisible = isEditorVisible,
             )
 
             AnimatedVisibility(
@@ -267,12 +272,12 @@ fun ZenoApp(
                     initialScale = 0.97f,
                 ) + fadeIn(ZenoMotion.glideTween(340)),
                 exit = slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
-                    targetOffsetY = { (it * 0.06f).toInt() },
+                    animationSpec = ZenoMotion.glideExitTween(170),
+                    targetOffsetY = { (it * 0.04f).toInt() },
                 ) + scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
-                    targetScale = 0.98f,
-                ) + fadeOut(ZenoMotion.glideExitTween(240)),
+                    animationSpec = ZenoMotion.glideExitTween(170),
+                    targetScale = 0.985f,
+                ) + fadeOut(ZenoMotion.glideExitTween(150)),
             ) {
                 NoteEditorScreen(
                     uiState = editorState,
@@ -309,9 +314,8 @@ fun ZenoApp(
                     onSaveImmediately = editorViewModel::saveImmediately,
                     onShowToast = ::showMessage,
                     onBack = {
-                        editorViewModel.flushOnExit {
-                            isEditorVisible = false
-                        }
+                        isEditorVisible = false
+                        editorViewModel.flushOnExit()
                     },
                 )
             }

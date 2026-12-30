@@ -679,16 +679,16 @@ class EditorViewModel(
 
     fun flushOnExit(onComplete: () -> Unit = {}) {
         autoSaveJob?.cancel()
+        val snapshot = _uiState.value
         viewModelScope.launch {
             withContext(NonCancellable) {
-                val state = _uiState.value
-                if (!state.isLoaded || state.noteId.isBlank()) return@withContext
-                if (state.isBlankNote) {
-                    if (state.hasPersistedOnce) {
-                        noteRepository.deleteNotes(listOf(state.noteId))
+                if (!snapshot.isLoaded || snapshot.noteId.isBlank()) return@withContext
+                if (snapshot.isBlankNote) {
+                    if (snapshot.hasPersistedOnce) {
+                        noteRepository.deleteNotes(listOf(snapshot.noteId))
                     }
                 } else {
-                    persistCurrentState()
+                    persistState(snapshot)
                 }
             }
             onComplete()
@@ -732,10 +732,15 @@ class EditorViewModel(
     }
 
     private suspend fun persistCurrentState() {
-        val state = _uiState.value
+        persistState(_uiState.value)
+    }
+
+    private suspend fun persistState(state: EditorUiState) {
         if (!state.isLoaded || state.noteId.isBlank()) return
         if (state.isBlankNote && !state.hasPersistedOnce) {
-            _uiState.update { it.copy(isSaving = false) }
+            _uiState.update { current ->
+                if (current.noteId == state.noteId) current.copy(isSaving = false) else current
+            }
             return
         }
         val entity = NoteEntity(
@@ -754,7 +759,13 @@ class EditorViewModel(
             deletedAt = null,
         )
         noteRepository.saveNote(entity)
-        _uiState.update { it.copy(isSaving = false, hasPersistedOnce = true, isNewNote = false) }
+        _uiState.update { current ->
+            if (current.noteId == state.noteId) {
+                current.copy(isSaving = false, hasPersistedOnce = true, isNewNote = false)
+            } else {
+                current
+            }
+        }
     }
 
     class Factory(
