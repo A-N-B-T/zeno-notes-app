@@ -118,6 +118,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -128,6 +129,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntSize
@@ -142,7 +144,12 @@ import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
+import com.example.zenonotes.ui.components.LocalNoteCardDerivedCache
+import com.example.zenonotes.ui.components.LocalNoteCardTextMeasurer
+import com.example.zenonotes.ui.components.LocalNotePreviewTrimCache
 import com.example.zenonotes.ui.components.NoteCard
+import com.example.zenonotes.ui.components.NoteCardDerivedCache
+import com.example.zenonotes.ui.components.NotePreviewTrimCache
 import com.example.zenonotes.ui.components.ScrollEdgeFade
 import com.example.zenonotes.ui.components.blockScrollEdgeTouches
 import com.example.zenonotes.ui.components.SettingsBubbleMenuOverlay
@@ -1376,6 +1383,14 @@ fun HomeScreen(
                     },
             ) {
                 val calmPlacementSpec = remember { ZenoMotion.cardPlacementSpec }
+                val configuration = LocalConfiguration.current
+                val sharedNoteCardTextMeasurer = rememberTextMeasurer(cacheSize = 200)
+                val sharedPreviewTrimCache = remember(configuration.screenWidthDp, density.fontScale) {
+                    NotePreviewTrimCache(maxEntries = 256)
+                }
+                val sharedDerivedCardCache = remember {
+                    NoteCardDerivedCache(maxEntries = 256)
+                }
                 val shouldGroupByDate = uiState.preferences.groupByDate &&
                     (uiState.preferences.sortMode == NoteSortMode.CREATED || uiState.preferences.sortMode == NoteSortMode.UPDATED) &&
                     !isDragActive &&
@@ -1387,6 +1402,11 @@ fun HomeScreen(
                     bottom = navBottomPadding + bottomDockClearance,
                 )
 
+                CompositionLocalProvider(
+                    LocalNoteCardTextMeasurer provides sharedNoteCardTextMeasurer,
+                    LocalNotePreviewTrimCache provides sharedPreviewTrimCache,
+                    LocalNoteCardDerivedCache provides sharedDerivedCardCache,
+                ) {
                 AnimatedContent(
                     targetState = viewMode,
                     transitionSpec = {
@@ -1455,6 +1475,7 @@ fun HomeScreen(
                                         note = note,
                                         viewMode = animatedViewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
+                                        isSelectionMode = uiState.isSelectionMode,
                                         isDragging = false,
                                         swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
@@ -1486,9 +1507,13 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
-                                            .graphicsLayer {
-                                                alpha = if (isDraggedSlot) 0f else 1f
-                                            },
+                                            .then(
+                                                if (isDraggedSlot) {
+                                                    Modifier.graphicsLayer { alpha = 0f }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     )
                                 }
                             }
@@ -1522,6 +1547,7 @@ fun HomeScreen(
                                                 note = note,
                                                 viewMode = animatedViewMode,
                                                 isSelected = note.id in uiState.selectedNoteIds,
+                                                isSelectionMode = uiState.isSelectionMode,
                                                 isDragging = false,
                                                 swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                                 clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
@@ -1553,9 +1579,13 @@ fun HomeScreen(
                                                             }
                                                         }
                                                     }
-                                                    .graphicsLayer {
-                                                        alpha = if (isDraggedSlot) 0f else 1f
-                                                    },
+                                                    .then(
+                                                        if (isDraggedSlot) {
+                                                            Modifier.graphicsLayer { alpha = 0f }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
                                             )
                                         }
                                     }
@@ -1584,6 +1614,7 @@ fun HomeScreen(
                                             note = note,
                                             viewMode = animatedViewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
+                                            isSelectionMode = uiState.isSelectionMode,
                                             isDragging = false,
                                             swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
@@ -1615,9 +1646,13 @@ fun HomeScreen(
                                                         }
                                                     }
                                                 }
-                                                .graphicsLayer {
-                                                    alpha = if (isDraggedSlot) 0f else 1f
-                                                },
+                                                .then(
+                                                    if (isDraggedSlot) {
+                                                        Modifier.graphicsLayer { alpha = 0f }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
                                         )
                                     }
                                 }
@@ -1659,6 +1694,7 @@ fun HomeScreen(
                                         note = note,
                                         viewMode = animatedViewMode,
                                         isSelected = note.id in uiState.selectedNoteIds,
+                                        isSelectionMode = uiState.isSelectionMode,
                                         isDragging = false,
                                         swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                         clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
@@ -1690,9 +1726,13 @@ fun HomeScreen(
                                                     }
                                                 }
                                             }
-                                            .graphicsLayer {
-                                                alpha = if (isDraggedSlot) 0f else 1f
-                                            },
+                                            .then(
+                                                if (isDraggedSlot) {
+                                                    Modifier.graphicsLayer { alpha = 0f }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     )
                                 }
                             }
@@ -1726,6 +1766,7 @@ fun HomeScreen(
                                                 note = note,
                                                 viewMode = animatedViewMode,
                                                 isSelected = note.id in uiState.selectedNoteIds,
+                                                isSelectionMode = uiState.isSelectionMode,
                                                 isDragging = false,
                                                 swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                                 clickEnabled = isCurrentView && !isDragActive && !isDraggedSlot,
@@ -1757,9 +1798,13 @@ fun HomeScreen(
                                                             }
                                                         }
                                                     }
-                                                    .graphicsLayer {
-                                                        alpha = if (isDraggedSlot) 0f else 1f
-                                                    },
+                                                    .then(
+                                                        if (isDraggedSlot) {
+                                                            Modifier.graphicsLayer { alpha = 0f }
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    ),
                                             )
                                         }
                                     }
@@ -1788,6 +1833,7 @@ fun HomeScreen(
                                             note = note,
                                             viewMode = animatedViewMode,
                                             isSelected = note.id in uiState.selectedNoteIds,
+                                            isSelectionMode = uiState.isSelectionMode,
                                             isDragging = false,
                                             swipeEnabled = isCurrentView && !uiState.isSelectionMode && activeDrag == null && !isDragActive && !isSettlingDrop,
                                             clickEnabled = isCurrentView && activeDrag == null && !isDraggedSlot,
@@ -1819,15 +1865,20 @@ fun HomeScreen(
                                                         }
                                                     }
                                                 }
-                                                .graphicsLayer {
-                                                    alpha = if (isDraggedSlot) 0f else 1f
-                                                },
+                                                .then(
+                                                    if (isDraggedSlot) {
+                                                        Modifier.graphicsLayer { alpha = 0f }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
                                         )
                                     }
                                 }
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1867,6 +1918,8 @@ fun HomeScreen(
                     isSelected = !isDragActive && liveNote.id in uiState.selectedNoteIds,
                     isDragging = overlayLifted,
                     clickEnabled = false,
+                    isSelectionMode = uiState.isSelectionMode,
+                    enableStateAnimations = true,
                     nowMillis = liveNowMillis,
                     onClick = {},
                     modifier = Modifier.fillMaxSize(),
@@ -2678,6 +2731,7 @@ private fun SwipeToDeleteNoteCard(
     note: NoteEntity,
     viewMode: NoteViewMode,
     isSelected: Boolean,
+    isSelectionMode: Boolean,
     isDragging: Boolean,
     swipeEnabled: Boolean,
     clickEnabled: Boolean,
@@ -2693,12 +2747,30 @@ private fun SwipeToDeleteNoteCard(
     val scope = rememberCoroutineScope()
     val latestOnSwipeDelete by rememberUpdatedState(onSwipeDelete)
     val latestSwipeEnabled by rememberUpdatedState(swipeEnabled)
+    val latestNoteId by rememberUpdatedState(note.id)
+    val latestRestoreGeneration by rememberUpdatedState(restoreGeneration)
 
-    val offsetX = remember(note.id, restoreGeneration) { Animatable(0f) }
+    // Keep swipe state & pointerInput stable across LazyGrid slot recycling so scrolling/staging
+    // never cancels/relaunches pointerInput coroutines or reallocates Animatables per card.
+    val offsetX = remember { Animatable(0f) }
     var cardWidthPx by remember { mutableFloatStateOf(0f) }
-    var swipeDirection by remember(note.id, restoreGeneration) { mutableIntStateOf(0) }
-    var hasPassedThreshold by remember(note.id, restoreGeneration) { mutableStateOf(false) }
-    var isDeleting by remember(note.id, restoreGeneration) { mutableStateOf(false) }
+    var boundNoteId by remember { mutableStateOf(note.id) }
+    var boundRestoreGeneration by remember { mutableIntStateOf(restoreGeneration) }
+    var swipeDirection by remember { mutableIntStateOf(0) }
+    var hasPassedThreshold by remember { mutableStateOf(false) }
+    var isDeleting by remember { mutableStateOf(false) }
+    if (boundNoteId != note.id || boundRestoreGeneration != restoreGeneration) {
+        boundNoteId = note.id
+        boundRestoreGeneration = restoreGeneration
+        if (swipeDirection != 0 || hasPassedThreshold || isDeleting || offsetX.value != 0f) {
+            swipeDirection = 0
+            hasPassedThreshold = false
+            isDeleting = false
+            scope.launch {
+                offsetX.snapTo(0f)
+            }
+        }
+    }
     val latestIsDeleting by rememberUpdatedState(isDeleting)
 
     val minThresholdPx = with(density) { 56.dp.toPx() }
@@ -2713,28 +2785,32 @@ private fun SwipeToDeleteNoteCard(
     }
 
     // Immediately cancel any horizontal swipe offset if reorder arms or selection mode activates
-    LaunchedEffect(swipeEnabled) {
-        if (!swipeEnabled && !isDeleting && (swipeDirection != 0 || offsetX.value != 0f)) {
-            hasPassedThreshold = false
-            swipeDirection = 0
-            offsetX.snapTo(0f)
+    if (!swipeEnabled && !isDeleting && (swipeDirection != 0 || offsetX.value != 0f)) {
+        LaunchedEffect(swipeEnabled, note.id, restoreGeneration) {
+            if (!swipeEnabled && !isDeleting && (swipeDirection != 0 || offsetX.value != 0f)) {
+                hasPassedThreshold = false
+                swipeDirection = 0
+                offsetX.snapTo(0f)
+            }
         }
     }
 
     val isSwiping = swipeDirection != 0
 
-    // Key strictly on (note.id, restoreGeneration) so pointerInput NEVER restarts mid-drag or on selection toggle
+    // Key on Unit so pointerInput NEVER restarts on slot recycling, mid-drag, or selection toggle
     Box(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { cardWidthPx = it.width.toFloat() }
             .zIndex(if (isSwiping && !isDragging) 6f else 0f)
-            .pointerInput(note.id, restoreGeneration) {
+            .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     if (!latestSwipeEnabled || latestIsDeleting) return@awaitEachGesture
 
+                    val gestureNoteId = latestNoteId
+                    val gestureRestoreGen = latestRestoreGeneration
                     val downPos = down.position
                     var lockedHorizontal = false
                     var initialOverSlop = 0f
@@ -2749,7 +2825,9 @@ private fun SwipeToDeleteNoteCard(
                             change.isConsumed ||
                             change.changedToUpIgnoreConsumed() ||
                             !latestSwipeEnabled ||
-                            latestIsDeleting
+                            latestIsDeleting ||
+                            latestNoteId != gestureNoteId ||
+                            latestRestoreGeneration != gestureRestoreGen
                         ) {
                             return@awaitEachGesture
                         }
@@ -2770,7 +2848,13 @@ private fun SwipeToDeleteNoteCard(
                         }
                     }
 
-                    if (!lockedHorizontal || !latestSwipeEnabled || latestIsDeleting) {
+                    if (
+                        !lockedHorizontal ||
+                        !latestSwipeEnabled ||
+                        latestIsDeleting ||
+                        latestNoteId != gestureNoteId ||
+                        latestRestoreGeneration != gestureRestoreGen
+                    ) {
                         return@awaitEachGesture
                     }
 
@@ -2794,7 +2878,12 @@ private fun SwipeToDeleteNoteCard(
                     while (true) {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!latestSwipeEnabled || latestIsDeleting) {
+                        if (
+                            !latestSwipeEnabled ||
+                            latestIsDeleting ||
+                            latestNoteId != gestureNoteId ||
+                            latestRestoreGeneration != gestureRestoreGen
+                        ) {
                             break
                         }
                         if (change.changedToUpIgnoreConsumed()) {
@@ -2831,7 +2920,8 @@ private fun SwipeToDeleteNoteCard(
                         }
                     }
 
-                    if (completed && latestSwipeEnabled && !latestIsDeleting) {
+                    val stillSameNote = latestNoteId == gestureNoteId && latestRestoreGeneration == gestureRestoreGen
+                    if (completed && latestSwipeEnabled && !latestIsDeleting && stillSameNote) {
                         val releasedOffset = trackedOffset
                         val velocityX = velocityTracker.calculateVelocity().x
                         val isFlingDismiss = abs(velocityX) >= flingVelocityThresholdPx &&
@@ -2850,7 +2940,9 @@ private fun SwipeToDeleteNoteCard(
                                     targetValue = exitTarget,
                                     animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing),
                                 )
-                                latestOnSwipeDelete()
+                                if (latestNoteId == gestureNoteId && latestRestoreGeneration == gestureRestoreGen) {
+                                    latestOnSwipeDelete()
+                                }
                             }
                         } else {
                             hasPassedThreshold = false
@@ -2867,7 +2959,7 @@ private fun SwipeToDeleteNoteCard(
                                 }
                             }
                         }
-                    } else if (!latestIsDeleting) {
+                    } else if (!latestIsDeleting && stillSameNote) {
                         hasPassedThreshold = false
                         scope.launch {
                             offsetX.animateTo(
@@ -2932,22 +3024,29 @@ private fun SwipeToDeleteNoteCard(
             }
         }
 
-        // Pure GPU-layer transform: zero grid/card recompositions while swiping
-        NoteCard(
-            note = note,
-            viewMode = viewMode,
-            isSelected = isSelected,
-            isDragging = isDragging,
-            clickEnabled = clickEnabled && !isSwiping && !isDeleting,
-            nowMillis = nowMillis,
-            onClick = onClick,
-            modifier = Modifier.graphicsLayer {
+        // Pure GPU-layer transform allocated ONLY while actively swiping/deleting so idle cards
+        // avoid an extra hardware RenderNode during fast scrolling.
+        val swipeLayerModifier = if (isSwiping || isDeleting) {
+            Modifier.graphicsLayer {
                 val dx = offsetX.value
                 translationX = dx
                 val width = if (cardWidthPx > 0f) cardWidthPx else size.width.coerceAtLeast(1f)
                 val progress = (abs(dx) / width).coerceIn(0f, 1f)
                 alpha = (1f - progress * 0.45f).coerceIn(0.35f, 1f)
-            },
+            }
+        } else {
+            Modifier
+        }
+        NoteCard(
+            note = note,
+            viewMode = viewMode,
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            isDragging = isDragging,
+            clickEnabled = clickEnabled && !isSwiping && !isDeleting,
+            nowMillis = nowMillis,
+            onClick = onClick,
+            modifier = swipeLayerModifier,
         )
     }
 }

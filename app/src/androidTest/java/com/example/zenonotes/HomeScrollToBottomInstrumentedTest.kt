@@ -155,11 +155,15 @@ class HomeScrollToBottomInstrumentedTest {
                 elapsedMs.get() in 100L..1200L,
             )
 
-            // Verify scrolling back to top also lands cleanly at (0, 0)
+            // Verify scrolling back to top also lands cleanly at (0, 0) in a single continuous session
+            scrollSessionStarts.set(0)
             val topDone = AtomicBoolean(false)
+            val topElapsedMs = AtomicReference<Long>(0L)
             scenario.onActivity {
+                val start = SystemClock.uptimeMillis()
                 scopeRef.get()!!.launch {
                     gridStateRef.get()!!.smoothScrollToVeryTop(columns = 2)
+                    topElapsedMs.set(SystemClock.uptimeMillis() - start)
                     topDone.set(true)
                 }
             }
@@ -169,11 +173,20 @@ class HomeScrollToBottomInstrumentedTest {
             assertFalse("Expected exact top arrival", state.canScrollBackward)
             assertEquals(0, state.firstVisibleItemIndex)
             assertEquals(0, state.firstVisibleItemScrollOffset)
+            assertEquals(
+                "Expected a single continuous scroll-to-top session without stop/restart pauses",
+                1,
+                scrollSessionStarts.get(),
+            )
+            assertTrue(
+                "Expected smooth 20-item top glide between 150ms and 1300ms, took ${topElapsedMs.get()}ms",
+                topElapsedMs.get() in 150L..1300L,
+            )
         }
     }
 
     @Test
-    fun staggeredGrid110Items_stagesMidFlightAndReachesExactBottomInSingleSession() {
+    fun staggeredGrid110Items_stagesMidFlightAndReachesExactBottomAndTopInSingleSessions() {
         val gridStateRef = AtomicReference<LazyStaggeredGridState?>(null)
         val scopeRef = AtomicReference<CoroutineScope?>(null)
         val scrollSessionStarts = AtomicInteger(0)
@@ -198,14 +211,24 @@ class HomeScrollToBottomInstrumentedTest {
                         columns = StaggeredGridCells.Fixed(2),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 112.dp, bottom = 140.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 135.dp, bottom = 140.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalItemSpacing = 12.dp,
                     ) {
-                        items(count = 110, key = { "large_$it" }, contentType = { "note_card" }) { idx ->
+                        item(key = "header_pinned", span = StaggeredGridItemSpan.FullLine, contentType = "section_header") {
+                            Box(modifier = Modifier.fillMaxWidth().height(26.dp))
+                        }
+                        items(count = 5, key = { "pinned_$it" }, contentType = { "note_card" }) { idx ->
+                            val h = if (idx % 2 == 0) 240.dp else 185.dp
+                            Box(modifier = Modifier.fillMaxWidth().height(h))
+                        }
+                        item(key = "header_notes", span = StaggeredGridItemSpan.FullLine, contentType = "section_header") {
+                            Box(modifier = Modifier.fillMaxWidth().height(28.dp))
+                        }
+                        items(count = 103, key = { "large_$it" }, contentType = { "note_card" }) { idx ->
                             val h = when (idx) {
-                                108 -> 340.dp
-                                109 -> 140.dp
+                                101 -> 340.dp
+                                102 -> 140.dp
                                 else -> (140 + (idx % 5) * 40).dp
                             }
                             Box(modifier = Modifier.fillMaxWidth().height(h))
@@ -241,8 +264,37 @@ class HomeScrollToBottomInstrumentedTest {
                 scrollSessionStarts.get(),
             )
             assertTrue(
-                "Expected fast 110-item bottom scroll under 1500ms, took ${elapsedMs.get()}ms",
-                elapsedMs.get() in 80L..1500L,
+                "Expected smooth 110-item bottom scroll between 180ms and 1500ms, took ${elapsedMs.get()}ms",
+                elapsedMs.get() in 180L..1500L,
+            )
+
+            // Now scroll all the way back to top with full-span Pinned & Notes headers + 135dp top padding
+            scrollSessionStarts.set(0)
+            val topDone = AtomicBoolean(false)
+            val topElapsedMs = AtomicReference<Long>(0L)
+            scenario.onActivity {
+                val start = SystemClock.uptimeMillis()
+                scopeRef.get()!!.launch {
+                    gridStateRef.get()!!.smoothScrollToVeryTop(columns = 2)
+                    topElapsedMs.set(SystemClock.uptimeMillis() - start)
+                    topDone.set(true)
+                }
+            }
+
+            awaitCondition(timeoutMs = 5_000L) { topDone.get() }
+            SystemClock.sleep(50L)
+
+            assertFalse("Expected exact top on 110-item staggered grid", state.canScrollBackward)
+            assertEquals(0, state.firstVisibleItemIndex)
+            assertEquals(0, state.firstVisibleItemScrollOffset)
+            assertEquals(
+                "Expected a single continuous scroll-to-top session even with mid-flight staging",
+                1,
+                scrollSessionStarts.get(),
+            )
+            assertTrue(
+                "Expected smooth 110-item top scroll between 200ms and 1500ms, took ${topElapsedMs.get()}ms",
+                topElapsedMs.get() in 200L..1500L,
             )
         }
     }
@@ -333,6 +385,35 @@ class HomeScrollToBottomInstrumentedTest {
 
             assertFalse("Uniform grid must reach exact bottom", uniformRef.get()!!.canScrollForward)
             assertFalse("List view must reach exact bottom", listRef.get()!!.canScrollForward)
+            assertEquals(1, uniformStarts.get())
+            assertEquals(1, listStarts.get())
+
+            // Verify smooth single-session return to top on both Uniform Grid and List views
+            uniformStarts.set(0)
+            listStarts.set(0)
+            val uniformTopDone = AtomicBoolean(false)
+            val listTopDone = AtomicBoolean(false)
+            scenario.onActivity {
+                val scope = scopeRef.get()!!
+                scope.launch {
+                    uniformRef.get()!!.smoothScrollToVeryTop(columns = 2)
+                    uniformTopDone.set(true)
+                }
+                scope.launch {
+                    listRef.get()!!.smoothScrollToVeryTop(columns = 1)
+                    listTopDone.set(true)
+                }
+            }
+
+            awaitCondition(timeoutMs = 5_000L) { uniformTopDone.get() && listTopDone.get() }
+            SystemClock.sleep(50L)
+
+            assertFalse("Uniform grid must reach exact top", uniformRef.get()!!.canScrollBackward)
+            assertFalse("List view must reach exact top", listRef.get()!!.canScrollBackward)
+            assertEquals(0, uniformRef.get()!!.firstVisibleItemIndex)
+            assertEquals(0, uniformRef.get()!!.firstVisibleItemScrollOffset)
+            assertEquals(0, listRef.get()!!.firstVisibleItemIndex)
+            assertEquals(0, listRef.get()!!.firstVisibleItemScrollOffset)
             assertEquals(1, uniformStarts.get())
             assertEquals(1, listStarts.get())
         }

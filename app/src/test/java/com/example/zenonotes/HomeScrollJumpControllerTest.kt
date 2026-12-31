@@ -2,13 +2,20 @@ package com.example.zenonotes
 
 import com.example.zenonotes.ui.home.BottomScrollMetrics
 import com.example.zenonotes.ui.home.HomeScrollJumpController
+import com.example.zenonotes.ui.home.SCROLL_JUMP_BASE_STIFFNESS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_BOTTOM_BASE_STIFFNESS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_BOTTOM_MAX_STIFFNESS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_IDLE_HIDE_DELAY_MS
+import com.example.zenonotes.ui.home.SCROLL_JUMP_MAX_STEP_VIEWPORT_FRACTION
+import com.example.zenonotes.ui.home.SCROLL_JUMP_MAX_STIFFNESS
 import com.example.zenonotes.ui.home.SCROLL_JUMP_POST_ACTION_HIDE_DELAY_MS
 import com.example.zenonotes.ui.home.ScrollJumpDirection
+import com.example.zenonotes.ui.home.TopScrollMetrics
+import com.example.zenonotes.ui.home.computeApproachStiffness
 import com.example.zenonotes.ui.home.computeBottomApproachStiffness
+import com.example.zenonotes.ui.home.computeFramePacedScrollStep
 import com.example.zenonotes.ui.home.estimateRemainingBottomScrollPx
+import com.example.zenonotes.ui.home.estimateRemainingTopScrollPx
 import com.example.zenonotes.ui.home.scrollBottomStagingIndex
 import com.example.zenonotes.ui.home.scrollTopStagingIndex
 import org.junit.Assert.assertEquals
@@ -219,21 +226,94 @@ class HomeScrollJumpControllerTest {
 
     @Test
     fun scrollStagingIndices_onlyStageWhenFarFromDestination() {
-        // Short and medium lists (including 18-note libraries) never teleport
+        // Short and medium lists (up to ~4 screens) never stage/teleport
         assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 5, columns = 2))
-        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 13, columns = 2))
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 32, columns = 2))
         assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 4, columns = 1))
-        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 13, columns = 1))
+        assertNull(scrollTopStagingIndex(firstVisibleItemIndex = 20, columns = 1))
         assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 10, columns = 2))
-        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 7, totalItemsCount = 20, columns = 2))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 7, totalItemsCount = 32, columns = 2))
         assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 9, columns = 1))
-        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 20, columns = 1))
+        assertNull(scrollBottomStagingIndex(lastVisibleItemIndex = 6, totalItemsCount = 24, columns = 1))
 
-        // Long lists (108 notes) stage ~1 screen from top or bottom so glide stays fast & silky
-        assertEquals(8, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 2))
-        assertEquals(6, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 1))
-        assertEquals(99, scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 108, columns = 2))
-        assertEquals(101, scrollBottomStagingIndex(lastVisibleItemIndex = 4, totalItemsCount = 108, columns = 1))
+        // Long lists (108 notes) stage with a generous ~2-screen runway so glide stays visibly smooth
+        assertEquals(18, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 2))
+        assertEquals(11, scrollTopStagingIndex(firstVisibleItemIndex = 100, columns = 1))
+        assertEquals(89, scrollBottomStagingIndex(lastVisibleItemIndex = 5, totalItemsCount = 108, columns = 2))
+        assertEquals(96, scrollBottomStagingIndex(lastVisibleItemIndex = 4, totalItemsCount = 108, columns = 1))
+    }
+
+    @Test
+    fun computeFramePacedScrollStep_boundsSingleFrameDeltaAndPreventsOvershoot() {
+        val viewport = 2400f
+        val maxStep = viewport * SCROLL_JUMP_MAX_STEP_VIEWPORT_FRACTION
+
+        // Even after a hypothetical 250ms GC stall (dt = 0.25f), single-frame step stays bounded
+        val (stalledStep, _) = computeFramePacedScrollStep(
+            currentVelocityPxPerSec = 25_000f,
+            remainingPx = 12_000f,
+            viewportHeightPx = viewport,
+            dtSec = 0.25f,
+            isExactRemaining = false,
+        )
+        assertTrue(
+            "Single-frame step ($stalledStep) must stay <= $maxStep even after a long frame",
+            stalledStep in 100f..maxStep + 0.01f,
+        )
+
+        // Starting from rest launches gently (not an instant jump)
+        val (firstFrameStep, firstVelocity) = computeFramePacedScrollStep(
+            currentVelocityPxPerSec = 0f,
+            remainingPx = 10_000f,
+            viewportHeightPx = viewport,
+            dtSec = 1f / 60f,
+            isExactRemaining = false,
+        )
+        assertTrue("First frame should move immediately (> 20px)", firstFrameStep > 20f)
+        assertTrue("First frame should accelerate gently (< 250px)", firstFrameStep < 250f)
+        assertTrue("Velocity should build smoothly", firstVelocity > 0f)
+
+        // Exact boundary mode never overshoots remaining distance
+        val (exactStep, _) = computeFramePacedScrollStep(
+            currentVelocityPxPerSec = 20_000f,
+            remainingPx = 45f,
+            viewportHeightPx = viewport,
+            dtSec = 1f / 60f,
+            isExactRemaining = true,
+        )
+        assertTrue("Exact boundary step ($exactStep) must never overshoot 45px", exactStep <= 45f)
+        assertTrue("Exact boundary step must make forward progress", exactStep > 0f)
+    }
+
+    @Test
+    fun estimateRemainingTopScrollPx_returnsExactUnderflowOnceFirstItemVisible() {
+        val firstVisibleMetrics = TopScrollMetrics(
+            totalItemsCount = 101,
+            minVisibleIndex = 0,
+            exactVisibleUnderflowPx = 312.5f,
+            averageRowPitchPx = 560f,
+            viewportHeightPx = 2400f,
+            canScrollBackward = true,
+        )
+        assertTrue(firstVisibleMetrics.isFirstItemVisible)
+        assertEquals(0, firstVisibleMetrics.remainingItems)
+        assertEquals(312.5f, estimateRemainingTopScrollPx(firstVisibleMetrics, columns = 2), 0.01f)
+
+        val midListMetrics = TopScrollMetrics(
+            totalItemsCount = 101,
+            minVisibleIndex = 16,
+            exactVisibleUnderflowPx = 180f,
+            averageRowPitchPx = 500f,
+            viewportHeightPx = 2400f,
+            canScrollBackward = true,
+        )
+        assertFalse(midListMetrics.isFirstItemVisible)
+        assertEquals(16, midListMetrics.remainingItems)
+        // 180 + (16 / 2) * 500 = 4180
+        assertEquals(4180f, estimateRemainingTopScrollPx(midListMetrics, columns = 2), 0.01f)
+
+        val alreadyAtTop = firstVisibleMetrics.copy(exactVisibleUnderflowPx = 0f, canScrollBackward = false)
+        assertEquals(0f, estimateRemainingTopScrollPx(alreadyAtTop, columns = 2), 0.01f)
     }
 
     @Test
@@ -293,13 +373,18 @@ class HomeScrollJumpControllerTest {
 
         // Tiny remaining distance clamps cleanly at max stiffness
         assertEquals(
-            SCROLL_JUMP_BOTTOM_MAX_STIFFNESS,
-            computeBottomApproachStiffness(initialVelocityPxPerSec = 25_000f, remainingDistancePx = 100f),
+            SCROLL_JUMP_MAX_STIFFNESS,
+            computeApproachStiffness(initialVelocityPxPerSec = 25_000f, remainingDistancePx = 100f),
             0.01f,
         )
         assertEquals(
             SCROLL_JUMP_BOTTOM_MAX_STIFFNESS,
             computeBottomApproachStiffness(initialVelocityPxPerSec = 1_000f, remainingDistancePx = 0.5f),
+            0.01f,
+        )
+        assertEquals(
+            SCROLL_JUMP_BASE_STIFFNESS,
+            computeApproachStiffness(initialVelocityPxPerSec = 0f, remainingDistancePx = 350f),
             0.01f,
         )
     }

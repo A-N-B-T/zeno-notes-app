@@ -113,4 +113,32 @@ class AdaptiveCardSizingTest {
         )
         assertTrue("Score should count both chars and words", computeAdaptiveTextScore("One", "two three") >= 15)
     }
+
+    @Test
+    fun adaptiveTextScore_matchesWhitespaceCollapseFormulaExactly() {
+        val regex = Regex("[ \\t]+")
+        fun referenceScore(title: String, content: String): Int {
+            val normTitle = title.trim().replace(regex, " ")
+            val normBody = content.trim().replace(regex, " ")
+            val chars = normTitle.length + normBody.length
+            val words = normTitle.split(Regex("\\s+")).count { it.isNotEmpty() } +
+                normBody.split(Regex("\\s+")).count { it.isNotEmpty() }
+            return maxOf(chars, words * 5)
+        }
+
+        val samples = listOf(
+            "" to "",
+            "   \t\n  " to "  \n\t ",
+            "  Hello   \t  world  " to "Line 1\n\nLine   2\t\tLine 3",
+            "Autumn Coastal Walk" to "Early morning mist along the cliff path.\nWarm light broke through.",
+            "a b c d e f" to "x  y\tz\nw",
+        )
+        for ((title, body) in samples) {
+            assertEquals(
+                "Mismatch for title='$title' body='$body'",
+                referenceScore(title, body),
+                computeAdaptiveTextScore(title, body),
+            )
+        }
+    }
 }

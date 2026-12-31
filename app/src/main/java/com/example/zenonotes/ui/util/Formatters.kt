@@ -4,9 +4,44 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 
 object NoteFormatters {
+
+    private class DateFormatCache(
+        val locale: Locale,
+        val timeZone: TimeZone,
+    ) {
+        val calNow: Calendar = Calendar.getInstance(timeZone, locale)
+        val calTarget: Calendar = Calendar.getInstance(timeZone, locale)
+        val date: Date = Date()
+        val sameYearFormat: SimpleDateFormat = SimpleDateFormat("MMM d", locale).apply {
+            this.timeZone = this@DateFormatCache.timeZone
+        }
+        val otherYearFormat: SimpleDateFormat = SimpleDateFormat("MMM d, yyyy", locale).apply {
+            this.timeZone = this@DateFormatCache.timeZone
+        }
+    }
+
+    private val dateFormatCache = object : ThreadLocal<DateFormatCache>() {
+        override fun initialValue(): DateFormatCache = DateFormatCache(
+            locale = Locale.getDefault(),
+            timeZone = TimeZone.getDefault(),
+        )
+    }
+
+    private fun currentDateCache(): DateFormatCache {
+        val locale = Locale.getDefault()
+        val timeZone = TimeZone.getDefault()
+        val existing = dateFormatCache.get()
+        if (existing != null && existing.locale == locale && existing.timeZone == timeZone) {
+            return existing
+        }
+        val fresh = DateFormatCache(locale, timeZone)
+        dateFormatCache.set(fresh)
+        return fresh
+    }
 
     fun formatNoteCount(count: Int): String = if (count == 1) "1 note" else "$count notes"
 
@@ -47,19 +82,18 @@ object NoteFormatters {
         val hours = diff / 3_600_000L
         if (hours in 1..23) return "${hours}h ago"
 
-        val calNow = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val calTarget = Calendar.getInstance().apply { timeInMillis = timestampMillis }
+        val cache = currentDateCache()
+        cache.calNow.timeInMillis = nowMillis
+        cache.calTarget.timeInMillis = timestampMillis
 
-        val daysDiff = calNow.get(Calendar.DAY_OF_YEAR) - calTarget.get(Calendar.DAY_OF_YEAR)
-        if (calNow.get(Calendar.YEAR) == calTarget.get(Calendar.YEAR) && daysDiff == 1) {
+        val sameYear = cache.calNow.get(Calendar.YEAR) == cache.calTarget.get(Calendar.YEAR)
+        val daysDiff = cache.calNow.get(Calendar.DAY_OF_YEAR) - cache.calTarget.get(Calendar.DAY_OF_YEAR)
+        if (sameYear && daysDiff == 1) {
             return "Yesterday"
         }
 
-        val pattern = if (calNow.get(Calendar.YEAR) == calTarget.get(Calendar.YEAR)) {
-            "MMM d"
-        } else {
-            "MMM d, yyyy"
-        }
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(abs(timestampMillis)))
+        cache.date.time = abs(timestampMillis)
+        val formatter = if (sameYear) cache.sameYearFormat else cache.otherYearFormat
+        return formatter.format(cache.date)
     }
 }
