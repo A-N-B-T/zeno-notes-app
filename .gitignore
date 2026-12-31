@@ -16,4 +16,7 @@ local.properties
 .cxx
 *.jks
 *.keystore
+*.p12
+keystore.properties
+ZN keystore
 google-services.json
