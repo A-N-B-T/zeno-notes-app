@@ -29,22 +29,44 @@ data class RichTextStyle(
     val isDefault: Boolean
         get() = !bold && !italic && !underline && textColorArgb == null && highlightColorArgb == null && fontSizeSp == null
 
-    fun toSpanStyle(isDark: Boolean, maxFontSizeSp: Int? = null): SpanStyle {
-        val textColor = textColorArgb?.let { Color(it.toInt()) } ?: Color.Unspecified
-        val highlightColor = highlightColorArgb?.let {
-            Color(it.toInt()).copy(alpha = if (isDark) 0.36f else 0.34f)
+    fun toSpanStyle(
+        isDark: Boolean,
+        maxFontSizeSp: Int? = null,
+        isChecked: Boolean = false,
+    ): SpanStyle {
+        val textColor = textColorArgb?.let { raw ->
+            val base = Color(raw.toInt())
+            if (isChecked) base.copy(alpha = if (isDark) 0.58f else 0.66f) else base
+        } ?: Color.Unspecified
+        val highlightColor = highlightColorArgb?.let { raw ->
+            Color(raw.toInt()).copy(
+                alpha = when {
+                    isChecked && isDark -> 0.22f
+                    isChecked -> 0.20f
+                    isDark -> 0.36f
+                    else -> 0.34f
+                },
+            )
         } ?: Color.Unspecified
         val resolvedSize = fontSizeSp?.let { raw ->
             val clamped = if (maxFontSizeSp != null) raw.coerceAtMost(maxFontSizeSp) else raw
             clamped.sp
         } ?: TextUnit.Unspecified
+        val decoration = when {
+            isChecked && underline -> TextDecoration.combine(
+                listOf(TextDecoration.LineThrough, TextDecoration.Underline),
+            )
+            isChecked -> TextDecoration.LineThrough
+            underline -> TextDecoration.Underline
+            else -> null
+        }
 
         return SpanStyle(
             color = textColor,
             fontSize = resolvedSize,
             fontWeight = if (bold) FontWeight.Bold else null,
             fontStyle = if (italic) FontStyle.Italic else null,
-            textDecoration = if (underline) TextDecoration.Underline else null,
+            textDecoration = decoration,
             background = highlightColor,
         )
     }
@@ -454,6 +476,7 @@ object RichTextSpanEngine {
         spans: List<RichTextSpan>,
         isDark: Boolean,
         maxFontSizeSp: Int? = null,
+        isChecked: Boolean = false,
     ): AnnotatedString {
         if (text.isEmpty() || spans.isEmpty()) return AnnotatedString(text)
         val builder = AnnotatedString.Builder(text)
@@ -461,10 +484,52 @@ object RichTextSpanEngine {
             val s = span.start.coerceIn(0, text.length)
             val e = span.end.coerceIn(0, text.length)
             if (s < e) {
-                builder.addStyle(span.toStyle().toSpanStyle(isDark, maxFontSizeSp), s, e)
+                builder.addStyle(
+                    span.toStyle().toSpanStyle(
+                        isDark = isDark,
+                        maxFontSizeSp = maxFontSizeSp,
+                        isChecked = isChecked,
+                    ),
+                    s,
+                    e,
+                )
             }
         }
         return builder.toAnnotatedString()
+    }
+
+    /**
+     * Identity-mapped [VisualTransformation] for checklist item rows, preserving bold, italic,
+     * underline, font color, highlight color, and font size while harmonizing with checked strikethrough.
+     */
+    fun buildChecklistVisualTransformation(
+        spans: List<RichTextSpan>,
+        isDark: Boolean,
+        isChecked: Boolean,
+    ): VisualTransformation {
+        if (spans.isEmpty()) return VisualTransformation.None
+        return VisualTransformation { text ->
+            val raw = text.text
+            if (raw.isEmpty()) {
+                return@VisualTransformation TransformedText(text, OffsetMapping.Identity)
+            }
+            val builder = AnnotatedString.Builder(raw)
+            for (span in spans) {
+                val s = span.start.coerceIn(0, raw.length)
+                val e = span.end.coerceIn(0, raw.length)
+                if (s < e) {
+                    builder.addStyle(
+                        span.toStyle().toSpanStyle(
+                            isDark = isDark,
+                            isChecked = isChecked,
+                        ),
+                        s,
+                        e,
+                    )
+                }
+            }
+            TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+        }
     }
 
     /**

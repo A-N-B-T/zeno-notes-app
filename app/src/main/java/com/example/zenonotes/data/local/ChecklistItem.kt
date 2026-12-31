@@ -11,12 +11,14 @@ data class ChecklistItem(
     val text: String = "",
     val isChecked: Boolean = false,
     val order: Int = 0,
+    val spans: List<RichTextSpan> = emptyList(),
 )
 
 object ChecklistCodec {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     fun decode(rawJson: String?): List<ChecklistItem> {
@@ -24,12 +26,19 @@ object ChecklistCodec {
         return runCatching {
             json.decodeFromString<List<ChecklistItem>>(rawJson)
                 .sortedBy { it.order }
+                .map { item ->
+                    val normalizedSpans = RichTextSpanEngine.normalize(item.spans, item.text.length)
+                    if (normalizedSpans == item.spans) item else item.copy(spans = normalizedSpans)
+                }
         }.getOrDefault(emptyList())
     }
 
     fun encode(items: List<ChecklistItem>): String {
         if (items.isEmpty()) return "[]"
-        val normalized = ChecklistOperations.normalizeOrder(items)
+        val normalized = ChecklistOperations.normalizeOrder(items).map { item ->
+            val normalizedSpans = RichTextSpanEngine.normalize(item.spans, item.text.length)
+            if (normalizedSpans == item.spans) item else item.copy(spans = normalizedSpans)
+        }
         return json.encodeToString(normalized)
     }
 }
@@ -39,6 +48,12 @@ data class ExtractedBodyLine(
     val remainingBody: String,
     val removeStart: Int,
     val removeEnd: Int,
+)
+
+data class MergedChecklistResult(
+    val items: List<ChecklistItem>,
+    val targetItemId: String,
+    val cursorOffset: Int,
 )
 
 object ChecklistOperations {
@@ -63,6 +78,7 @@ object ChecklistOperations {
         text: String = "",
         afterItemId: String? = null,
         id: String = UUID.randomUUID().toString(),
+        spans: List<RichTextSpan> = emptyList(),
     ): Pair<List<ChecklistItem>, ChecklistItem> {
         val sorted = items.sortedBy { it.order }.toMutableList()
         val newItem = ChecklistItem(
@@ -70,6 +86,7 @@ object ChecklistOperations {
             text = text,
             isChecked = false,
             order = sorted.size,
+            spans = RichTextSpanEngine.normalize(spans, text.length),
         )
         val insertIndex = if (afterItemId != null) {
             val anchorIdx = sorted.indexOfFirst { it.id == afterItemId }
@@ -91,8 +108,137 @@ object ChecklistOperations {
 
     fun updateText(items: List<ChecklistItem>, itemId: String, newText: String): List<ChecklistItem> {
         return items.map { item ->
-            if (item.id == itemId) item.copy(text = newText) else item
+            if (item.id == itemId) {
+                item.copy(
+                    text = newText,
+                    spans = RichTextSpanEngine.normalize(item.spans, newText.length),
+                )
+            } else {
+                item
+            }
         }
+    }
+
+    fun updateItemContent(
+        items: List<ChecklistItem>,
+        itemId: String,
+        newText: String,
+        newSpans: List<RichTextSpan>,
+    ): List<ChecklistItem> {
+        return items.map { item ->
+            if (item.id == itemId) {
+                item.copy(
+                    text = newText,
+                    spans = RichTextSpanEngine.normalize(newSpans, newText.length),
+                )
+            } else {
+                item
+            }
+        }
+    }
+
+    fun updateSpans(
+        items: List<ChecklistItem>,
+        itemId: String,
+        newSpans: List<RichTextSpan>,
+    ): List<ChecklistItem> {
+        return items.map { item ->
+            if (item.id == itemId) {
+                item.copy(spans = RichTextSpanEngine.normalize(newSpans, item.text.length))
+            } else {
+                item
+            }
+        }
+    }
+
+    /**
+     * Splits [itemId] at [beforeText]/[afterText] while keeping both halves' rich-text spans
+     * and inserting the trailing half directly after [afterAnchorId] (defaults to [itemId]).
+     */
+    fun splitItem(
+        items: List<ChecklistItem>,
+        itemId: String,
+        beforeText: String,
+        beforeSpans: List<RichTextSpan>,
+        afterText: String,
+        afterSpans: List<RichTextSpan>,
+        insertAfterItemId: String? = itemId,
+        newItemId: String = UUID.randomUUID().toString(),
+    ): Pair<List<ChecklistItem>, ChecklistItem> {
+        val updated = updateItemContent(items, itemId, beforeText, beforeSpans)
+        return addItem(
+            items = updated,
+            text = afterText,
+            afterItemId = insertAfterItemId,
+            id = newItemId,
+            spans = afterSpans,
+        )
+    }
+
+    /**
+     * Merges [itemId] onto the end of its previous visual sibling in the same section, preserving
+     * both items' rich-text spans and returning the merged item ID + join cursor offset.
+     */
+    fun mergeWithPrevious(items: List<ChecklistItem>, itemId: String): MergedChecklistResult? {
+        val target = items.firstOrNull { it.id == itemId } ?: return null
+        val prevId = previousVisualItemId(items, itemId) ?: return null
+        val prev = items.firstOrNull { it.id == prevId } ?: return null
+
+        val joinOffset = prev.text.length
+        val mergedText = prev.text + target.text
+        val shiftedTargetSpans = target.spans.map { span ->
+            span.copy(start = span.start + joinOffset, end = span.end + joinOffset)
+        }
+        val mergedSpans = RichTextSpanEngine.normalize(prev.spans + shiftedTargetSpans, mergedText.length)
+        val remaining = items
+            .filterNot { it.id == itemId }
+            .map { item ->
+                if (item.id == prevId) {
+                    item.copy(text = mergedText, spans = mergedSpans)
+                } else {
+                    item
+                }
+            }
+        return MergedChecklistResult(
+            items = normalizeOrder(remaining),
+            targetItemId = prevId,
+            cursorOffset = joinOffset,
+        )
+    }
+
+    /**
+     * Moves an active (unchecked) item from [fromActiveIndex] to [toActiveIndex] within the active
+     * list while keeping all completed items in their relative slots and normalizing order.
+     */
+    fun reorderActiveItem(
+        items: List<ChecklistItem>,
+        fromActiveIndex: Int,
+        toActiveIndex: Int,
+    ): List<ChecklistItem> {
+        val sorted = normalizeOrder(items)
+        val activeSlots = mutableListOf<Int>()
+        val activeList = mutableListOf<ChecklistItem>()
+        sorted.forEachIndexed { idx, item ->
+            if (!item.isChecked) {
+                activeSlots.add(idx)
+                activeList.add(item)
+            }
+        }
+        if (
+            fromActiveIndex !in activeList.indices ||
+            toActiveIndex !in activeList.indices ||
+            fromActiveIndex == toActiveIndex
+        ) {
+            return sorted
+        }
+        val moved = activeList.removeAt(fromActiveIndex)
+        activeList.add(toActiveIndex, moved)
+
+        val result = sorted.toMutableList()
+        activeSlots.forEachIndexed { activePos, globalSlot ->
+            result[globalSlot] = activeList[activePos]
+        }
+        return result.mapIndexed { index, item -> item.copy(order = index) }
     }
 
     fun removeItem(items: List<ChecklistItem>, itemId: String): List<ChecklistItem> {
@@ -144,22 +290,44 @@ object ChecklistOperations {
      * Converts body text lines into unchecked checklist items when turning checkboxes ON.
      * Blank text yields a single empty checklist item ready for typing.
      */
-    fun fromBodyText(bodyText: String): List<ChecklistItem> {
-        val lines = bodyText
-            .split('\n')
-            .map { stripCheckboxPrefix(it) }
-            .filter { it.isNotEmpty() }
+    fun fromBodyText(bodyText: String): List<ChecklistItem> =
+        fromBodyTextWithSpans(bodyText, emptyList())
 
-        if (lines.isEmpty()) {
+    /**
+     * Converts body text + character-range rich-text spans into unchecked checklist items,
+     * preserving bold, italic, underline, font color, highlight, and font size on every line.
+     */
+    fun fromBodyTextWithSpans(
+        bodyText: String,
+        bodySpans: List<RichTextSpan>,
+    ): List<ChecklistItem> {
+        val normalizedBodySpans = RichTextSpanEngine.normalize(bodySpans, bodyText.length)
+        val items = mutableListOf<ChecklistItem>()
+        var lineStart = 0
+        while (lineStart <= bodyText.length) {
+            val nl = bodyText.indexOf('\n', startIndex = lineStart)
+            val lineEnd = if (nl < 0) bodyText.length else nl
+            val bounds = cleanChecklistLineBounds(bodyText, lineStart, lineEnd)
+            if (bounds != null) {
+                val (contentStart, contentEnd) = bounds
+                val text = bodyText.substring(contentStart, contentEnd)
+                val slicedSpans = RichTextSpanEngine.sliceSpans(normalizedBodySpans, contentStart, contentEnd)
+                items.add(
+                    ChecklistItem(
+                        text = text,
+                        isChecked = false,
+                        order = items.size,
+                        spans = slicedSpans,
+                    ),
+                )
+            }
+            if (nl < 0) break
+            lineStart = nl + 1
+        }
+        if (items.isEmpty()) {
             return listOf(ChecklistItem(text = "", isChecked = false, order = 0))
         }
-        return lines.mapIndexed { index, line ->
-            ChecklistItem(
-                text = line,
-                isChecked = false,
-                order = index,
-            )
-        }
+        return items
     }
 
     /**
@@ -172,16 +340,55 @@ object ChecklistOperations {
             .filter { it.isNotEmpty() }
     }
 
+    /**
+     * Converts checklist items back into newline-joined body text AND rebased rich-text spans.
+     */
+    fun toPlainBodyWithSpans(items: List<ChecklistItem>): Pair<String, List<RichTextSpan>> {
+        val builder = StringBuilder()
+        val combinedSpans = mutableListOf<RichTextSpan>()
+        for (item in previewOrdered(items)) {
+            val bounds = cleanChecklistLineBounds(item.text, 0, item.text.length) ?: continue
+            val (contentStart, contentEnd) = bounds
+            if (builder.isNotEmpty()) builder.append('\n')
+            val offset = builder.length
+            builder.append(item.text, contentStart, contentEnd)
+            if (item.spans.isNotEmpty()) {
+                val sliced = RichTextSpanEngine.sliceSpans(item.spans, contentStart, contentEnd)
+                for (span in sliced) {
+                    combinedSpans.add(span.copy(start = span.start + offset, end = span.end + offset))
+                }
+            }
+        }
+        val finalText = builder.toString()
+        return finalText to RichTextSpanEngine.normalize(combinedSpans, finalText.length)
+    }
+
+    private fun cleanChecklistLineBounds(
+        source: String,
+        start: Int,
+        end: Int,
+    ): Pair<Int, Int>? {
+        var s = start
+        var e = end
+        while (s < e && source[s].isWhitespace()) s++
+        while (e > s && source[e - 1].isWhitespace()) e--
+        if (s >= e) return null
+
+        val prefixes = arrayOf("☐ ", "☑ ", "☐", "☑", "[ ] ", "[x] ", "[X] ")
+        for (prefix in prefixes) {
+            if (e - s >= prefix.length && source.regionMatches(s, prefix, 0, prefix.length)) {
+                s += prefix.length
+                break
+            }
+        }
+        while (s < e && source[s].isWhitespace()) s++
+        while (e > s && source[e - 1].isWhitespace()) e--
+        return if (s < e) s to e else null
+    }
+
     private fun stripCheckboxPrefix(rawLine: String): String {
-        return rawLine.trim()
-            .removePrefix("☐ ")
-            .removePrefix("☑ ")
-            .removePrefix("☐")
-            .removePrefix("☑")
-            .removePrefix("[ ] ")
-            .removePrefix("[x] ")
-            .removePrefix("[X] ")
-            .trim()
+        val bounds = cleanChecklistLineBounds(rawLine, 0, rawLine.length) ?: return ""
+        return rawLine.substring(bounds.first, bounds.second)
     }
 
     /**

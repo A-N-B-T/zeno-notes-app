@@ -45,6 +45,8 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val externalContentVersion: Int = 0,
     val externalSelection: TextRange? = null,
+    val externalChecklistVersion: Int = 0,
+    val externalChecklistFocusId: String? = null,
 ) {
     val isBlankNote: Boolean
         get() = title.isBlank() &&
@@ -68,6 +70,8 @@ private enum class EditBurstKind {
     BODY_DELETE,
     TITLE_INSERT,
     TITLE_DELETE,
+    CHECKLIST_INSERT,
+    CHECKLIST_DELETE,
 }
 
 class EditorViewModel(
@@ -85,12 +89,17 @@ class EditorViewModel(
     private var lastBurstKind: EditBurstKind = EditBurstKind.NONE
     private var lastBurstCursor: Int = 0
     private var lastEditTimestampMs: Long = 0L
+    private var lastChecklistBurstItemId: String? = null
+    private var preDragChecklistSnapshot: EditorSnapshot? = null
+    private var dragReorderDidChange: Boolean = false
 
     fun openNote(noteId: String?) {
         autoSaveJob?.cancel()
         undoStack.clear()
         redoStack.clear()
         resetEditBurst()
+        preDragChecklistSnapshot = null
+        dragReorderDidChange = false
         currentContentSelection = TextRange(0)
         _uiState.value = EditorUiState(isLoaded = false)
 
@@ -157,6 +166,41 @@ class EditorViewModel(
         lastBurstKind = EditBurstKind.NONE
         lastBurstCursor = 0
         lastEditTimestampMs = 0L
+        lastChecklistBurstItemId = null
+    }
+
+    private fun resolveChecklistFocusAfterHistoryTransition(
+        fromItems: List<ChecklistItem>,
+        toItems: List<ChecklistItem>,
+    ): String? {
+        if (fromItems == toItems || toItems.isEmpty()) return null
+        val fromById = fromItems.associateBy { it.id }
+        val toById = toItems.associateBy { it.id }
+
+        // 1. Newly restored/added unchecked item (e.g. Undo of delete, Redo of add)
+        val addedUnchecked = toItems.firstOrNull { !it.isChecked && it.id !in fromById }
+        if (addedUnchecked != null) return addedUnchecked.id
+
+        // 2. Existing unchecked item whose text or formatting changed
+        val modifiedUnchecked = toItems.firstOrNull { item ->
+            val prev = fromById[item.id]
+            !item.isChecked && prev != null && (prev.text != item.text || prev.spans != item.spans)
+        }
+        if (modifiedUnchecked != null) return modifiedUnchecked.id
+
+        // 3. Item was removed (e.g. Redo of delete, Undo of add) -> focus adjacent unchecked row
+        val removed = fromItems.firstOrNull { it.id !in toById }
+        if (removed != null) {
+            val adjacentId = ChecklistOperations.adjacentVisualItemIdAfterRemoval(
+                items = fromItems,
+                itemId = removed.id,
+                includeCompletedFallback = false,
+            )
+            if (adjacentId != null && toById[adjacentId]?.isChecked == false) {
+                return adjacentId
+            }
+        }
+        return null
     }
 
     private fun clampedSelection(selection: TextRange, textLength: Int): TextRange = TextRange(
@@ -400,6 +444,12 @@ class EditorViewModel(
         resetEditBurst()
         val restoredSel = clampedSelection(previous.contentSelection, previous.content.length)
         currentContentSelection = restoredSel
+        val checklistChanged = current.checklistItems != previous.checklistItems
+        val focusChecklistId = if (checklistChanged) {
+            resolveChecklistFocusAfterHistoryTransition(current.checklistItems, previous.checklistItems)
+        } else {
+            null
+        }
         val now = clock()
         _uiState.update {
             it.copy(
@@ -413,6 +463,8 @@ class EditorViewModel(
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
                 externalSelection = restoredSel,
+                externalChecklistVersion = if (checklistChanged) it.externalChecklistVersion + 1 else it.externalChecklistVersion,
+                externalChecklistFocusId = focusChecklistId,
             )
         }
         scheduleAutoSave()
@@ -434,6 +486,12 @@ class EditorViewModel(
         resetEditBurst()
         val restoredSel = clampedSelection(next.contentSelection, next.content.length)
         currentContentSelection = restoredSel
+        val checklistChanged = current.checklistItems != next.checklistItems
+        val focusChecklistId = if (checklistChanged) {
+            resolveChecklistFocusAfterHistoryTransition(current.checklistItems, next.checklistItems)
+        } else {
+            null
+        }
         val now = clock()
         _uiState.update {
             it.copy(
@@ -447,13 +505,19 @@ class EditorViewModel(
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
                 externalSelection = restoredSel,
+                externalChecklistVersion = if (checklistChanged) it.externalChecklistVersion + 1 else it.externalChecklistVersion,
+                externalChecklistFocusId = focusChecklistId,
             )
         }
         scheduleAutoSave()
     }
 
-    fun onAddChecklistItem(text: String = "", afterItemId: String? = null): String {
-        val now = System.currentTimeMillis()
+    fun onAddChecklistItem(
+        text: String = "",
+        afterItemId: String? = null,
+        spans: List<RichTextSpan> = emptyList(),
+    ): String {
+        val now = clock()
         var createdId = ""
         _uiState.update { current ->
             pushUndoSnapshot(current)
@@ -461,6 +525,7 @@ class EditorViewModel(
                 items = current.checklistItems,
                 text = text,
                 afterItemId = afterItemId,
+                spans = spans,
             )
             createdId = created.id
             current.copy(
@@ -475,12 +540,68 @@ class EditorViewModel(
         return createdId
     }
 
+    fun onSplitChecklistItem(
+        itemId: String,
+        beforeText: String,
+        beforeSpans: List<RichTextSpan>,
+        afterText: String,
+        afterSpans: List<RichTextSpan>,
+        insertAfterItemId: String? = itemId,
+    ): String {
+        val now = clock()
+        var createdId = ""
+        _uiState.update { current ->
+            pushUndoSnapshot(current)
+            val (nextItems, created) = ChecklistOperations.splitItem(
+                items = current.checklistItems,
+                itemId = itemId,
+                beforeText = beforeText,
+                beforeSpans = beforeSpans,
+                afterText = afterText,
+                afterSpans = afterSpans,
+                insertAfterItemId = insertAfterItemId,
+            )
+            createdId = created.id
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        scheduleAutoSave()
+        return createdId
+    }
+
+    fun onMergeChecklistItemWithPrevious(itemId: String): Pair<String, Int>? {
+        val now = clock()
+        var mergeResult: Pair<String, Int>? = null
+        _uiState.update { current ->
+            val merged = ChecklistOperations.mergeWithPrevious(current.checklistItems, itemId)
+                ?: return@update current
+            pushUndoSnapshot(current)
+            mergeResult = merged.targetItemId to merged.cursorOffset
+            current.copy(
+                checklistItems = merged.items,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        if (mergeResult != null) {
+            saveImmediately()
+        }
+        return mergeResult
+    }
+
     fun onEnableChecklistFromBody(): String {
-        val now = System.currentTimeMillis()
+        val now = clock()
         var focusTargetId = ""
         _uiState.update { current ->
             pushUndoSnapshot(current)
-            val createdItems = ChecklistOperations.fromBodyText(current.content)
+            val createdItems = ChecklistOperations.fromBodyTextWithSpans(current.content, current.spans)
             focusTargetId = createdItems.last().id
             currentContentSelection = TextRange(0)
             current.copy(
@@ -500,7 +621,7 @@ class EditorViewModel(
     }
 
     fun onDisableChecklistToBody(): String {
-        val now = System.currentTimeMillis()
+        val now = clock()
         var mergedBody = ""
         _uiState.update { current ->
             if (current.checklistItems.isEmpty()) {
@@ -508,19 +629,39 @@ class EditorViewModel(
                 return@update current
             }
             pushUndoSnapshot(current)
-            val converted = ChecklistOperations.toPlainBodyLines(current.checklistItems).joinToString("\n")
+            val (converted, convertedSpans) = ChecklistOperations.toPlainBodyWithSpans(current.checklistItems)
+            val convertedOffset: Int
             mergedBody = when {
-                current.content.isBlank() && converted.isBlank() -> ""
-                current.content.isBlank() -> converted
-                converted.isBlank() -> current.content
-                current.content.endsWith("\n") -> current.content + converted
-                else -> current.content + "\n" + converted
+                current.content.isBlank() && converted.isBlank() -> {
+                    convertedOffset = 0
+                    ""
+                }
+                current.content.isBlank() -> {
+                    convertedOffset = 0
+                    converted
+                }
+                converted.isBlank() -> {
+                    convertedOffset = 0
+                    current.content
+                }
+                current.content.endsWith("\n") -> {
+                    convertedOffset = current.content.length
+                    current.content + converted
+                }
+                else -> {
+                    convertedOffset = current.content.length + 1
+                    current.content + "\n" + converted
+                }
             }
-            val nextSpans = if (current.content.isBlank()) {
+            val shiftedChecklistSpans = if (converted.isBlank()) {
                 emptyList()
             } else {
-                RichTextSpanEngine.normalize(current.spans, mergedBody.length)
+                convertedSpans.map { span ->
+                    span.copy(start = span.start + convertedOffset, end = span.end + convertedOffset)
+                }
             }
+            val baseBodySpans = if (current.content.isBlank()) emptyList() else current.spans
+            val nextSpans = RichTextSpanEngine.normalize(baseBodySpans + shiftedChecklistSpans, mergedBody.length)
             val endSel = TextRange(mergedBody.length)
             currentContentSelection = endSel
             current.copy(
@@ -544,7 +685,7 @@ class EditorViewModel(
         updatedSpans: List<RichTextSpan>,
         lineText: String,
     ): String {
-        val now = System.currentTimeMillis()
+        val now = clock()
         var createdId = ""
         _uiState.update { current ->
             pushUndoSnapshot(current)
@@ -570,12 +711,131 @@ class EditorViewModel(
     }
 
     fun onChecklistItemTextChange(itemId: String, newText: String) {
-        val now = System.currentTimeMillis()
+        onChecklistItemContentChange(itemId = itemId, newText = newText, newSpans = null)
+    }
+
+    fun onChecklistItemContentChange(
+        itemId: String,
+        newText: String,
+        newSpans: List<RichTextSpan>? = null,
+        newSelection: TextRange = TextRange(newText.length),
+    ) {
+        val now = clock()
         _uiState.update { current ->
             val existing = current.checklistItems.firstOrNull { it.id == itemId } ?: return@update current
-            if (existing.text == newText) return@update current
-            pushUndoSnapshot(current)
-            val nextItems = ChecklistOperations.updateText(current.checklistItems, itemId, newText)
+            val oldText = existing.text
+            val resolvedSpans = RichTextSpanEngine.normalize(
+                spans = newSpans ?: existing.spans,
+                textLength = newText.length,
+            )
+            if (oldText == newText && existing.spans == resolvedSpans) return@update current
+
+            val clampedNewSel = clampedSelection(newSelection, newText.length)
+            if (oldText != newText) {
+                val withinPause = (now - lastEditTimestampMs) in 0L..UNDO_GROUP_PAUSE_MS
+                val sameItem = lastChecklistBurstItemId == itemId
+                val delta = newText.length - oldText.length
+                val handled = when {
+                    delta in 1..4 -> {
+                        val insertEnd = clampedNewSel.end.coerceIn(delta, newText.length)
+                        val insertStart = insertEnd - delta
+                        val isPureInsert = oldText.regionMatches(0, newText, 0, insertStart) &&
+                            oldText.regionMatches(
+                                insertStart,
+                                newText,
+                                insertEnd,
+                                oldText.length - insertStart,
+                            )
+                        if (isPureInsert) {
+                            val inserted = newText.substring(insertStart, insertEnd)
+                            val startsWithWhitespace = inserted.first().isWhitespace()
+                            val endsWithWhitespace = inserted.last().isWhitespace()
+                            val allHorizontalSpace = inserted.all { it == ' ' || it == '\t' }
+                            val isContiguous = sameItem &&
+                                lastBurstKind == EditBurstKind.CHECKLIST_INSERT &&
+                                withinPause &&
+                                undoStack.isNotEmpty() &&
+                                lastBurstCursor == insertStart &&
+                                !inserted.contains('\n')
+                            val shouldCoalesce = isContiguous &&
+                                (allHorizontalSpace || !startsWithWhitespace)
+                            val wasInWordBurst = sameItem && lastBurstKind == EditBurstKind.CHECKLIST_INSERT
+                            if (!shouldCoalesce) {
+                                pushUndoSnapshot(current)
+                            } else {
+                                redoStack.clear()
+                            }
+                            lastBurstKind = when {
+                                inserted.contains('\n') -> EditBurstKind.NONE
+                                allHorizontalSpace && !wasInWordBurst -> EditBurstKind.CHECKLIST_INSERT
+                                endsWithWhitespace -> EditBurstKind.NONE
+                                else -> EditBurstKind.CHECKLIST_INSERT
+                            }
+                            lastChecklistBurstItemId = itemId
+                            lastBurstCursor = insertEnd
+                            lastEditTimestampMs = now
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    delta in -4..-1 -> {
+                        val removeCount = -delta
+                        val delStart = clampedNewSel.start.coerceIn(0, newText.length)
+                        val delEnd = delStart + removeCount
+                        val isPureDelete = delEnd <= oldText.length &&
+                            oldText.regionMatches(0, newText, 0, delStart) &&
+                            oldText.regionMatches(
+                                delEnd,
+                                newText,
+                                delStart,
+                                newText.length - delStart,
+                            )
+                        if (isPureDelete) {
+                            val deleted = oldText.substring(delStart, delEnd)
+                            val isContiguous = sameItem &&
+                                lastBurstKind == EditBurstKind.CHECKLIST_DELETE &&
+                                withinPause &&
+                                undoStack.isNotEmpty() &&
+                                (lastBurstCursor == delEnd || lastBurstCursor == delStart) &&
+                                !deleted.contains('\n')
+                            if (!isContiguous) {
+                                pushUndoSnapshot(current)
+                            } else {
+                                redoStack.clear()
+                            }
+                            lastBurstKind = if (deleted.contains('\n') || deleted.all { it.isWhitespace() }) {
+                                EditBurstKind.NONE
+                            } else {
+                                EditBurstKind.CHECKLIST_DELETE
+                            }
+                            lastChecklistBurstItemId = itemId
+                            lastBurstCursor = delStart
+                            lastEditTimestampMs = now
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+                if (!handled) {
+                    pushUndoSnapshot(current)
+                    resetEditBurst()
+                    lastEditTimestampMs = now
+                }
+            } else {
+                pushUndoSnapshot(current)
+                resetEditBurst()
+                lastEditTimestampMs = now
+            }
+
+            val nextItems = ChecklistOperations.updateItemContent(
+                items = current.checklistItems,
+                itemId = itemId,
+                newText = newText,
+                newSpans = resolvedSpans,
+            )
             current.copy(
                 checklistItems = nextItems,
                 updatedAt = now,
@@ -585,6 +845,81 @@ class EditorViewModel(
             )
         }
         scheduleAutoSave()
+    }
+
+    fun onChecklistItemSpansChange(itemId: String, newSpans: List<RichTextSpan>) {
+        val now = clock()
+        _uiState.update { current ->
+            val existing = current.checklistItems.firstOrNull { it.id == itemId } ?: return@update current
+            val normalized = RichTextSpanEngine.normalize(newSpans, existing.text.length)
+            if (existing.spans == normalized) return@update current
+            pushUndoSnapshot(current)
+            resetEditBurst()
+            val nextItems = ChecklistOperations.updateSpans(current.checklistItems, itemId, normalized)
+            current.copy(
+                checklistItems = nextItems,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun onBeginChecklistReorder() {
+        val current = _uiState.value
+        val sel = clampedSelection(currentContentSelection, current.content.length)
+        preDragChecklistSnapshot = EditorSnapshot(
+            title = current.title,
+            content = current.content,
+            spans = current.spans,
+            checklistItems = current.checklistItems,
+            contentSelection = sel,
+        )
+        dragReorderDidChange = false
+    }
+
+    fun onReorderActiveChecklistItem(fromActiveIndex: Int, toActiveIndex: Int) {
+        if (fromActiveIndex == toActiveIndex) return
+        val now = clock()
+        _uiState.update { current ->
+            val reordered = ChecklistOperations.reorderActiveItem(
+                items = current.checklistItems,
+                fromActiveIndex = fromActiveIndex,
+                toActiveIndex = toActiveIndex,
+            )
+            if (reordered == current.checklistItems) return@update current
+            val pendingSnap = preDragChecklistSnapshot
+            if (pendingSnap != null) {
+                if (undoStack.lastOrNull() != pendingSnap) {
+                    undoStack.addLast(pendingSnap)
+                    if (undoStack.size > 50) undoStack.removeFirst()
+                }
+                redoStack.clear()
+                resetEditBurst()
+                preDragChecklistSnapshot = null
+            } else if (!dragReorderDidChange) {
+                pushUndoSnapshot(current)
+            }
+            dragReorderDidChange = true
+            current.copy(
+                checklistItems = reordered,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+    }
+
+    fun onFinishChecklistReorder() {
+        val changed = dragReorderDidChange
+        preDragChecklistSnapshot = null
+        dragReorderDidChange = false
+        if (changed) {
+            saveImmediately()
+        }
     }
 
     fun onToggleChecklistItem(itemId: String) {

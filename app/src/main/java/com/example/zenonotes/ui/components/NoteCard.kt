@@ -1061,6 +1061,7 @@ private fun NoteCardChecklistPreview(
     maxItems: Int,
     hasBackground: Boolean,
 ) {
+    val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
     val visible = items.take(maxItems.coerceAtLeast(1))
     val remaining = (items.size - visible.size).coerceAtLeast(0)
@@ -1071,6 +1072,24 @@ private fun NoteCardChecklistPreview(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         visible.forEach { item ->
+            val previewText = remember(item.text, item.spans, item.isChecked, isDark) {
+                val raw = item.text
+                val startTrim = raw.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+                val endTrim = (raw.indexOfLast { !it.isWhitespace() } + 1).coerceIn(startTrim, raw.length)
+                val trimmed = raw.substring(startTrim, endTrim)
+                if (item.spans.isEmpty()) {
+                    AnnotatedString(trimmed)
+                } else {
+                    val sliced = RichTextSpanEngine.sliceSpans(item.spans, startTrim, endTrim)
+                    RichTextSpanEngine.toAnnotatedString(
+                        text = trimmed,
+                        spans = sliced,
+                        isDark = isDark,
+                        maxFontSizeSp = 15,
+                        isChecked = item.isChecked,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1107,7 +1126,7 @@ private fun NoteCardChecklistPreview(
                     }
                 }
                 Text(
-                    text = item.text.trim(),
+                    text = previewText,
                     style = MaterialTheme.typography.bodySmall,
                     color = when {
                         item.isChecked && hasBackground -> colorScheme.onSurface.copy(alpha = 0.56f)

@@ -698,6 +698,160 @@ class EditorFeaturesUnitTest {
         assertEquals(0f, resolveEditorCardVisibleBottomPx(0f, 400f, radiusPx), 0.01f)
     }
 
+    @Test
+    fun checklistRichTextSpansRoundTripSplitMergeAndConvertLosslessly() {
+        val text = "Buy organic milk"
+        var spans = RichTextSpanEngine.toggleBold(emptyList(), 0, 3, text.length)
+        spans = RichTextSpanEngine.toggleItalic(spans, 4, 11, text.length)
+        spans = RichTextSpanEngine.setTextColor(spans, 4, 11, text.length, 0xFFE53935L)
+        spans = RichTextSpanEngine.setHighlightColor(spans, 12, 16, text.length, 0xFFFFEE32L)
+
+        val item = ChecklistItem(id = "c1", text = text, isChecked = false, order = 0, spans = spans)
+        val encoded = ChecklistCodec.encode(listOf(item))
+        val decoded = ChecklistCodec.decode(encoded)
+        assertEquals(listOf(item), decoded)
+
+        // Legacy checklist JSON without `spans` field decodes cleanly with empty spans
+        val legacyJson = """[{"id":"old1","text":"Legacy task","isChecked":false,"order":0}]"""
+        val decodedLegacy = ChecklistCodec.decode(legacyJson)
+        assertEquals(1, decodedLegacy.size)
+        assertEquals("Legacy task", decodedLegacy[0].text)
+        assertTrue(decodedLegacy[0].spans.isEmpty())
+
+        // Split at offset 12 ("Buy organic " | "milk") preserves spans on both halves
+        val beforeSpans = RichTextSpanEngine.sliceSpans(spans, 0, 12)
+        val afterSpans = RichTextSpanEngine.sliceSpans(spans, 12, text.length)
+        val (splitList, created) = ChecklistOperations.splitItem(
+            items = listOf(item),
+            itemId = "c1",
+            beforeText = "Buy organic ",
+            beforeSpans = beforeSpans,
+            afterText = "milk",
+            afterSpans = afterSpans,
+            newItemId = "c2",
+        )
+        assertEquals(2, splitList.size)
+        assertEquals("Buy organic ", splitList[0].text)
+        assertTrue(RichTextSpanEngine.resolveStyleAt(splitList[0].spans, 0, 3, splitList[0].text.length).bold)
+        assertEquals(0xFFE53935L, RichTextSpanEngine.resolveStyleAt(splitList[0].spans, 4, 11, splitList[0].text.length).textColorArgb)
+        assertEquals("milk", created.text)
+        assertEquals(0xFFFFEE32L, RichTextSpanEngine.resolveStyleAt(created.spans, 0, 4, created.text.length).highlightColorArgb)
+
+        // Merge back joins text and restores original spans
+        val merged = ChecklistOperations.mergeWithPrevious(splitList, "c2")
+        assertEquals("c1", merged?.targetItemId)
+        assertEquals(12, merged?.cursorOffset)
+        assertEquals(1, merged?.items?.size)
+        assertEquals(text, merged?.items?.first()?.text)
+        assertEquals(spans, merged?.items?.first()?.spans)
+
+        // Convert checklist -> plain body -> checklist preserves all formatting spans
+        val (plainBody, bodySpans) = ChecklistOperations.toPlainBodyWithSpans(splitList)
+        assertEquals("Buy organic\nmilk", plainBody)
+        assertTrue(RichTextSpanEngine.resolveStyleAt(bodySpans, 0, 3, plainBody.length).bold)
+        assertEquals(0xFFE53935L, RichTextSpanEngine.resolveStyleAt(bodySpans, 4, 11, plainBody.length).textColorArgb)
+        assertEquals(0xFFFFEE32L, RichTextSpanEngine.resolveStyleAt(bodySpans, 12, 16, plainBody.length).highlightColorArgb)
+
+        val reconverted = ChecklistOperations.fromBodyTextWithSpans(plainBody, bodySpans)
+        assertEquals(2, reconverted.size)
+        assertEquals("Buy organic", reconverted[0].text)
+        assertTrue(RichTextSpanEngine.resolveStyleAt(reconverted[0].spans, 0, 3, reconverted[0].text.length).bold)
+        assertEquals(0xFFE53935L, RichTextSpanEngine.resolveStyleAt(reconverted[0].spans, 4, 11, reconverted[0].text.length).textColorArgb)
+        assertEquals("milk", reconverted[1].text)
+        assertEquals(0xFFFFEE32L, RichTextSpanEngine.resolveStyleAt(reconverted[1].spans, 0, 4, reconverted[1].text.length).highlightColorArgb)
+    }
+
+    @Test
+    fun checklistActiveReorderPreservesCompletedSlots() {
+        val initial = listOf(
+            ChecklistItem(id = "a", text = "First", isChecked = false, order = 0),
+            ChecklistItem(id = "b", text = "Done", isChecked = true, order = 1),
+            ChecklistItem(id = "c", text = "Second", isChecked = false, order = 2),
+            ChecklistItem(id = "d", text = "Third", isChecked = false, order = 3),
+        )
+
+        // Move active index 2 ("d") to active index 0
+        val reordered = ChecklistOperations.reorderActiveItem(initial, fromActiveIndex = 2, toActiveIndex = 0)
+        assertEquals(listOf("d", "a", "c"), ChecklistOperations.activeItems(reordered).map { it.id })
+        assertEquals(listOf("b"), ChecklistOperations.completedItems(reordered).map { it.id })
+        // Completed item retains its slot index 1
+        assertEquals(1, reordered.first { it.id == "b" }.order)
+        assertEquals(listOf(0, 1, 2, 3), reordered.map { it.order })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun checklistViewModelRichTextReorderAndUndoRedoFocusBehaveLikeKeep() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            var fakeNow = 1_700_000_000_000L
+            val dao = FakeNoteDao(
+                NoteEntity(
+                    id = "n-chk",
+                    title = "Groceries",
+                    content = "",
+                    checklistJson = ChecklistCodec.encode(
+                        listOf(
+                            ChecklistItem(id = "i1", text = "Apples", isChecked = false, order = 0),
+                            ChecklistItem(id = "i2", text = "Bananas", isChecked = false, order = 1),
+                            ChecklistItem(id = "i3", text = "Cherries", isChecked = false, order = 2),
+                        ),
+                    ),
+                    updatedAt = fakeNow,
+                    createdAt = fakeNow,
+                ),
+            )
+            val vm = EditorViewModel(NoteRepository(dao), clock = { fakeNow })
+            vm.openNote("n-chk")
+            advanceUntilIdle()
+
+            // Apply bold + color + highlight spans on checklist item i1
+            val i1Spans = RichTextSpanEngine.setHighlightColor(
+                RichTextSpanEngine.setTextColor(
+                    RichTextSpanEngine.toggleBold(emptyList(), 0, 6, 6),
+                    0,
+                    6,
+                    6,
+                    0xFFFB8C00L,
+                ),
+                0,
+                6,
+                6,
+                0xFF2EE09BL,
+            )
+            vm.onChecklistItemSpansChange("i1", i1Spans)
+            assertEquals(i1Spans, vm.uiState.value.checklistItems.first { it.id == "i1" }.spans)
+
+            // Drag reorder across multiple swaps is collapsed into a single Undo step
+            vm.onBeginChecklistReorder()
+            vm.onReorderActiveChecklistItem(2, 1)
+            vm.onReorderActiveChecklistItem(1, 0)
+            vm.onFinishChecklistReorder()
+            assertEquals(listOf("i3", "i1", "i2"), vm.uiState.value.checklistItems.map { it.id })
+
+            vm.onUndo()
+            assertEquals(listOf("i1", "i2", "i3"), vm.uiState.value.checklistItems.map { it.id })
+
+            // Deleting i3 then undoing restores i3 and sets externalChecklistFocusId to i3
+            vm.onRemoveChecklistItem("i3")
+            assertEquals(2, vm.uiState.value.checklistItems.size)
+            vm.onUndo()
+            assertEquals(3, vm.uiState.value.checklistItems.size)
+            assertEquals("i3", vm.uiState.value.externalChecklistFocusId)
+
+            // Checking i2 then undoing does NOT force keyboard focus onto i2
+            vm.onToggleChecklistItem("i2")
+            assertTrue(vm.uiState.value.checklistItems.first { it.id == "i2" }.isChecked)
+            vm.onUndo()
+            assertFalse(vm.uiState.value.checklistItems.first { it.id == "i2" }.isChecked)
+            assertNull(vm.uiState.value.externalChecklistFocusId)
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {
         private val notes = LinkedHashMap<String, NoteEntity>().apply {
             initial.forEach { put(it.id, it) }
