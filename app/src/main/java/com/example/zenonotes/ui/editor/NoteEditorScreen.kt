@@ -77,6 +77,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -106,14 +107,19 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -146,6 +152,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -209,6 +216,57 @@ private val EditorNoOpBringIntoViewSpec = object : BringIntoViewSpec {
 
 internal fun shouldShowEditorPageIndicator(pageViewMode: EditorPageViewMode): Boolean =
     pageViewMode == EditorPageViewMode.HORIZONTAL
+
+internal const val EDITOR_CARD_CORNER_RADIUS_DP = 24f
+
+/**
+ * Computes the visible bottom Y coordinate of the rounded note card when lifted 1:1 with the IME
+ * without resizing its layout height, clamped to keep the rounded outline valid on tiny viewports.
+ */
+internal fun resolveEditorCardVisibleBottomPx(
+    cardHeightPx: Float,
+    imeLiftPx: Float,
+    cornerRadiusPx: Float,
+): Float {
+    if (cardHeightPx <= 0f) return 0f
+    val minHeight = (cornerRadiusPx * 2f).coerceAtMost(cardHeightPx)
+    return (cardHeightPx - imeLiftPx.coerceAtLeast(0f)).coerceIn(minHeight, cardHeightPx)
+}
+
+/**
+ * GPU-only rounded rectangle shape whose bottom edge lifts by [bottomInsetPx] inside
+ * `Modifier.graphicsLayer`, allowing the note paper card's rounded bottom corners, clip, and
+ * elevation shadow to glide 1:1 with the keyboard without triggering recomposition, re-measurement,
+ * background image re-cropping, or Horizontal page re-pagination.
+ */
+internal data class BottomLiftedRoundedRectShape(
+    val cornerRadiusPx: Float,
+    val bottomInsetPx: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val visibleBottom = resolveEditorCardVisibleBottomPx(
+            cardHeightPx = size.height,
+            imeLiftPx = bottomInsetPx,
+            cornerRadiusPx = cornerRadiusPx,
+        )
+        val effectiveRadius = cornerRadiusPx
+            .coerceAtMost(minOf(size.width, visibleBottom) / 2f)
+            .coerceAtLeast(0f)
+        return Outline.Rounded(
+            RoundRect(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = visibleBottom,
+                cornerRadius = CornerRadius(effectiveRadius, effectiveRadius),
+            ),
+        )
+    }
+}
 
 /**
  * Scales `dp` units (such as Compose's hardcoded 25.dp cursor/selection teardrop handles) by
@@ -1282,8 +1340,12 @@ fun NoteEditorScreen(
 
     val editedLabel = NoteFormatters.formatRelativeTime(uiState.updatedAt)
 
-    val cardShape = RoundedCornerShape(24.dp)
+    val cardCornerRadius = EDITOR_CARD_CORNER_RADIUS_DP.dp
+    val cardShape = RoundedCornerShape(cardCornerRadius)
     val cardShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
+    val cardElevation = if (isDark) 18.dp else 12.dp
+    val cardBorderWidth = 0.75.dp
+    val cardBorderColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
 
     // Highlight palette calibrated for crisp legibility in both light and dark modes
     val matchHighlightBg = if (isDark) Color(0x66D4A04A) else Color(0x59CFA04E)
@@ -1436,30 +1498,62 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Rounded Note Card Frame sitting over the softly blurred ambient backdrop
-            Surface(
+            // Rounded Note Card Frame sitting over the softly blurred ambient backdrop.
+            // Layout height stays fixed (zero per-frame BasicTextField/Image/HorizontalPager
+            // re-measure or re-pagination), while the GPU RenderNode outline, clip, shadow, and
+            // hairline border lift 1:1 with live WindowInsets.ime so the paper card smoothly
+            // shrinks/expands cleanly 10.dp above the floating bottom toolbar.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(start = 12.dp, end = 12.dp, bottom = 74.dp)
-                    .shadow(
-                        elevation = if (isDark) 18.dp else 12.dp,
-                        shape = cardShape,
-                        ambientColor = cardShadow,
-                        spotColor = cardShadow,
-                    ),
-                shape = cardShape,
-                color = animatedCardColor,
-                border = BorderStroke(
-                    width = 0.75.dp,
-                    color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f),
-                ),
+                    .graphicsLayer {
+                        val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
+                        val cornerPx = cardCornerRadius.toPx()
+                        shadowElevation = cardElevation.toPx()
+                        shape = if (liftPx <= 0.5f) {
+                            cardShape
+                        } else {
+                            BottomLiftedRoundedRectShape(
+                                cornerRadiusPx = cornerPx,
+                                bottomInsetPx = liftPx,
+                            )
+                        }
+                        clip = true
+                        ambientShadowColor = cardShadow
+                        spotShadowColor = cardShadow
+                    }
+                    .background(animatedCardColor)
+                    .drawWithContent {
+                        drawContent()
+                        val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
+                        val cornerPx = cardCornerRadius.toPx()
+                        val strokePx = cardBorderWidth.toPx()
+                        val halfStroke = strokePx / 2f
+                        val visibleBottom = resolveEditorCardVisibleBottomPx(
+                            cardHeightPx = size.height,
+                            imeLiftPx = liftPx,
+                            cornerRadiusPx = cornerPx,
+                        )
+                        val rectWidth = (size.width - strokePx).coerceAtLeast(0f)
+                        val rectHeight = (visibleBottom - strokePx).coerceAtLeast(0f)
+                        if (rectWidth > 0f && rectHeight > 0f) {
+                            val borderRadius = (cornerPx - halfStroke)
+                                .coerceAtMost(minOf(rectWidth, rectHeight) / 2f)
+                                .coerceAtLeast(0f)
+                            drawRoundRect(
+                                color = cardBorderColor,
+                                topLeft = Offset(halfStroke, halfStroke),
+                                size = Size(rectWidth, rectHeight),
+                                cornerRadius = CornerRadius(borderRadius, borderRadius),
+                                style = Stroke(width = strokePx),
+                            )
+                        }
+                    },
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(cardShape),
-                ) {
+                CompositionLocalProvider(LocalContentColor provides colorScheme.onSurface) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                     // Custom Note Background Image + Balanced Readability Overlay
                     if (displayedCardBitmap != null && backgroundImageAlpha > 0.005f) {
                         Box(
@@ -1626,6 +1720,7 @@ fun NoteEditorScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2256,7 +2351,6 @@ private fun VerticalNotePageContent(
     val contentTopPaddingPx = with(density) { 20.dp.toPx() }
     val topSafeMarginPx = with(density) { 24.dp.toPx() }
     val comfortableBottomMarginPx = with(density) { 28.dp.toPx() }
-    val toolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
 
     // Auto-scroll to keep the active body caret comfortably above the floating toolbar & keyboard
     // without reading WindowInsets.ime during Composition (zero per-frame editor recomposition).
@@ -2301,7 +2395,7 @@ private fun VerticalNotePageContent(
             val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
             val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
-            val occludedBottomPx = (state.imeLiftPx - toolbarOverlapOffsetPx).coerceAtLeast(0f)
+            val occludedBottomPx = state.imeLiftPx.toFloat().coerceAtLeast(0f)
             val cursorTopInContent = contentTopPaddingPx + bodyTopPx + cursorRect.top
             val cursorBottomInContent = contentTopPaddingPx + bodyTopPx + cursorRect.bottom
             val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
@@ -2350,7 +2444,7 @@ private fun VerticalNotePageContent(
         }.distinctUntilChanged().collect { state ->
             if (state.focusedItemId == null || state.viewportHeightPx <= 0) return@collect
             val (rowTopInRoot, rowBottomInRoot) = state.boundsInRoot ?: return@collect
-            val occludedBottomPx = (state.imeLiftPx - toolbarOverlapOffsetPx).coerceAtLeast(0f)
+            val occludedBottomPx = state.imeLiftPx.toFloat().coerceAtLeast(0f)
             val visibleTopInRoot = viewportTopInRootPx + topSafeMarginPx
             val visibleBottomInRoot = (viewportTopInRootPx + state.viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
                 .coerceAtLeast(visibleTopInRoot + (rowBottomInRoot - rowTopInRoot))
@@ -2465,20 +2559,28 @@ private fun VerticalNotePageContent(
                     )
                 }
                 if (bottomFadeStrength > 0.01f) {
-                    val startY = (size.height - bottomFadePx).coerceAtLeast(0f)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black,
-                                Color.Black.copy(alpha = 1f - bottomFadeStrength),
-                            ),
-                            startY = startY,
-                            endY = size.height,
-                        ),
-                        topLeft = Offset(0f, startY),
-                        size = Size(size.width, bottomFadePx),
-                        blendMode = BlendMode.DstIn,
+                    val visibleBottom = resolveEditorCardVisibleBottomPx(
+                        cardHeightPx = size.height,
+                        imeLiftPx = imeAboveNavInsets.getBottom(this).toFloat(),
+                        cornerRadiusPx = EDITOR_CARD_CORNER_RADIUS_DP.dp.toPx(),
                     )
+                    val effectiveFadePx = bottomFadePx.coerceAtMost(visibleBottom)
+                    if (effectiveFadePx > 0.5f) {
+                        val startY = (visibleBottom - effectiveFadePx).coerceAtLeast(0f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black,
+                                    Color.Black.copy(alpha = 1f - bottomFadeStrength),
+                                ),
+                                startY = startY,
+                                endY = visibleBottom,
+                            ),
+                            topLeft = Offset(0f, startY),
+                            size = Size(size.width, effectiveFadePx),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
                 }
             },
     ) {
@@ -2649,19 +2751,15 @@ private fun VerticalNotePageContent(
                 )
             }
 
-            // Recomposition-free bottom clearance above floating toolbar + keyboard.
-            // The parent Column already applies 20.dp bottom padding, and the card sits 74.dp above
-            // navigationBars while the 54.dp toolbar sits 10.dp above nav/IME, so `(imeLift - 10.dp)`
-            // already reaches the top of the floating toolbar; adding 8.dp (+ 20.dp Column padding)
-            // keeps a consistent 28.dp breathing margin whether the keyboard is up or down.
+            // Recomposition-free bottom clearance above the lifted note card bottom edge.
+            // The parent Column already applies 20.dp bottom padding, and the card's visible bottom
+            // lifts 1:1 by `imeLift` (staying 10.dp above the floating toolbar), so `imeLift + 8.dp`
+            // (+ 20.dp Column padding) keeps a consistent 28.dp breathing margin above the rounded
+            // card bottom whether the keyboard is up or down.
             Spacer(
                 modifier = Modifier.layout { measurable, constraints ->
                     val imeLift = imeAboveNavInsets.getBottom(this)
-                    val clearancePx = if (imeLift > 0) {
-                        (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 8.dp.roundToPx()
-                    } else {
-                        8.dp.roundToPx()
-                    }
+                    val clearancePx = imeLift + 8.dp.roundToPx()
                     val placeable = measurable.measure(
                         constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
                     )
@@ -2730,7 +2828,6 @@ private fun HorizontalNotePagerContent(
     val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }
     val pageComfortableBottomMarginPx = with(density) { 20.dp.toPx() }
-    val pageToolbarOverlapOffsetPx = with(density) { 10.dp.toPx() }
 
     val pageBodyStyle = MaterialTheme.typography.bodyLarge.copy(
         color = colorScheme.onSurface,
@@ -2983,7 +3080,7 @@ private fun HorizontalNotePagerContent(
                     val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
                     val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
-                    val occludedBottomPx = (state.imeLiftPx - pageToolbarOverlapOffsetPx).coerceAtLeast(0f)
+                    val occludedBottomPx = state.imeLiftPx.toFloat().coerceAtLeast(0f)
                     val cursorTopInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.top
                     val cursorBottomInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.bottom
                     val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - pageComfortableBottomMarginPx)
@@ -3278,19 +3375,14 @@ private fun HorizontalNotePagerContent(
                             )
                         }
 
-                        // Recomposition-free bottom clearance above floating toolbar + keyboard.
-                        // Card bottom is 74.dp above navigationBars and the 54.dp toolbar sits
-                        // 10.dp above nav/IME, so `(imeLift - 10.dp)` reaches the toolbar's top
-                        // edge; adding 20.dp keeps the exact same 20.dp bottom margin when the
-                        // keyboard is up as when it is down.
+                        // Recomposition-free bottom clearance above the lifted note card bottom edge.
+                        // The card's visible bottom lifts 1:1 by `imeLift` (staying 10.dp above the
+                        // floating toolbar), so `imeLift + 20.dp` keeps the exact same 20.dp bottom
+                        // margin above the rounded card edge when the keyboard is up as when it is down.
                         Spacer(
                             modifier = Modifier.layout { measurable, constraints ->
                                 val imeLift = imeAboveNavInsets.getBottom(this)
-                                val clearancePx = if (imeLift > 0) {
-                                    (imeLift - 10.dp.roundToPx()).coerceAtLeast(0) + 20.dp.roundToPx()
-                                } else {
-                                    20.dp.roundToPx()
-                                }
+                                val clearancePx = imeLift + 20.dp.roundToPx()
                                 val placeable = measurable.measure(
                                     constraints.copy(minHeight = clearancePx, maxHeight = clearancePx),
                                 )

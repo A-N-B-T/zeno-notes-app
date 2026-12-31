@@ -1,11 +1,16 @@
 package com.example.zenonotes
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.zenonotes.ui.editor.BottomLiftedRoundedRectShape
 import com.example.zenonotes.ui.editor.EDITOR_HANDLE_SCALE
 import com.example.zenonotes.ui.editor.HandleScaledDensity
+import com.example.zenonotes.ui.editor.resolveEditorCardVisibleBottomPx
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
@@ -663,6 +668,34 @@ class EditorFeaturesUnitTest {
         assertEquals(285L, SmoothImeController.resolveShowDurationMs(-1L, 285L))
         assertEquals(285L, SmoothImeController.resolveShowDurationMs(50L, 285L))
         assertEquals(300L, SmoothImeController.resolveShowDurationMs(900L, 300L))
+    }
+
+    @Test
+    fun editorCardBottomLiftOutlineTracksImeAndClampsSafely() {
+        val density = Density(density = 2.625f, fontScale = 1f)
+        val radiusPx = with(density) { 24.dp.toPx() }
+        val cardSize = Size(width = 1000f, height = 1800f)
+
+        // Keyboard closed -> full card height
+        assertEquals(1800f, resolveEditorCardVisibleBottomPx(1800f, 0f, radiusPx), 0.01f)
+
+        // Keyboard lifted by 760px -> visible bottom shrinks by exact 760px
+        val liftedShape = BottomLiftedRoundedRectShape(cornerRadiusPx = radiusPx, bottomInsetPx = 760f)
+        val liftedOutline = liftedShape.createOutline(cardSize, LayoutDirection.Ltr, density) as Outline.Rounded
+        assertEquals(0f, liftedOutline.roundRect.top, 0.01f)
+        assertEquals(1000f, liftedOutline.roundRect.right, 0.01f)
+        assertEquals(1040f, liftedOutline.roundRect.bottom, 0.01f)
+        assertEquals(radiusPx, liftedOutline.roundRect.bottomLeftCornerRadius.x, 0.01f)
+        assertEquals(radiusPx, liftedOutline.roundRect.bottomRightCornerRadius.x, 0.01f)
+
+        // Extreme IME lift (tiny split-screen / landscape) -> clamps to 2 * cornerRadius without inverting
+        val extremeShape = BottomLiftedRoundedRectShape(cornerRadiusPx = radiusPx, bottomInsetPx = 2200f)
+        val extremeOutline = extremeShape.createOutline(cardSize, LayoutDirection.Ltr, density) as Outline.Rounded
+        assertEquals(radiusPx * 2f, extremeOutline.roundRect.bottom, 0.01f)
+        assertEquals(radiusPx, extremeOutline.roundRect.bottomLeftCornerRadius.x, 0.01f)
+
+        // Zero-height card does not crash or invert
+        assertEquals(0f, resolveEditorCardVisibleBottomPx(0f, 400f, radiusPx), 0.01f)
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {
