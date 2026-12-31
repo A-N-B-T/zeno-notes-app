@@ -3,6 +3,7 @@ package com.example.zenonotes
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -27,10 +28,12 @@ import com.example.zenonotes.ui.editor.shouldShowEditorPageIndicator
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.ImeRewriteReconciliation
 import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
+import com.example.zenonotes.ui.util.PendingImeRewrite
 import com.example.zenonotes.ui.util.SmoothImeController
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import kotlinx.coroutines.Dispatchers
@@ -850,6 +853,142 @@ class EditorFeaturesUnitTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun imeRewriteGuardBlocksSamsungFinishComposingEchoAndRebasesFastTypingAfterListEnter() {
+        // Reproduces exact test27.mp4 failure:
+        // User types "3. jdjdjs" (composing) and hits Enter -> handler rewrites to "3. jdjdjs\n4. "
+        val base = "1. first\n2. never\n3. jdjdjs"
+        val enterRaw = "$base\n"
+        val continued = EditorListHelper.handleEnterContinuation(
+            oldText = base,
+            oldSelection = TextRange(base.length),
+            newText = enterRaw,
+            newSelection = TextRange(enterRaw.length),
+        )!!
+        assertEquals("$base\n4. ", continued.text)
+        assertEquals("4. ", continued.insertedPrefix)
+
+        val guard = PendingImeRewrite(
+            preRewriteText = enterRaw,
+            preRewriteCursor = enterRaw.length,
+            rewrittenText = continued.text,
+            rewrittenSelection = continued.selection,
+            insertedPrefix = continued.insertedPrefix,
+            createdAtMs = 1_000L,
+        )
+
+        // 1. Stale finishComposingText() echo arriving 5ms later with pre-rewrite buffer must be IGNORED
+        val echoResult = EditorListHelper.reconcileIncomingAfterRewrite(
+            guard = guard,
+            incoming = TextFieldValue(enterRaw, TextRange(enterRaw.length)),
+            nowMs = 1_005L,
+        )
+        assertEquals(ImeRewriteReconciliation.IgnoreStaleEcho, echoResult)
+
+        // 2. Fast typing 'b' into stale buffer before restartInput finishes is rebased AFTER "4. "
+        val fastTyped = EditorListHelper.reconcileIncomingAfterRewrite(
+            guard = guard,
+            incoming = TextFieldValue("${enterRaw}b", TextRange(enterRaw.length + 1)),
+            nowMs = 1_015L,
+        )
+        assertTrue(fastTyped is ImeRewriteReconciliation.Rebased)
+        val rebased = fastTyped as ImeRewriteReconciliation.Rebased
+        assertEquals("$base\n4. b", rebased.value.text)
+        assertEquals(TextRange(continued.text.length + 1), rebased.value.selection)
+
+        // 3. Stale-buffer autocorrect right before '\n' (e.g. "djjs\n" -> "djjsd\n") preserves "4. "
+        val autocorrected = EditorListHelper.reconcileIncomingAfterRewrite(
+            guard = guard,
+            incoming = TextFieldValue("1. first\n2. never\n3. jdjdjsd\n", TextRange(29)),
+            nowMs = 1_020L,
+        )
+        assertTrue(autocorrected is ImeRewriteReconciliation.Rebased)
+        assertEquals(
+            "1. first\n2. never\n3. jdjdjsd\n4. ",
+            (autocorrected as ImeRewriteReconciliation.Rebased).value.text,
+        )
+
+        // 4. Normal post-resync typing and real Backspace (deleting 1 char from "4. ") pass straight through
+        assertEquals(
+            ImeRewriteReconciliation.Synced,
+            EditorListHelper.reconcileIncomingAfterRewrite(
+                guard = guard,
+                incoming = TextFieldValue("${continued.text}x", TextRange(continued.text.length + 1)),
+                nowMs = 1_030L,
+            ),
+        )
+        assertEquals(
+            ImeRewriteReconciliation.Synced,
+            EditorListHelper.reconcileIncomingAfterRewrite(
+                guard = guard,
+                incoming = TextFieldValue("$base\n4.", TextRange(continued.text.length - 1)),
+                nowMs = 1_030L,
+            ),
+        )
+
+        // 5. Empty-list exit stale echo (e.g. "1. a\n2. \n" -> "1. a\n") is also ignored
+        val exitGuard = PendingImeRewrite(
+            preRewriteText = "1. a\n2. \n",
+            preRewriteCursor = 9,
+            rewrittenText = "1. a\n",
+            rewrittenSelection = TextRange(5),
+            insertedPrefix = "",
+            createdAtMs = 2_000L,
+        )
+        assertEquals(
+            ImeRewriteReconciliation.IgnoreStaleEcho,
+            EditorListHelper.reconcileIncomingAfterRewrite(
+                guard = exitGuard,
+                incoming = TextFieldValue("1. a\n2. \n", TextRange(9)),
+                nowMs = 2_010L,
+            ),
+        )
+    }
+
+    @Test
+    fun listEnterHandlesBatchedNextCharMidListRenumberingAndCursorAwareIndentOutdent() {
+        // Batched Enter + next character arriving in the same IME commit still inserts bullet/number
+        val batchedBullet = EditorListHelper.handleEnterContinuation(
+            oldText = "• one",
+            oldSelection = TextRange(5),
+            newText = "• one\nt",
+            newSelection = TextRange(7),
+        )
+        assertEquals("• one\n• t", batchedBullet?.text)
+        assertEquals(TextRange(9), batchedBullet?.selection)
+
+        // Inserting mid-list renumbers subsequent contiguous numbered lines cleanly
+        val midListOld = "1. Alpha\n2. Beta\n3. Gamma"
+        val midListEnter = "1. Alpha\n\n2. Beta\n3. Gamma"
+        val midListResult = EditorListHelper.handleEnterContinuation(
+            oldText = midListOld,
+            oldSelection = TextRange(8),
+            newText = midListEnter,
+            newSelection = TextRange(9),
+        )
+        assertEquals("1. Alpha\n2. \n3. Beta\n4. Gamma", midListResult?.text)
+        assertEquals(TextRange(12), midListResult?.selection)
+
+        // Indent and outdent operate on the cursor's current line (not hardcoded last line) and preserve spans
+        val multiLine = "First line\nSecond line\nThird line"
+        val secondLineSpan = RichTextSpanEngine.toggleBold(emptyList(), 11, 17, multiLine.length)
+        // Cursor in middle of line 2 ("Sec|ond line", offset 14)
+        val indented = EditorListHelper.indentLines(multiLine, TextRange(14))
+        assertEquals("First line\n    Second line\nThird line", indented.text)
+        assertEquals(TextRange(18), indented.selection)
+        val shiftedSpans = RichTextSpanEngine.applyRangeReplacements(
+            oldSpans = secondLineSpan,
+            replacements = indented.rangeReplacements,
+            newTextLength = indented.text.length,
+        )
+        assertEquals("Second", indented.text.substring(shiftedSpans[0].start, shiftedSpans[0].end))
+
+        // Outdent restores line 2 and cursor cleanly
+        val outdented = EditorListHelper.outdentLines(indented.text, indented.selection)
+        assertEquals(multiLine, outdented?.text)
+        assertEquals(TextRange(14), outdented?.selection)
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

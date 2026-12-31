@@ -1,11 +1,9 @@
 package com.example.zenonotes.ui.editor
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -17,7 +15,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,10 +32,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,13 +45,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -62,27 +57,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -95,7 +82,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.RichTextSpan
@@ -103,10 +89,9 @@ import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.ui.theme.ZenoMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
 private const val EMPTY_FIELD_SENTINEL = "\u200B"
-private val DRAG_HANDLE_SLOT_WIDTH = 28.dp
+private const val SPLIT_ECHO_GUARD_MS = 240L
 private val CHECKLIST_ROW_SPACING = 2.dp
 
 private class AnimatedChecklistEntry(
@@ -119,11 +104,6 @@ private class AnimatedChecklistEntry(
     var exitCheckedVisual by mutableStateOf(initialItem.isChecked)
     val visibleState = MutableTransitionState(initialVisible)
 }
-
-private data class ChecklistRowMetrics(
-    val topPx: Float,
-    val heightPx: Float,
-)
 
 /**
  * Reconciles an animated display list of checklist entries against [targetItems], keeping
@@ -230,10 +210,10 @@ private fun reconcileAnimatedEntries(
 }
 
 /**
- * Interactive Google Keep–style checklist section for the Note Editor.
- * Supports smooth per-row enter/exit animations on add, remove, check, uncheck, undo/redo,
- * live drag-handle reordering of active items, full character-range rich text formatting
- * (bold, italic, underline, font color, highlight, font size), and a collapsible checked section.
+ * Interactive checklist section for the Note Editor.
+ * Keeps Zeno's exact original layout and visual styling (flush-left checkboxes, "+ List item",
+ * and collapsible "Completed (N)" section) while animating adding, removing, checking, and
+ * unchecking with smooth Google Keep–like motion, plus full character-range rich text formatting.
  */
 @Composable
 fun NoteChecklistSection(
@@ -265,10 +245,6 @@ fun NoteChecklistSection(
     onRemoveItem: (String) -> Unit,
     onBackspaceEmptyItem: (String) -> Unit,
     onBackspaceAtStartNonEmpty: (String) -> Unit,
-    onBeginReorder: () -> Unit,
-    onReorderActiveItem: (fromActiveIndex: Int, toActiveIndex: Int) -> Unit,
-    onFinishReorder: () -> Unit,
-    onDismissKeyboardForDrag: () -> Unit,
     onRowFocused: (itemId: String, selection: TextRange) -> Unit,
     onRowBlurred: (String) -> Unit,
     onPendingFocusConsumed: (String) -> Unit,
@@ -279,10 +255,6 @@ fun NoteChecklistSection(
     if (items.isEmpty()) return
 
     val colorScheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
-    val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
-
     val allItemsById = remember(items) { items.associateBy { it.id } }
     val activeItems = remember(items) { ChecklistOperations.activeItems(items) }
     val completedItems = remember(items) { ChecklistOperations.completedItems(items) }
@@ -340,7 +312,7 @@ fun NoteChecklistSection(
                 targetItems = completedItems,
                 allItemsById = allItemsById,
                 animateAdditions = true,
-                // When the last checked item is unchecked (1 -> 0), the outer AnimatedVisibility
+                // When the last completed item is unchecked (1 -> 0), the outer AnimatedVisibility
                 // handles the single smooth collapse while showing the unchecked feedback inside.
                 collapseExitingRows = !becameEmpty,
             )
@@ -361,7 +333,7 @@ fun NoteChecklistSection(
         }
     }
 
-    // Prune completed exit transitions in the checked list once fully collapsed
+    // Prune completed exit transitions in the completed list once fully collapsed
     LaunchedEffect(noteId, completedEntries) {
         snapshotFlow {
             completedEntries
@@ -386,226 +358,37 @@ fun NoteChecklistSection(
         }
     }
 
-    // Drag-to-reorder state for active items
-    val rowMetrics = remember(noteId) { mutableStateMapOf<String, ChecklistRowMetrics>() }
-    val siblingGlideOffsets = remember(noteId) { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
-    var draggingItemId by remember(noteId) { mutableStateOf<String?>(null) }
-    var dragTranslationY by remember(noteId) { mutableFloatStateOf(0f) }
-    var settlingItemId by remember(noteId) { mutableStateOf<String?>(null) }
-    val settleOffsetAnim = remember(noteId) { Animatable(0f) }
-
-    val latestActiveItems by rememberUpdatedState(activeItems)
-    val latestOnBeginReorder by rememberUpdatedState(onBeginReorder)
-    val latestOnReorderActiveItem by rememberUpdatedState(onReorderActiveItem)
-    val latestOnFinishReorder by rememberUpdatedState(onFinishReorder)
-    val latestOnDismissKeyboardForDrag by rememberUpdatedState(onDismissKeyboardForDrag)
-    val rowSpacingPx = with(density) { CHECKLIST_ROW_SPACING.toPx() }
-
-    fun getOrCreateSiblingOffset(id: String): Animatable<Float, AnimationVector1D> =
-        siblingGlideOffsets.getOrPut(id) { Animatable(0f) }
-
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
-        // Active unchecked items (with Google Keep–style drag handle, smooth enter/exit & sibling reorder glide)
+        // Active unchecked items with smooth in-place enter/exit motion
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(CHECKLIST_ROW_SPACING),
         ) {
             activeEntries.forEach { entry ->
                 key(entry.id) {
-                    val isDragging = draggingItemId == entry.id
-                    val isSettling = settlingItemId == entry.id
-                    val siblingOffset = remember(entry.id) { getOrCreateSiblingOffset(entry.id) }
-                    val dragScale by animateFloatAsState(
-                        targetValue = if (isDragging) 1.015f else 1f,
-                        animationSpec = if (isDragging) ZenoMotion.cardLiftSpring else ZenoMotion.dropSettleSpring,
-                        label = "checklistDragScale",
-                    )
-                    val dragElevation by animateDpAsState(
-                        targetValue = if (isDragging) 8.dp else 0.dp,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "checklistDragElevation",
-                    )
-                    val dragBgColor by animateColorAsState(
-                        targetValue = if (isDragging) {
-                            colorScheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.72f else 0.85f)
-                        } else {
-                            Color.Transparent
-                        },
-                        animationSpec = tween(durationMillis = 140),
-                        label = "checklistDragBg",
-                    )
-                    val dragShadowColor = if (isDark) {
-                        Color.Black.copy(alpha = 0.48f)
-                    } else {
-                        Color(0xFF23201D).copy(alpha = 0.16f)
-                    }
-
-                    val rowModifier = Modifier
-                        .fillMaxWidth()
-                        .zIndex(if (isDragging || isSettling) 10f else 0f)
-                        .onGloballyPositioned { coords ->
-                            if (!entry.isExiting) {
-                                rowMetrics[entry.id] = ChecklistRowMetrics(
-                                    topPx = coords.positionInParent().y,
-                                    heightPx = coords.size.height.toFloat(),
-                                )
-                            }
-                        }
-                        .graphicsLayer {
-                            translationY = when {
-                                isDragging -> dragTranslationY
-                                isSettling -> settleOffsetAnim.value
-                                else -> siblingOffset.value
-                            }
-                            scaleX = dragScale
-                            scaleY = dragScale
-                        }
-                        .then(
-                            if (dragElevation > 0.5.dp) {
-                                Modifier.shadow(
-                                    elevation = dragElevation,
-                                    shape = RoundedCornerShape(12.dp),
-                                    clip = false,
-                                    ambientColor = dragShadowColor,
-                                    spotColor = dragShadowColor,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(dragBgColor)
-
-                    val dragHandleModifier = Modifier.pointerInput(entry.id) {
-                        detectDragGestures(
-                            onDragStart = {
-                                if (latestActiveItems.size <= 1) return@detectDragGestures
-                                latestOnDismissKeyboardForDrag()
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                settlingItemId = null
-                                draggingItemId = entry.id
-                                dragTranslationY = 0f
-                                latestOnBeginReorder()
-                            },
-                            onDrag = { change, dragAmount ->
-                                if (draggingItemId != entry.id) return@detectDragGestures
-                                change.consume()
-                                val currentList = latestActiveItems
-                                val currentIndex = currentList.indexOfFirst { it.id == entry.id }
-                                if (currentIndex < 0) return@detectDragGestures
-
-                                val myMetrics = rowMetrics[entry.id] ?: return@detectDragGestures
-                                val firstMetrics = rowMetrics[currentList.first().id]
-                                val lastMetrics = rowMetrics[currentList.last().id]
-                                val extraSlackPx = 28f
-                                val minTrans = if (firstMetrics != null) {
-                                    (firstMetrics.topPx - myMetrics.topPx) - extraSlackPx
-                                } else {
-                                    -1000f
-                                }
-                                val maxTrans = if (lastMetrics != null) {
-                                    ((lastMetrics.topPx + lastMetrics.heightPx) - (myMetrics.topPx + myMetrics.heightPx)) + extraSlackPx
-                                } else {
-                                    1000f
-                                }
-
-                                dragTranslationY = (dragTranslationY + dragAmount.y).coerceIn(minTrans, maxTrans)
-                                val dragCenterY = myMetrics.topPx + myMetrics.heightPx / 2f + dragTranslationY
-
-                                if (currentIndex > 0 && dragAmount.y < 0f) {
-                                    val prevItem = currentList[currentIndex - 1]
-                                    val prevMetrics = rowMetrics[prevItem.id]
-                                    if (prevMetrics != null && dragCenterY < prevMetrics.topPx + prevMetrics.heightPx * 0.55f) {
-                                        val stepPx = prevMetrics.heightPx + rowSpacingPx
-                                        dragTranslationY += stepPx
-                                        // Update cached metrics synchronously so rapid drag events never double-swap
-                                        rowMetrics[entry.id] = myMetrics.copy(topPx = prevMetrics.topPx)
-                                        rowMetrics[prevItem.id] = prevMetrics.copy(
-                                            topPx = prevMetrics.topPx + myMetrics.heightPx + rowSpacingPx,
-                                        )
-                                        latestOnReorderActiveItem(currentIndex, currentIndex - 1)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val displacedAnim = getOrCreateSiblingOffset(prevItem.id)
-                                        scope.launch {
-                                            displacedAnim.snapTo(-(myMetrics.heightPx + rowSpacingPx))
-                                            displacedAnim.animateTo(0f, ZenoMotion.glideTween(200))
-                                        }
-                                    }
-                                } else if (currentIndex < currentList.lastIndex && dragAmount.y > 0f) {
-                                    val nextItem = currentList[currentIndex + 1]
-                                    val nextMetrics = rowMetrics[nextItem.id]
-                                    if (nextMetrics != null && dragCenterY > nextMetrics.topPx + nextMetrics.heightPx * 0.45f) {
-                                        val stepPx = nextMetrics.heightPx + rowSpacingPx
-                                        dragTranslationY -= stepPx
-                                        rowMetrics[nextItem.id] = nextMetrics.copy(topPx = myMetrics.topPx)
-                                        rowMetrics[entry.id] = myMetrics.copy(
-                                            topPx = myMetrics.topPx + nextMetrics.heightPx + rowSpacingPx,
-                                        )
-                                        latestOnReorderActiveItem(currentIndex, currentIndex + 1)
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val displacedAnim = getOrCreateSiblingOffset(nextItem.id)
-                                        scope.launch {
-                                            displacedAnim.snapTo(myMetrics.heightPx + rowSpacingPx)
-                                            displacedAnim.animateTo(0f, ZenoMotion.glideTween(200))
-                                        }
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                if (draggingItemId != entry.id) return@detectDragGestures
-                                val startOffset = dragTranslationY
-                                draggingItemId = null
-                                dragTranslationY = 0f
-                                latestOnFinishReorder()
-                                if (kotlin.math.abs(startOffset) > 0.5f) {
-                                    settlingItemId = entry.id
-                                    scope.launch {
-                                        settleOffsetAnim.snapTo(startOffset)
-                                        settleOffsetAnim.animateTo(0f, ZenoMotion.dropSettleSpring)
-                                        if (settlingItemId == entry.id) {
-                                            settlingItemId = null
-                                        }
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                if (draggingItemId != entry.id) return@detectDragGestures
-                                draggingItemId = null
-                                dragTranslationY = 0f
-                                settlingItemId = null
-                                latestOnFinishReorder()
-                            },
-                        )
-                    }
-
                     AnimatedVisibility(
                         visibleState = entry.visibleState,
                         enter = expandVertically(
-                            animationSpec = ZenoMotion.glideTween(210),
+                            animationSpec = ZenoMotion.glideTween(220),
                             expandFrom = Alignment.Top,
-                        ) + fadeIn(ZenoMotion.glideTween(170)),
+                        ) + fadeIn(ZenoMotion.glideTween(180)),
                         exit = shrinkVertically(
-                            animationSpec = ZenoMotion.glideExitTween(190),
+                            animationSpec = ZenoMotion.glideExitTween(200),
                             shrinkTowards = Alignment.Top,
-                        ) + fadeOut(ZenoMotion.glideExitTween(150)),
-                        modifier = rowModifier,
+                        ) + fadeOut(ZenoMotion.glideExitTween(160)),
                     ) {
                         if (entry.isExiting) {
                             ExitingChecklistRowSnapshot(
                                 item = entry.item,
                                 displayChecked = entry.exitCheckedVisual,
-                                showDragHandle = true,
                                 isDark = isDark,
                                 fontSizeSp = fontSizeSp,
                             )
                         } else {
                             InteractiveChecklistRow(
                                 item = entry.item,
-                                showDragHandle = true,
-                                isDragging = isDragging,
-                                dragHandleModifier = dragHandleModifier,
                                 isDark = isDark,
                                 fontSizeSp = fontSizeSp,
                                 typingStyle = typingStyle,
@@ -649,7 +432,7 @@ fun NoteChecklistSection(
             }
         }
 
-        // Google Keep–style "+ List item" quick-add row aligned directly under active checkboxes
+        // Subtle "+ List item" quick-add action directly beneath active items
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -659,7 +442,6 @@ fun NoteChecklistSection(
                 .semantics { contentDescription = "Add list item" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(modifier = Modifier.width(DRAG_HANDLE_SLOT_WIDTH))
             Box(
                 modifier = Modifier.size(36.dp),
                 contentAlignment = Alignment.Center,
@@ -682,7 +464,7 @@ fun NoteChecklistSection(
             )
         }
 
-        // Google Keep–style collapsible checked section (visible smoothly when >= 1 item checked)
+        // Collapsible "Completed (N)" section (visible smoothly when >= 1 item checked)
         AnimatedVisibility(
             visibleState = completedSectionVisibleState,
             enter = expandVertically(
@@ -703,23 +485,19 @@ fun NoteChecklistSection(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val chevronRotation by animateFloatAsState(
-                    targetValue = if (isCompletedExpanded) 0f else 180f,
+                    targetValue = if (isCompletedExpanded) 90f else 0f,
                     animationSpec = ZenoMotion.glideTween(220),
                     label = "completedChevronRotation",
                 )
                 val displayCount = completedItems.size.takeIf { it > 0 } ?: lastNonZeroCompletedCount.coerceAtLeast(1)
-                val completedHeaderLabel = if (displayCount == 1) {
-                    "1 Checked item"
-                } else {
-                    "$displayCount Checked items"
-                }
+                val completedHeaderLabel = "Completed ($displayCount)"
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onToggleCompletedExpanded)
-                        .padding(vertical = 8.dp, horizontal = 2.dp)
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
                         .semantics {
                             contentDescription = completedHeaderLabel
                             stateDescription = if (isCompletedExpanded) "Expanded" else "Collapsed"
@@ -731,7 +509,7 @@ fun NoteChecklistSection(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                             contentDescription = null,
                             tint = colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -750,13 +528,13 @@ fun NoteChecklistSection(
                 AnimatedVisibility(
                     visible = isCompletedExpanded,
                     enter = expandVertically(
-                        animationSpec = ZenoMotion.glideTween(240),
+                        animationSpec = ZenoMotion.glideTween(260),
                         expandFrom = Alignment.Top,
-                    ) + fadeIn(ZenoMotion.glideTween(180)),
+                    ) + fadeIn(ZenoMotion.glideTween(200)),
                     exit = shrinkVertically(
-                        animationSpec = ZenoMotion.glideExitTween(200),
+                        animationSpec = ZenoMotion.glideExitTween(220),
                         shrinkTowards = Alignment.Top,
-                    ) + fadeOut(ZenoMotion.glideExitTween(150)),
+                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
                 ) {
                     Column(
                         modifier = Modifier
@@ -769,28 +547,24 @@ fun NoteChecklistSection(
                                 AnimatedVisibility(
                                     visibleState = entry.visibleState,
                                     enter = expandVertically(
-                                        animationSpec = ZenoMotion.glideTween(210),
+                                        animationSpec = ZenoMotion.glideTween(220),
                                         expandFrom = Alignment.Top,
-                                    ) + fadeIn(ZenoMotion.glideTween(170)),
+                                    ) + fadeIn(ZenoMotion.glideTween(180)),
                                     exit = shrinkVertically(
-                                        animationSpec = ZenoMotion.glideExitTween(190),
+                                        animationSpec = ZenoMotion.glideExitTween(200),
                                         shrinkTowards = Alignment.Top,
-                                    ) + fadeOut(ZenoMotion.glideExitTween(150)),
+                                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
                                 ) {
                                     if (entry.isExiting) {
                                         ExitingChecklistRowSnapshot(
                                             item = entry.item,
                                             displayChecked = entry.exitCheckedVisual,
-                                            showDragHandle = false,
                                             isDark = isDark,
                                             fontSizeSp = fontSizeSp,
                                         )
                                     } else {
                                         InteractiveChecklistRow(
                                             item = entry.item,
-                                            showDragHandle = false,
-                                            isDragging = false,
-                                            dragHandleModifier = Modifier,
                                             isDark = isDark,
                                             fontSizeSp = fontSizeSp,
                                             typingStyle = typingStyle,
@@ -840,14 +614,13 @@ fun NoteChecklistSection(
 }
 
 /**
- * Lightweight, non-focusable replica rendered during a row's ~190ms exit animation so
+ * Lightweight, non-focusable replica rendered during a row's ~200ms exit animation so
  * focus/IME releases immediately with zero phantom cursor handles or double-tap glitches.
  */
 @Composable
 private fun ExitingChecklistRowSnapshot(
     item: ChecklistItem,
     displayChecked: Boolean,
-    showDragHandle: Boolean,
     isDark: Boolean,
     fontSizeSp: Int,
 ) {
@@ -878,24 +651,6 @@ private fun ExitingChecklistRowSnapshot(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (showDragHandle) {
-            Box(
-                modifier = Modifier
-                    .width(DRAG_HANDLE_SLOT_WIDTH)
-                    .height(36.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ChecklistDragHandleIcon,
-                    contentDescription = null,
-                    tint = colorScheme.outline.copy(alpha = if (isDark) 0.42f else 0.46f),
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        } else {
-            Spacer(modifier = Modifier.width(DRAG_HANDLE_SLOT_WIDTH))
-        }
-
         ChecklistSquareCheckbox(
             checked = displayChecked,
             isDark = isDark,
@@ -912,10 +667,20 @@ private fun ExitingChecklistRowSnapshot(
                 .padding(vertical = 6.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(
-                text = styledText,
-                style = rowTextStyle,
-            )
+            if (item.text.isEmpty()) {
+                Text(
+                    text = "List item",
+                    style = rowTextStyle.copy(
+                        color = colorScheme.outline.copy(alpha = 0.60f),
+                        textDecoration = TextDecoration.None,
+                    ),
+                )
+            } else {
+                Text(
+                    text = styledText,
+                    style = rowTextStyle,
+                )
+            }
         }
 
         Spacer(modifier = Modifier.size(32.dp))
@@ -925,9 +690,6 @@ private fun ExitingChecklistRowSnapshot(
 @Composable
 private fun InteractiveChecklistRow(
     item: ChecklistItem,
-    showDragHandle: Boolean,
-    isDragging: Boolean,
-    dragHandleModifier: Modifier,
     isDark: Boolean,
     fontSizeSp: Int,
     typingStyle: RichTextStyle,
@@ -960,6 +722,7 @@ private fun InteractiveChecklistRow(
     val focusRequester = remember(item.id) { FocusRequester() }
     var localFocused by remember(item.id) { mutableStateOf(false) }
     var lastRowBoundsInRoot by remember(item.id) { mutableStateOf<Pair<Float, Float>?>(null) }
+    var lastSplitAtMs by remember(item.id) { mutableLongStateOf(0L) }
     val latestTypingStyle by rememberUpdatedState(typingStyle)
 
     var fieldValue by remember(item.id) {
@@ -1044,6 +807,9 @@ private fun InteractiveChecklistRow(
     }
 
     fun splitAtCursorAndInsertBelow() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastSplitAtMs < SPLIT_ECHO_GUARD_MS) return
+        lastSplitAtMs = now
         val raw = cleanTextOf(fieldValue.text)
         val cleanSel = cleanSelectionOf(fieldValue)
         val splitOffset = cleanSel.end.coerceIn(0, raw.length)
@@ -1086,16 +852,6 @@ private fun InteractiveChecklistRow(
         )
     }
 
-    val handleTint by animateColorAsState(
-        targetValue = if (isDragging) {
-            colorScheme.primary
-        } else {
-            colorScheme.outline.copy(alpha = if (isDark) 0.52f else 0.56f)
-        },
-        animationSpec = tween(durationMillis = 140),
-        label = "checklistDragHandleTint",
-    )
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1110,29 +866,6 @@ private fun InteractiveChecklistRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left drag handle on active items; matching spacer on checked items so checkboxes line up
-        if (showDragHandle) {
-            Box(
-                modifier = Modifier
-                    .width(DRAG_HANDLE_SLOT_WIDTH)
-                    .height(36.dp)
-                    .then(dragHandleModifier)
-                    .semantics {
-                        contentDescription = "Reorder ${item.text.ifBlank { "list item" }}"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = ChecklistDragHandleIcon,
-                    contentDescription = null,
-                    tint = handleTint,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        } else {
-            Spacer(modifier = Modifier.width(DRAG_HANDLE_SLOT_WIDTH))
-        }
-
         // Real tappable rounded-square checkbox on the left
         ChecklistSquareCheckbox(
             checked = item.isChecked,
@@ -1151,11 +884,11 @@ private fun InteractiveChecklistRow(
                 .padding(vertical = 6.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            if (item.text.isEmpty() && !isFocused && !localFocused) {
+            if (item.text.isEmpty()) {
                 Text(
                     text = "List item",
                     style = rowTextStyle.copy(
-                        color = colorScheme.outline.copy(alpha = 0.56f),
+                        color = colorScheme.outline.copy(alpha = 0.60f),
                         textDecoration = TextDecoration.None,
                     ),
                 )
@@ -1180,8 +913,13 @@ private fun InteractiveChecklistRow(
                             return@BasicTextField
                         }
 
-                        // Handle newline inserted by soft keyboard or paste
+                        // Handle newline inserted by soft keyboard or paste (guarded against IME echo)
                         if (incoming.text.contains('\n')) {
+                            val now = SystemClock.uptimeMillis()
+                            if (now - lastSplitAtMs < SPLIT_ECHO_GUARD_MS) {
+                                return@BasicTextField
+                            }
+                            lastSplitAtMs = now
                             val stripped = cleanTextOf(incoming.text)
                             val nlIndex = stripped.indexOf('\n')
                             val before = stripped.substring(0, nlIndex)
@@ -1338,7 +1076,7 @@ private fun InteractiveChecklistRow(
             contentAlignment = Alignment.Center,
         ) {
             androidx.compose.animation.AnimatedVisibility(
-                visible = (isFocused || localFocused) && !isDragging,
+                visible = isFocused || localFocused,
                 enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.82f),
                 exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.82f),
             ) {
@@ -1441,31 +1179,4 @@ private fun ChecklistSquareCheckbox(
             }
         }
     }
-}
-
-/**
- * Clean 6-dot (2×3) Google Keep–style drag handle icon for reordering active checklist rows.
- */
-private val ChecklistDragHandleIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ChecklistDragHandle",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        val xs = floatArrayOf(8.5f, 15.5f)
-        val ys = floatArrayOf(5.5f, 12.0f, 18.5f)
-        val r = 1.65f
-        for (y in ys) {
-            for (x in xs) {
-                path(fill = SolidColor(Color.Black)) {
-                    moveTo(x - r, y)
-                    arcTo(r, r, 0f, true, true, x + r, y)
-                    arcTo(r, r, 0f, true, true, x - r, y)
-                    close()
-                }
-            }
-        }
-    }.build()
 }

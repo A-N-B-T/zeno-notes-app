@@ -452,6 +452,57 @@ object RichTextSpanEngine {
     }
 
     /**
+     * Shifts spans losslessly across one or more non-overlapping range replacements
+     * `(start, oldEnd, newLen)` ordered by ascending `start` in the original text.
+     * Useful for multi-line prefix edits (bullet/numbered toggle, indent/outdent, renumbering)
+     * so character-level formatting inside every line stays perfectly aligned.
+     */
+    fun applyRangeReplacements(
+        oldSpans: List<RichTextSpan>,
+        replacements: List<Triple<Int, Int, Int>>,
+        newTextLength: Int,
+    ): List<RichTextSpan> {
+        if (oldSpans.isEmpty() || newTextLength <= 0) return emptyList()
+        if (replacements.isEmpty()) return normalize(oldSpans, newTextLength)
+
+        val sorted = replacements.sortedBy { it.first }
+
+        fun mapStart(offset: Int): Int {
+            var delta = 0
+            for ((rStart, rEnd, newLen) in sorted) {
+                when {
+                    offset >= rEnd -> delta += (newLen - (rEnd - rStart))
+                    offset > rStart -> return rStart + delta + newLen
+                    else -> break
+                }
+            }
+            return (offset + delta).coerceIn(0, newTextLength)
+        }
+
+        fun mapEnd(offset: Int): Int {
+            var delta = 0
+            for ((rStart, rEnd, newLen) in sorted) {
+                when {
+                    offset >= rEnd -> delta += (newLen - (rEnd - rStart))
+                    offset > rStart -> return rStart + delta
+                    else -> break
+                }
+            }
+            return (offset + delta).coerceIn(0, newTextLength)
+        }
+
+        val shifted = ArrayList<RichTextSpan>(oldSpans.size)
+        for (span in oldSpans) {
+            val s = mapStart(span.start)
+            val e = mapEnd(span.end)
+            if (s < e) {
+                shifted.add(span.copy(start = s, end = e))
+            }
+        }
+        return normalize(shifted, newTextLength)
+    }
+
+    /**
      * Extracts the subset of spans intersecting `[sliceStart, sliceEnd)` rebased to 0.
      */
     fun sliceSpans(

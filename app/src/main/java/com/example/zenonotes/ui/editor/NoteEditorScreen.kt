@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
@@ -176,6 +177,8 @@ import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.ImeRewriteReconciliation
+import com.example.zenonotes.ui.util.ListEditResult
 import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteAttachmentManager
@@ -184,6 +187,7 @@ import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
+import com.example.zenonotes.ui.util.PendingImeRewrite
 import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -426,9 +430,6 @@ fun NoteEditorScreen(
     onChecklistItemSpansChange: (String, List<RichTextSpan>) -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onRemoveChecklistItem: (String) -> Unit,
-    onBeginChecklistReorder: () -> Unit,
-    onReorderActiveChecklistItem: (Int, Int) -> Unit,
-    onFinishChecklistReorder: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddAttachment: (NoteAttachment) -> Unit,
@@ -519,6 +520,8 @@ fun NoteEditorScreen(
     var bodyFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var horizontalEditNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
+    var pendingBodyImeRewrite by remember(uiState.noteId) { mutableStateOf<PendingImeRewrite?>(null) }
+    var bodyImeResyncNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
 
     fun requestBodyFocus() {
@@ -673,6 +676,7 @@ fun NoteEditorScreen(
             bodyTextFieldValue = TextFieldValue(text, targetSel)
             localSpans = uiState.spans
             globalBodySelection = targetSel
+            pendingBodyImeRewrite = null
             typingStyle = RichTextSpanEngine.resolveStyleAt(
                 spans = uiState.spans,
                 selectionStart = targetSel.start,
@@ -802,13 +806,37 @@ fun NoteEditorScreen(
     }
 
     fun handleVerticalBodyValueChange(incoming: TextFieldValue) {
+        val nowMs = SystemClock.uptimeMillis()
         val previous = bodyTextFieldValue
-        val listContinuation = if (incoming.text != previous.text) {
+        val effectiveIncoming = when (
+            val reconciled = EditorListHelper.reconcileIncomingAfterRewrite(
+                guard = pendingBodyImeRewrite,
+                incoming = incoming,
+                nowMs = nowMs,
+            )
+        ) {
+            ImeRewriteReconciliation.IgnoreStaleEcho -> {
+                // Force BasicTextField to re-run EditProcessor.reset(bodyTextFieldValue) without losing focus
+                bodyImeResyncNonce++
+                return
+            }
+            is ImeRewriteReconciliation.Rebased -> {
+                pendingBodyImeRewrite = reconciled.updatedGuard
+                bodyImeResyncNonce++
+                reconciled.value
+            }
+            ImeRewriteReconciliation.Synced -> {
+                pendingBodyImeRewrite = null
+                incoming
+            }
+        }
+
+        val listContinuation = if (effectiveIncoming.text != previous.text) {
             EditorListHelper.handleEnterContinuation(
                 oldText = previous.text,
                 oldSelection = previous.selection,
-                newText = incoming.text,
-                newSelection = incoming.selection,
+                newText = effectiveIncoming.text,
+                newSelection = effectiveIncoming.selection,
             )
         } else {
             null
@@ -816,23 +844,53 @@ fun NoteEditorScreen(
         val resolved = if (listContinuation != null) {
             TextFieldValue(listContinuation.text, listContinuation.selection)
         } else {
-            incoming
+            effectiveIncoming
+        }
+        if (listContinuation != null) {
+            pendingBodyImeRewrite = PendingImeRewrite(
+                preRewriteText = effectiveIncoming.text,
+                preRewriteCursor = effectiveIncoming.selection.end.coerceIn(0, effectiveIncoming.text.length),
+                rewrittenText = resolved.text,
+                rewrittenSelection = resolved.selection,
+                insertedPrefix = listContinuation.insertedPrefix,
+                createdAtMs = nowMs,
+            )
+            bodyImeResyncNonce++
         }
         bodyTextFieldValue = resolved
         globalBodySelection = resolved.selection
 
         if (resolved.text != previous.text) {
-            val editTypingStyle = if (listContinuation != null) RichTextStyle() else typingStyle
-            val nextSpans = RichTextSpanEngine.applyTextEdit(
-                oldText = previous.text,
-                newText = resolved.text,
-                oldSpans = localSpans,
-                oldSelectionStart = previous.selection.start,
-                oldSelectionEnd = previous.selection.end,
-                newSelectionStart = resolved.selection.start,
-                newSelectionEnd = resolved.selection.end,
-                typingStyle = editTypingStyle,
-            )
+            val nextSpans = if (listContinuation != null) {
+                // Preserve active typingStyle on any autocorrected word right before '\n',
+                // then shift spans losslessly around the inserted prefix / renumbering.
+                val midSpans = RichTextSpanEngine.applyTextEdit(
+                    oldText = previous.text,
+                    newText = effectiveIncoming.text,
+                    oldSpans = localSpans,
+                    oldSelectionStart = previous.selection.start,
+                    oldSelectionEnd = previous.selection.end,
+                    newSelectionStart = effectiveIncoming.selection.start,
+                    newSelectionEnd = effectiveIncoming.selection.end,
+                    typingStyle = typingStyle,
+                )
+                RichTextSpanEngine.applyRangeReplacements(
+                    oldSpans = midSpans,
+                    replacements = listContinuation.rangeReplacements,
+                    newTextLength = resolved.text.length,
+                )
+            } else {
+                RichTextSpanEngine.applyTextEdit(
+                    oldText = previous.text,
+                    newText = resolved.text,
+                    oldSpans = localSpans,
+                    oldSelectionStart = previous.selection.start,
+                    oldSelectionEnd = previous.selection.end,
+                    newSelectionStart = resolved.selection.start,
+                    newSelectionEnd = resolved.selection.end,
+                    typingStyle = typingStyle,
+                )
+            }
             localSpans = nextSpans
             onContentChange(resolved.text, nextSpans, resolved.selection)
             if (resolved.text.length < previous.text.length) {
@@ -858,12 +916,63 @@ fun NoteEditorScreen(
         previousPageValue: TextFieldValue,
         incomingPageValue: TextFieldValue,
     ): HorizontalPageEditOutcome {
-        val listContinuation = if (incomingPageValue.text != previousPageValue.text) {
+        val nowMs = SystemClock.uptimeMillis()
+        val currentFullText = bodyTextFieldValue.text
+        val safeStart = livePage.startIndex.coerceIn(0, currentFullText.length)
+        val safeEnd = livePage.endIndex.coerceIn(safeStart, currentFullText.length)
+
+        val candidateFullFromIncoming = NotePaginator.applyPageEdit(
+            fullContent = currentFullText,
+            page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
+            updatedPageText = incomingPageValue.text,
+        )
+        val incomingGlobalStart = (safeStart + incomingPageValue.selection.start).coerceIn(0, candidateFullFromIncoming.length)
+        val incomingGlobalEnd = (safeStart + incomingPageValue.selection.end).coerceIn(0, candidateFullFromIncoming.length)
+
+        val effectivePageValue = when (
+            val reconciled = EditorListHelper.reconcileIncomingAfterRewrite(
+                guard = pendingBodyImeRewrite,
+                incoming = TextFieldValue(
+                    text = candidateFullFromIncoming,
+                    selection = TextRange(incomingGlobalStart, incomingGlobalEnd),
+                    composition = incomingPageValue.composition,
+                ),
+                nowMs = nowMs,
+            )
+        ) {
+            ImeRewriteReconciliation.IgnoreStaleEcho -> {
+                bodyImeResyncNonce++
+                return HorizontalPageEditOutcome(
+                    pageValue = previousPageValue,
+                    fullText = currentFullText,
+                    globalSelection = globalBodySelection,
+                    textChanged = false,
+                )
+            }
+            is ImeRewriteReconciliation.Rebased -> {
+                pendingBodyImeRewrite = reconciled.updatedGuard
+                bodyImeResyncNonce++
+                val tailLen = (currentFullText.length - safeEnd).coerceAtLeast(0)
+                val rebasedPageEnd = (reconciled.value.text.length - tailLen).coerceIn(safeStart, reconciled.value.text.length)
+                val rebasedPageText = reconciled.value.text.substring(safeStart, rebasedPageEnd)
+                val rebasedPageSel = TextRange(
+                    (reconciled.value.selection.start - safeStart).coerceIn(0, rebasedPageText.length),
+                    (reconciled.value.selection.end - safeStart).coerceIn(0, rebasedPageText.length),
+                )
+                TextFieldValue(rebasedPageText, rebasedPageSel)
+            }
+            ImeRewriteReconciliation.Synced -> {
+                pendingBodyImeRewrite = null
+                incomingPageValue
+            }
+        }
+
+        val listContinuation = if (effectivePageValue.text != previousPageValue.text) {
             EditorListHelper.handleEnterContinuation(
                 oldText = previousPageValue.text,
                 oldSelection = previousPageValue.selection,
-                newText = incomingPageValue.text,
-                newSelection = incomingPageValue.selection,
+                newText = effectivePageValue.text,
+                newSelection = effectivePageValue.selection,
             )
         } else {
             null
@@ -871,16 +980,18 @@ fun NoteEditorScreen(
         val resolvedPageValue = if (listContinuation != null) {
             TextFieldValue(listContinuation.text, listContinuation.selection)
         } else {
-            incomingPageValue
+            effectivePageValue
         }
 
-        val currentFullText = bodyTextFieldValue.text
-        val safeStart = livePage.startIndex.coerceIn(0, currentFullText.length)
-        val safeEnd = livePage.endIndex.coerceIn(safeStart, currentFullText.length)
         val prevGlobalStart = (safeStart + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
         val prevGlobalEnd = (safeStart + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
 
         if (resolvedPageValue.text != previousPageValue.text) {
+            val midFull = NotePaginator.applyPageEdit(
+                fullContent = currentFullText,
+                page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
+                updatedPageText = effectivePageValue.text,
+            )
             val updatedFull = NotePaginator.applyPageEdit(
                 fullContent = currentFullText,
                 page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
@@ -889,17 +1000,51 @@ fun NoteEditorScreen(
             val nextGlobalStart = (safeStart + resolvedPageValue.selection.start).coerceIn(0, updatedFull.length)
             val nextGlobalEnd = (safeStart + resolvedPageValue.selection.end).coerceIn(0, updatedFull.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
-            val editTypingStyle = if (listContinuation != null) RichTextStyle() else typingStyle
-            val nextSpans = RichTextSpanEngine.applyTextEdit(
-                oldText = currentFullText,
-                newText = updatedFull,
-                oldSpans = localSpans,
-                oldSelectionStart = prevGlobalStart,
-                oldSelectionEnd = prevGlobalEnd,
-                newSelectionStart = nextGlobalStart,
-                newSelectionEnd = nextGlobalEnd,
-                typingStyle = editTypingStyle,
-            )
+            if (listContinuation != null) {
+                val midGlobalCursor = (safeStart + effectivePageValue.selection.end).coerceIn(0, midFull.length)
+                pendingBodyImeRewrite = PendingImeRewrite(
+                    preRewriteText = midFull,
+                    preRewriteCursor = midGlobalCursor,
+                    rewrittenText = updatedFull,
+                    rewrittenSelection = nextGlobalSel,
+                    insertedPrefix = listContinuation.insertedPrefix,
+                    createdAtMs = nowMs,
+                )
+                bodyImeResyncNonce++
+            }
+            val nextSpans = if (listContinuation != null) {
+                val midGlobalStart = (safeStart + effectivePageValue.selection.start).coerceIn(0, midFull.length)
+                val midGlobalEnd = (safeStart + effectivePageValue.selection.end).coerceIn(0, midFull.length)
+                val midSpans = RichTextSpanEngine.applyTextEdit(
+                    oldText = currentFullText,
+                    newText = midFull,
+                    oldSpans = localSpans,
+                    oldSelectionStart = prevGlobalStart,
+                    oldSelectionEnd = prevGlobalEnd,
+                    newSelectionStart = midGlobalStart,
+                    newSelectionEnd = midGlobalEnd,
+                    typingStyle = typingStyle,
+                )
+                val globalReplacements = listContinuation.rangeReplacements.map { (s, e, len) ->
+                    Triple(safeStart + s, safeStart + e, len)
+                }
+                RichTextSpanEngine.applyRangeReplacements(
+                    oldSpans = midSpans,
+                    replacements = globalReplacements,
+                    newTextLength = updatedFull.length,
+                )
+            } else {
+                RichTextSpanEngine.applyTextEdit(
+                    oldText = currentFullText,
+                    newText = updatedFull,
+                    oldSpans = localSpans,
+                    oldSelectionStart = prevGlobalStart,
+                    oldSelectionEnd = prevGlobalEnd,
+                    newSelectionStart = nextGlobalStart,
+                    newSelectionEnd = nextGlobalEnd,
+                    typingStyle = typingStyle,
+                )
+            }
             bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
             localSpans = nextSpans
             globalBodySelection = nextGlobalSel
@@ -1243,13 +1388,55 @@ fun NoteEditorScreen(
         }
     }
 
+    fun applyProgrammaticListEdit(result: ListEditResult) {
+        val oldText = bodyTextFieldValue.text
+        val oldSel = globalBodySelection
+        val safeSelection = TextRange(
+            result.selection.start.coerceIn(0, result.text.length),
+            result.selection.end.coerceIn(0, result.text.length),
+        )
+        val nextSpans = if (result.rangeReplacements.isNotEmpty()) {
+            RichTextSpanEngine.applyRangeReplacements(
+                oldSpans = localSpans,
+                replacements = result.rangeReplacements,
+                newTextLength = result.text.length,
+            )
+        } else {
+            RichTextSpanEngine.applyTextEdit(
+                oldText = oldText,
+                newText = result.text,
+                oldSpans = localSpans,
+                oldSelectionStart = oldSel.start,
+                oldSelectionEnd = oldSel.end,
+                newSelectionStart = safeSelection.start,
+                newSelectionEnd = safeSelection.end,
+                typingStyle = RichTextStyle(),
+            )
+        }
+        if (result.text != oldText) {
+            pendingBodyImeRewrite = PendingImeRewrite(
+                preRewriteText = oldText,
+                preRewriteCursor = oldSel.end.coerceIn(0, oldText.length),
+                rewrittenText = result.text,
+                rewrittenSelection = safeSelection,
+                insertedPrefix = result.insertedPrefix,
+                createdAtMs = SystemClock.uptimeMillis(),
+            )
+            bodyImeResyncNonce++
+        }
+        bodyTextFieldValue = TextFieldValue(result.text, safeSelection)
+        localSpans = nextSpans
+        globalBodySelection = safeSelection
+        onContentChange(result.text, nextSpans, safeSelection)
+    }
+
     fun handleBulletListToolbarTap() {
         ensureNormalBodyForListAction()
         val result = EditorListHelper.toggleBulletList(
             text = bodyTextFieldValue.text,
             selection = globalBodySelection,
         )
-        applyProgrammaticBodyEdit(result.text, result.selection)
+        applyProgrammaticListEdit(result)
         requestBodyFocus()
     }
 
@@ -1259,40 +1446,26 @@ fun NoteEditorScreen(
             text = bodyTextFieldValue.text,
             selection = globalBodySelection,
         )
-        applyProgrammaticBodyEdit(result.text, result.selection)
+        applyProgrammaticListEdit(result)
         requestBodyFocus()
     }
 
-    fun indentLastLine() {
-        val current = bodyTextFieldValue.text
-        if (current.isEmpty()) {
-            applyProgrammaticBodyEdit("    ", 4)
-            return
-        }
-        val lastNewline = current.lastIndexOf('\n')
-        val updated = if (lastNewline < 0) {
-            "    $current"
-        } else {
-            current.substring(0, lastNewline + 1) + "    " + current.substring(lastNewline + 1)
-        }
-        applyProgrammaticBodyEdit(updated, updated.length)
+    fun handleIndentToolbarTap() {
+        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
+        val result = EditorListHelper.indentLines(
+            text = bodyTextFieldValue.text,
+            selection = globalBodySelection,
+        )
+        applyProgrammaticListEdit(result)
     }
 
-    fun outdentLastLine() {
-        val current = bodyTextFieldValue.text
-        if (current.isEmpty()) return
-        val lastNewline = current.lastIndexOf('\n')
-        val lineStart = if (lastNewline < 0) 0 else lastNewline + 1
-        val line = current.substring(lineStart)
-        val stripped = when {
-            line.startsWith("    ") -> line.removePrefix("    ")
-            line.startsWith("\t") -> line.removePrefix("\t")
-            else -> line.trimStart { it == ' ' }
-        }
-        if (stripped != line) {
-            val updated = current.substring(0, lineStart) + stripped
-            applyProgrammaticBodyEdit(updated, updated.length)
-        }
+    fun handleOutdentToolbarTap() {
+        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
+        val result = EditorListHelper.outdentLines(
+            text = bodyTextFieldValue.text,
+            selection = globalBodySelection,
+        ) ?: return
+        applyProgrammaticListEdit(result)
     }
 
     // Compute live Find-in-Note matches
@@ -1869,6 +2042,7 @@ fun NoteEditorScreen(
                                     uiState = uiState,
                                     bodyTextFieldValue = bodyTextFieldValue,
                                     bodySpans = localSpans,
+                                    bodyImeResyncNonce = bodyImeResyncNonce,
                                     typingStyle = typingStyle,
                                     isBodyFocused = isBodyFocused,
                                     hideCursorHandles = hideCursorHandles,
@@ -1913,13 +2087,6 @@ fun NoteEditorScreen(
                                     onRemoveChecklistItem = ::handleRemoveChecklistItem,
                                     onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
                                     onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
-                                    onBeginChecklistReorder = onBeginChecklistReorder,
-                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
-                                    onFinishChecklistReorder = onFinishChecklistReorder,
-                                    onDismissKeyboardForDrag = {
-                                        focusedChecklistItemId = null
-                                        dismissKeyboardNow()
-                                    },
                                     onChecklistRowFocused = ::handleChecklistRowFocused,
                                     onChecklistRowBlurred = { id ->
                                         if (focusedChecklistItemId == id) focusedChecklistItemId = null
@@ -1941,6 +2108,7 @@ fun NoteEditorScreen(
                                     showPageIndicator = shouldShowEditorPageIndicator(pageViewMode),
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
+                                    bodyImeResyncNonce = bodyImeResyncNonce,
                                     typingStyle = typingStyle,
                                     globalBodySelection = globalBodySelection,
                                     horizontalEditNonce = horizontalEditNonce,
@@ -1989,13 +2157,6 @@ fun NoteEditorScreen(
                                     onRemoveChecklistItem = ::handleRemoveChecklistItem,
                                     onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
                                     onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
-                                    onBeginChecklistReorder = onBeginChecklistReorder,
-                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
-                                    onFinishChecklistReorder = onFinishChecklistReorder,
-                                    onDismissKeyboardForDrag = {
-                                        focusedChecklistItemId = null
-                                        dismissKeyboardNow()
-                                    },
                                     onChecklistRowFocused = ::handleChecklistRowFocused,
                                     onChecklistRowBlurred = { id ->
                                         if (focusedChecklistItemId == id) focusedChecklistItemId = null
@@ -2110,11 +2271,11 @@ fun NoteEditorScreen(
             },
             onIndent = {
                 closeAllToolbarPopovers()
-                indentLastLine()
+                handleIndentToolbarTap()
             },
             onOutdent = {
                 closeAllToolbarPopovers()
-                outdentLastLine()
+                handleOutdentToolbarTap()
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -2591,6 +2752,7 @@ private fun VerticalNotePageContent(
     uiState: EditorUiState,
     bodyTextFieldValue: TextFieldValue,
     bodySpans: List<RichTextSpan>,
+    bodyImeResyncNonce: Int,
     typingStyle: RichTextStyle,
     isBodyFocused: Boolean,
     hideCursorHandles: Boolean,
@@ -2633,10 +2795,6 @@ private fun VerticalNotePageContent(
     onRemoveChecklistItem: (String) -> Unit,
     onBackspaceEmptyChecklistItem: (String) -> Unit,
     onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
-    onBeginChecklistReorder: () -> Unit,
-    onReorderActiveChecklistItem: (Int, Int) -> Unit,
-    onFinishChecklistReorder: () -> Unit,
-    onDismissKeyboardForDrag: () -> Unit,
     onChecklistRowFocused: (String, TextRange) -> Unit,
     onChecklistRowBlurred: (String) -> Unit,
     onPendingChecklistFocusConsumed: (String) -> Unit,
@@ -3006,9 +3164,16 @@ private fun VerticalNotePageContent(
                     CompactCursorHandleScope(
                         hideHandles = hideCursorHandles || bodyTextFieldValue.selection.collapsed,
                     ) {
+                        val resyncNonce = bodyImeResyncNonce
                         BasicTextField(
                             value = bodyTextFieldValue,
-                            onValueChange = onBodyValueChange,
+                            onValueChange = { incoming ->
+                                // Capturing resyncNonce forces CoreTextField's SideEffect to reset
+                                // EditProcessor when a stale IME echo was rejected.
+                                @Suppress("UNUSED_EXPRESSION")
+                                resyncNonce
+                                onBodyValueChange(incoming)
+                            },
                             textStyle = bodyTextStyle,
                             cursorBrush = SolidColor(colorScheme.primary),
                             visualTransformation = bodyTransformation,
@@ -3053,10 +3218,6 @@ private fun VerticalNotePageContent(
                     onRemoveItem = onRemoveChecklistItem,
                     onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
                     onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
-                    onBeginReorder = onBeginChecklistReorder,
-                    onReorderActiveItem = onReorderActiveChecklistItem,
-                    onFinishReorder = onFinishChecklistReorder,
-                    onDismissKeyboardForDrag = onDismissKeyboardForDrag,
                     onRowFocused = onChecklistRowFocused,
                     onRowBlurred = { id ->
                         if (focusedChecklistItemId == id) focusedChecklistBoundsInRoot = null
@@ -3108,6 +3269,7 @@ private fun HorizontalNotePagerContent(
     showPageIndicator: Boolean,
     bodyText: String,
     bodySpans: List<RichTextSpan>,
+    bodyImeResyncNonce: Int,
     typingStyle: RichTextStyle,
     globalBodySelection: TextRange,
     horizontalEditNonce: Int,
@@ -3154,10 +3316,6 @@ private fun HorizontalNotePagerContent(
     onRemoveChecklistItem: (String) -> Unit,
     onBackspaceEmptyChecklistItem: (String) -> Unit,
     onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
-    onBeginChecklistReorder: () -> Unit,
-    onReorderActiveChecklistItem: (Int, Int) -> Unit,
-    onFinishChecklistReorder: () -> Unit,
-    onDismissKeyboardForDrag: () -> Unit,
     onChecklistRowFocused: (String, TextRange) -> Unit,
     onChecklistRowBlurred: (String) -> Unit,
     onPendingChecklistFocusConsumed: (String) -> Unit,
@@ -3632,9 +3790,12 @@ private fun HorizontalNotePagerContent(
                                 CompactCursorHandleScope(
                                     hideHandles = hideCursorHandles || pageFieldValue.selection.collapsed,
                                 ) {
+                                    val resyncNonce = bodyImeResyncNonce
                                     BasicTextField(
                                         value = pageFieldValue,
                                         onValueChange = { incomingSlice ->
+                                            @Suppress("UNUSED_EXPRESSION")
+                                            resyncNonce
                                             val previousSlice = pageFieldValue
                                             val livePage = page.copy(
                                                 startIndex = liveSlice.startIndex,
@@ -3712,10 +3873,6 @@ private fun HorizontalNotePagerContent(
                                 onRemoveItem = onRemoveChecklistItem,
                                 onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
                                 onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
-                                onBeginReorder = onBeginChecklistReorder,
-                                onReorderActiveItem = onReorderActiveChecklistItem,
-                                onFinishReorder = onFinishChecklistReorder,
-                                onDismissKeyboardForDrag = onDismissKeyboardForDrag,
                                 onRowFocused = onChecklistRowFocused,
                                 onRowBlurred = onChecklistRowBlurred,
                                 onPendingFocusConsumed = onPendingChecklistFocusConsumed,
