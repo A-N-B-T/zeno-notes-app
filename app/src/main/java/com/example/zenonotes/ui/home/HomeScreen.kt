@@ -151,6 +151,7 @@ import com.example.zenonotes.ui.components.UserAvatarCircle
 import com.example.zenonotes.ui.components.ZenoConfirmDialog
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import java.util.Calendar
@@ -2335,6 +2336,7 @@ private fun FloatingSearchAndCreateDock(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
+    val smoothImeController = LocalSmoothImeController.current
     val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val searchBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
     val hasSearchText = searchTextFieldState.text.isNotEmpty()
@@ -2390,7 +2392,15 @@ private fun FloatingSearchAndCreateDock(
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
                         cursorBrush = SolidColor(if (showCursor) colorScheme.primary else Color.Transparent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        onKeyboardAction = { focusManager.clearFocus() },
+                        onKeyboardAction = {
+                            if (smoothImeController != null) {
+                                smoothImeController.hideImeSmoothly {
+                                    focusManager.clearFocus(force = true)
+                                }
+                            } else {
+                                focusManager.clearFocus()
+                            }
+                        },
                         decorator = { innerTextField ->
                             Box(
                                 modifier = Modifier.fillMaxWidth(),

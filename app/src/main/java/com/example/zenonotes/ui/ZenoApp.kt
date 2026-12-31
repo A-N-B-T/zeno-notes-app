@@ -272,12 +272,12 @@ fun ZenoApp(
                     initialScale = 0.97f,
                 ) + fadeIn(ZenoMotion.glideTween(340)),
                 exit = slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(170),
+                    animationSpec = ZenoMotion.glideExitTween(300),
                     targetOffsetY = { (it * 0.04f).toInt() },
                 ) + scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(170),
+                    animationSpec = ZenoMotion.glideExitTween(300),
                     targetScale = 0.985f,
-                ) + fadeOut(ZenoMotion.glideExitTween(150)),
+                ) + fadeOut(ZenoMotion.glideExitTween(210)),
             ) {
                 NoteEditorScreen(
                     uiState = editorState,

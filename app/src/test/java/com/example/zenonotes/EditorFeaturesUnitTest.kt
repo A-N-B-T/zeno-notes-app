@@ -26,6 +26,7 @@ import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
+import com.example.zenonotes.ui.util.SmoothImeController
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -652,6 +653,16 @@ class EditorFeaturesUnitTest {
         assertEquals(2, pagesB.size)
         assertEquals("Paragraph one.", pagesB[0].text)
         assertEquals("Paragraph two.", pagesB[1].text)
+    }
+
+    @Test
+    fun smoothImeControllerResolvesValidShowDurationsAndRejectsOutliers() {
+        assertEquals(285L, SmoothImeController.resolveShowDurationMs(285L))
+        assertEquals(320L, SmoothImeController.resolveShowDurationMs(320L))
+        // Rejects invalid/instant (0 or -1) or absurdly long durations, preserving fallback
+        assertEquals(285L, SmoothImeController.resolveShowDurationMs(-1L, 285L))
+        assertEquals(285L, SmoothImeController.resolveShowDurationMs(50L, 285L))
+        assertEquals(300L, SmoothImeController.resolveShowDurationMs(900L, 300L))
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

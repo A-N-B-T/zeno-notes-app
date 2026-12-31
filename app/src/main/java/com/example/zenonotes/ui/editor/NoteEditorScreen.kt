@@ -27,15 +27,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,7 +47,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -168,6 +169,7 @@ import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
+import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.MeasuredVisualLine
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
@@ -189,6 +191,21 @@ private enum class ToolbarColorTarget {
 }
 
 internal const val EDITOR_HANDLE_SCALE = 0.66f
+
+/**
+ * Suppresses Compose `BasicTextField`'s default `BringIntoView` jump on focus gain (which fires
+ * before tap selection updates and jerks long notes toward a stale pre-tap cursor position).
+ * All caret, checklist, find-match, and 1:1 IME-rise scrolling is driven directly by the editor's
+ * own IME-locked scroll controllers.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val EditorNoOpBringIntoViewSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(
+        offset: Float,
+        size: Float,
+        containerSize: Float,
+    ): Float = 0f
+}
 
 internal fun shouldShowEditorPageIndicator(pageViewMode: EditorPageViewMode): Boolean =
     pageViewMode == EditorPageViewMode.HORIZONTAL
@@ -326,7 +343,6 @@ private fun mapGlobalSelectionToPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditorScreen(
     uiState: EditorUiState,
@@ -362,16 +378,23 @@ fun NoteEditorScreen(
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val smoothImeController = LocalSmoothImeController.current
     val scope = rememberCoroutineScope()
 
     fun dismissKeyboardNow() {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
+        if (smoothImeController != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            smoothImeController.hideImeSmoothly(anchorView = view) {
+                focusManager.clearFocus(force = true)
+            }
         } else {
-            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                view.windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
+            } else {
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(view.windowToken, 0)
+            }
         }
     }
 
@@ -2168,7 +2191,7 @@ private fun AmbientEditorBackdrop(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VerticalNotePageContent(
     uiState: EditorUiState,
@@ -2213,9 +2236,10 @@ private fun VerticalNotePageContent(
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
 
-    val imeAboveNavInsets = WindowInsets.ime
-        .union(WindowInsets.imeAnimationTarget)
-        .exclude(WindowInsets.navigationBars)
+    // Pure live WindowInsets.ime (no imeAnimationTarget) so the bottom clearance Spacer grows
+    // 1:1 with the rising keyboard and caret auto-scroll pushes long text up smoothly along with
+    // the toolbar instead of teleporting/jerking before the keyboard arrives.
+    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
 
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportTopInRootPx by remember { mutableFloatStateOf(0f) }
@@ -2237,7 +2261,11 @@ private fun VerticalNotePageContent(
     // Auto-scroll to keep the active body caret comfortably above the floating toolbar & keyboard
     // without reading WindowInsets.ime during Composition (zero per-frame editor recomposition).
     LaunchedEffect(scrollState, imeAboveNavInsets, density) {
+        var wasFocused = latestIsBodyFocused
         var lastAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
+        var lastAutoScrollMaxScroll = scrollState.maxValue
+        var lastAutoScrollTextLength = latestBodyValue.text.length
+        var lastAutoScrollSelection = latestBodyValue.selection
         snapshotFlow {
             VerticalCaretScrollState(
                 isFocused = latestIsBodyFocused,
@@ -2249,9 +2277,17 @@ private fun VerticalNotePageContent(
                 maxScroll = scrollState.maxValue,
             )
         }.distinctUntilChanged().collect { state ->
-            val imeChanged = state.imeLiftPx != lastAutoScrollImeLiftPx
-            if (!state.isFocused || state.viewportHeightPx <= 0) {
+            val justGainedFocus = state.isFocused && !wasFocused
+            wasFocused = state.isFocused
+            val textOrSelectionChanged =
+                state.textLength != lastAutoScrollTextLength || state.selection != lastAutoScrollSelection
+            val imeTrackingStep = state.imeLiftPx != lastAutoScrollImeLiftPx ||
+                (!textOrSelectionChanged && state.maxScroll != lastAutoScrollMaxScroll)
+            if (!state.isFocused || state.viewportHeightPx <= 0 || (justGainedFocus && state.imeLiftPx == 0)) {
                 lastAutoScrollImeLiftPx = state.imeLiftPx
+                lastAutoScrollMaxScroll = state.maxScroll
+                lastAutoScrollTextLength = state.textLength
+                lastAutoScrollSelection = state.selection
                 return@collect
             }
             val layout = state.layout ?: return@collect
@@ -2259,6 +2295,9 @@ private fun VerticalNotePageContent(
                 return@collect
             }
             lastAutoScrollImeLiftPx = state.imeLiftPx
+            lastAutoScrollMaxScroll = state.maxScroll
+            lastAutoScrollTextLength = state.textLength
+            lastAutoScrollSelection = state.selection
             val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
             val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
@@ -2286,7 +2325,7 @@ private fun VerticalNotePageContent(
             }
 
             if (targetScroll != null && targetScroll != scrollState.value) {
-                if (imeChanged) {
+                if (imeTrackingStep) {
                     scrollState.scrollTo(targetScroll)
                 } else {
                     scrollState.animateScrollTo(
@@ -2443,6 +2482,7 @@ private fun VerticalNotePageContent(
                 }
             },
     ) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides EditorNoOpBringIntoViewSpec) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2631,10 +2671,11 @@ private fun VerticalNotePageContent(
                 },
             )
         }
+        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
@@ -2684,9 +2725,7 @@ private fun HorizontalNotePagerContent(
     val density = LocalDensity.current
     val textMeasurer = rememberTextMeasurer()
     val metaColor = if (hasCustomBackground) colorScheme.onSurfaceVariant else colorScheme.outline
-    val imeAboveNavInsets = WindowInsets.ime
-        .union(WindowInsets.imeAnimationTarget)
-        .exclude(WindowInsets.navigationBars)
+    val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
     val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }
@@ -2897,7 +2936,11 @@ private fun HorizontalNotePagerContent(
             // Keep active caret on the current horizontal page visible above toolbar & keyboard
             // without reading WindowInsets.ime during Composition.
             LaunchedEffect(pageScroll, imeAboveNavInsets, density, pageIndex) {
+                var wasFocused = latestIsBodyFocused
                 var lastPageAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
+                var lastPageAutoScrollMaxScroll = pageScroll.maxValue
+                var lastPageAutoScrollTextLength = pageFieldValue.text.length
+                var lastPageAutoScrollSelection = pageFieldValue.selection
                 snapshotFlow {
                     HorizontalCaretScrollState(
                         isFocused = latestIsBodyFocused,
@@ -2910,9 +2953,23 @@ private fun HorizontalNotePagerContent(
                         maxScroll = pageScroll.maxValue,
                     )
                 }.distinctUntilChanged().collect { state ->
-                    val imeChanged = state.imeLiftPx != lastPageAutoScrollImeLiftPx
-                    if (!state.isFocused || state.currentPage != pageIndex || state.viewportHeightPx <= 0) {
+                    val justGainedFocus = state.isFocused && !wasFocused
+                    wasFocused = state.isFocused
+                    val textOrSelectionChanged =
+                        state.textLength != lastPageAutoScrollTextLength ||
+                            state.selection != lastPageAutoScrollSelection
+                    val imeTrackingStep = state.imeLiftPx != lastPageAutoScrollImeLiftPx ||
+                        (!textOrSelectionChanged && state.maxScroll != lastPageAutoScrollMaxScroll)
+                    if (
+                        !state.isFocused ||
+                        state.currentPage != pageIndex ||
+                        state.viewportHeightPx <= 0 ||
+                        (justGainedFocus && state.imeLiftPx == 0)
+                    ) {
                         lastPageAutoScrollImeLiftPx = state.imeLiftPx
+                        lastPageAutoScrollMaxScroll = state.maxScroll
+                        lastPageAutoScrollTextLength = state.textLength
+                        lastPageAutoScrollSelection = state.selection
                         return@collect
                     }
                     val layout = state.layout ?: return@collect
@@ -2920,6 +2977,9 @@ private fun HorizontalNotePagerContent(
                         return@collect
                     }
                     lastPageAutoScrollImeLiftPx = state.imeLiftPx
+                    lastPageAutoScrollMaxScroll = state.maxScroll
+                    lastPageAutoScrollTextLength = state.textLength
+                    lastPageAutoScrollSelection = state.selection
                     val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
                     val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
@@ -2947,7 +3007,7 @@ private fun HorizontalNotePagerContent(
                     }
 
                     if (targetScroll != null && targetScroll != pageScroll.value) {
-                        if (imeChanged) {
+                        if (imeTrackingStep) {
                             pageScroll.scrollTo(targetScroll)
                         } else {
                             pageScroll.animateScrollTo(
@@ -3046,6 +3106,7 @@ private fun HorizontalNotePagerContent(
                             },
                         ),
                 ) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides EditorNoOpBringIntoViewSpec) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3238,6 +3299,7 @@ private fun HorizontalNotePagerContent(
                                 }
                             },
                         )
+                    }
                     }
                 }
             }

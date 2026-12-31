@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,14 +16,21 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.zenonotes.ui.ZenoApp
+import com.example.zenonotes.ui.util.LocalSmoothImeController
+import com.example.zenonotes.ui.util.SmoothImeController
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private lateinit var smoothImeController: SmoothImeController
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        smoothImeController = SmoothImeController(this)
+        smoothImeController.attach()
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -57,26 +65,42 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ZenoApp(
-                appContainer = appContainer,
-                homeViewModel = homeViewModel,
-                allowRenderFallback = splashTimedOut,
-                onResolvedDarkTheme = { isDark ->
-                    enableEdgeToEdge(
-                        statusBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                        },
-                        navigationBarStyle = if (isDark) {
-                            SystemBarStyle.dark(Color.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                        },
-                    )
-                },
-            )
+            CompositionLocalProvider(LocalSmoothImeController provides smoothImeController) {
+                ZenoApp(
+                    appContainer = appContainer,
+                    homeViewModel = homeViewModel,
+                    allowRenderFallback = splashTimedOut,
+                    onResolvedDarkTheme = { isDark ->
+                        enableEdgeToEdge(
+                            statusBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                            },
+                            navigationBarStyle = if (isDark) {
+                                SystemBarStyle.dark(Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                            },
+                        )
+                    },
+                )
+            }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::smoothImeController.isInitialized) {
+            smoothImeController.refreshImeVisibility()
+        }
+    }
+
+    override fun onDestroy() {
+        if (::smoothImeController.isInitialized) {
+            smoothImeController.detach()
+        }
+        super.onDestroy()
     }
 
     companion object {
