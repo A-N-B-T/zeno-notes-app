@@ -214,29 +214,56 @@ object ChecklistOperations {
         items: List<ChecklistItem>,
         fromActiveIndex: Int,
         toActiveIndex: Int,
+    ): List<ChecklistItem> = reorderWithinSection(
+        items = items,
+        isCompletedSection = false,
+        fromIndex = fromActiveIndex,
+        toIndex = toActiveIndex,
+    )
+
+    /**
+     * Moves a completed (checked) item from [fromCompletedIndex] to [toCompletedIndex] within
+     * the completed section while keeping all active items in their relative slots and normalizing order.
+     */
+    fun reorderCompletedItem(
+        items: List<ChecklistItem>,
+        fromCompletedIndex: Int,
+        toCompletedIndex: Int,
+    ): List<ChecklistItem> = reorderWithinSection(
+        items = items,
+        isCompletedSection = true,
+        fromIndex = fromCompletedIndex,
+        toIndex = toCompletedIndex,
+    )
+
+    private fun reorderWithinSection(
+        items: List<ChecklistItem>,
+        isCompletedSection: Boolean,
+        fromIndex: Int,
+        toIndex: Int,
     ): List<ChecklistItem> {
         val sorted = normalizeOrder(items)
-        val activeSlots = mutableListOf<Int>()
-        val activeList = mutableListOf<ChecklistItem>()
+        val sectionSlots = mutableListOf<Int>()
+        val sectionList = mutableListOf<ChecklistItem>()
         sorted.forEachIndexed { idx, item ->
-            if (!item.isChecked) {
-                activeSlots.add(idx)
-                activeList.add(item)
+            if (item.isChecked == isCompletedSection) {
+                sectionSlots.add(idx)
+                sectionList.add(item)
             }
         }
         if (
-            fromActiveIndex !in activeList.indices ||
-            toActiveIndex !in activeList.indices ||
-            fromActiveIndex == toActiveIndex
+            fromIndex !in sectionList.indices ||
+            toIndex !in sectionList.indices ||
+            fromIndex == toIndex
         ) {
             return sorted
         }
-        val moved = activeList.removeAt(fromActiveIndex)
-        activeList.add(toActiveIndex, moved)
+        val moved = sectionList.removeAt(fromIndex)
+        sectionList.add(toIndex, moved)
 
         val result = sorted.toMutableList()
-        activeSlots.forEachIndexed { activePos, globalSlot ->
-            result[globalSlot] = activeList[activePos]
+        sectionSlots.forEachIndexed { sectionPos, globalSlot ->
+            result[globalSlot] = sectionList[sectionPos]
         }
         return result.mapIndexed { index, item -> item.copy(order = index) }
     }

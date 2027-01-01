@@ -11,7 +11,9 @@ import androidx.compose.ui.unit.sp
 import com.example.zenonotes.ui.editor.BottomLiftedRoundedRectShape
 import com.example.zenonotes.ui.editor.EDITOR_HANDLE_SCALE
 import com.example.zenonotes.ui.editor.HandleScaledDensity
+import com.example.zenonotes.ui.editor.resolveChecklistReorderMode
 import com.example.zenonotes.ui.editor.resolveEditorCardVisibleBottomPx
+import com.example.zenonotes.ui.editor.shouldShowChecklistReorderAction
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
@@ -782,6 +784,32 @@ class EditorFeaturesUnitTest {
         assertEquals(listOf(0, 1, 2, 3), reordered.map { it.order })
     }
 
+    @Test
+    fun checklistCompletedReorderPreservesActiveSlotsAndReorderModeGuardsAutoReset() {
+        // Conditional top-bar reorder icon visibility & auto-reset rules
+        assertFalse(shouldShowChecklistReorderAction(0))
+        assertTrue(shouldShowChecklistReorderAction(1))
+        assertTrue(shouldShowChecklistReorderAction(4))
+        assertFalse(resolveChecklistReorderMode(isReorderMode = false, checklistItemCount = 3))
+        assertTrue(resolveChecklistReorderMode(isReorderMode = true, checklistItemCount = 3))
+        assertFalse(resolveChecklistReorderMode(isReorderMode = true, checklistItemCount = 0))
+
+        // Reordering completed items preserves active items in their exact slots
+        val initial = listOf(
+            ChecklistItem(id = "a1", text = "Active 1", isChecked = false, order = 0),
+            ChecklistItem(id = "c1", text = "Done 1", isChecked = true, order = 1),
+            ChecklistItem(id = "a2", text = "Active 2", isChecked = false, order = 2),
+            ChecklistItem(id = "c2", text = "Done 2", isChecked = true, order = 3),
+            ChecklistItem(id = "c3", text = "Done 3", isChecked = true, order = 4),
+        )
+        val reordered = ChecklistOperations.reorderCompletedItem(initial, fromCompletedIndex = 2, toCompletedIndex = 0)
+        assertEquals(listOf("c3", "c1", "c2"), ChecklistOperations.completedItems(reordered).map { it.id })
+        assertEquals(listOf("a1", "a2"), ChecklistOperations.activeItems(reordered).map { it.id })
+        assertEquals(0, reordered.first { it.id == "a1" }.order)
+        assertEquals(2, reordered.first { it.id == "a2" }.order)
+        assertEquals(listOf(0, 1, 2, 3, 4), reordered.map { it.order })
+    }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun checklistViewModelRichTextReorderAndUndoRedoFocusBehaveLikeKeep() = runTest {
@@ -849,6 +877,20 @@ class EditorFeaturesUnitTest {
             vm.onUndo()
             assertFalse(vm.uiState.value.checklistItems.first { it.id == "i2" }.isChecked)
             assertNull(vm.uiState.value.externalChecklistFocusId)
+
+            // Reordering completed items collapses into a single Undo/Redo step and persists order
+            vm.onToggleChecklistItem("i1")
+            vm.onToggleChecklistItem("i2")
+            vm.onToggleChecklistItem("i3")
+            vm.onBeginChecklistReorder()
+            vm.onReorderCompletedChecklistItem(2, 1)
+            vm.onReorderCompletedChecklistItem(1, 0)
+            vm.onFinishChecklistReorder()
+            assertEquals(listOf("i3", "i1", "i2"), ChecklistOperations.completedItems(vm.uiState.value.checklistItems).map { it.id })
+            vm.onUndo()
+            assertEquals(listOf("i1", "i2", "i3"), ChecklistOperations.completedItems(vm.uiState.value.checklistItems).map { it.id })
+            vm.onRedo()
+            assertEquals(listOf("i3", "i1", "i2"), ChecklistOperations.completedItems(vm.uiState.value.checklistItems).map { it.id })
             advanceUntilIdle()
         } finally {
             Dispatchers.resetMain()

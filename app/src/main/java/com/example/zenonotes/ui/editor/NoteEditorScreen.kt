@@ -17,11 +17,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -71,12 +73,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -227,6 +231,14 @@ private val EditorNoOpBringIntoViewSpec = object : BringIntoViewSpec {
 
 internal fun shouldShowEditorPageIndicator(pageViewMode: EditorPageViewMode): Boolean =
     pageViewMode == EditorPageViewMode.HORIZONTAL
+
+internal fun shouldShowChecklistReorderAction(checklistItemCount: Int): Boolean =
+    checklistItemCount > 0
+
+internal fun resolveChecklistReorderMode(
+    isReorderMode: Boolean,
+    checklistItemCount: Int,
+): Boolean = isReorderMode && checklistItemCount > 0
 
 internal const val EDITOR_CARD_CORNER_RADIUS_DP = 24f
 
@@ -455,6 +467,10 @@ fun NoteEditorScreen(
     onChecklistItemSpansChange: (String, List<RichTextSpan>) -> Unit,
     onToggleChecklistItem: (String) -> Unit,
     onRemoveChecklistItem: (String) -> Unit,
+    onBeginChecklistReorder: () -> Unit = {},
+    onReorderActiveChecklistItem: (Int, Int) -> Unit = { _, _ -> },
+    onReorderCompletedChecklistItem: (Int, Int) -> Unit = { _, _ -> },
+    onFinishChecklistReorder: () -> Unit = {},
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onAddAttachment: (NoteAttachment) -> Unit,
@@ -582,6 +598,21 @@ fun NoteEditorScreen(
     var pendingBodyImeRewriteSegmentKey by remember(uiState.noteId) { mutableStateOf<String?>(null) }
     var bodyImeResyncNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
+    var isChecklistReorderMode by remember(uiState.noteId) { mutableStateOf(false) }
+    var isChecklistDragActive by remember(uiState.noteId) { mutableStateOf(false) }
+    val hasChecklistItems = shouldShowChecklistReorderAction(uiState.checklistItems.size)
+    val effectiveChecklistReorderMode = resolveChecklistReorderMode(
+        isReorderMode = isChecklistReorderMode,
+        checklistItemCount = uiState.checklistItems.size,
+    )
+
+    // Automatically reset Reorder Mode to OFF whenever the last checkbox is removed or converted
+    LaunchedEffect(hasChecklistItems) {
+        if (!hasChecklistItems) {
+            isChecklistReorderMode = false
+            isChecklistDragActive = false
+        }
+    }
 
     fun requestBodyFocus(
         segmentKey: String? = null,
@@ -1689,12 +1720,32 @@ fun NoteEditorScreen(
     }
 
     fun handleExitNote() {
+        isChecklistReorderMode = false
+        isChecklistDragActive = false
         closeAllToolbarPopovers()
         dismissKeyboardNow()
         onBack()
     }
 
-    // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> exit
+    fun handleToggleChecklistReorderMode() {
+        if (!hasChecklistItems) {
+            isChecklistReorderMode = false
+            isChecklistDragActive = false
+            return
+        }
+        val nextMode = !isChecklistReorderMode
+        isChecklistReorderMode = nextMode
+        if (nextMode) {
+            closeAllToolbarPopovers()
+            focusedChecklistItemId = null
+            pendingChecklistFocusId = null
+            dismissKeyboardNow()
+        } else {
+            isChecklistDragActive = false
+        }
+    }
+
+    // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> reorder mode -> exit
     BackHandler {
         when {
             showSketchPad -> showSketchPad = false
@@ -1709,6 +1760,10 @@ fun NoteEditorScreen(
                 findQuery = ""
                 focusManager.clearFocus()
             }
+            effectiveChecklistReorderMode -> {
+                isChecklistReorderMode = false
+                isChecklistDragActive = false
+            }
             else -> handleExitNote()
         }
     }
@@ -1717,6 +1772,8 @@ fun NoteEditorScreen(
         if (uiState.checklistItems.isNotEmpty()) {
             // True toggle OFF: remove checkboxes, hide + List item & Checked section,
             // convert non-empty items (with their rich-text spans) back into normal body text lines.
+            isChecklistReorderMode = false
+            isChecklistDragActive = false
             focusedChecklistItemId = null
             lastFormattedChecklistItemId = null
             pendingChecklistFocusId = null
@@ -1849,6 +1906,10 @@ fun NoteEditorScreen(
         }
         if (lastFormattedChecklistItemId == itemId) {
             lastFormattedChecklistItemId = nextChecklistFocusId
+        }
+        if (remainingCount == 0) {
+            isChecklistReorderMode = false
+            isChecklistDragActive = false
         }
         checklistSelections = checklistSelections - itemId
         onRemoveChecklistItem(itemId)
@@ -1992,54 +2053,132 @@ fun NoteEditorScreen(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    EditorCircleAction(
-                        onClick = onTogglePin,
-                        contentDescription = if (uiState.isPinned) "Unpin note" else "Pin note",
-                        containerColor = if (uiState.isPinned) {
-                            colorScheme.primary
-                        } else {
-                            colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = null,
-                            tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp),
-                        )
+                    // Conditional Reorder Mode toggle directly to the left of Pin (only shown when checklist items exist)
+                    key(uiState.noteId, uiState.isLoaded) {
+                        AnimatedVisibility(
+                            visible = hasChecklistItems,
+                            enter = expandHorizontally(
+                                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.End,
+                                clip = false,
+                            ) + fadeIn(
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                            ) + scaleIn(
+                                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
+                                initialScale = 0.84f,
+                            ),
+                            exit = shrinkHorizontally(
+                                animationSpec = tween(durationMillis = 210, easing = ZenoMotion.GlideExitEasing),
+                                shrinkTowards = Alignment.End,
+                                clip = false,
+                            ) + fadeOut(
+                                animationSpec = tween(durationMillis = 190, easing = ZenoMotion.GlideExitEasing),
+                            ) + scaleOut(
+                                animationSpec = tween(durationMillis = 210, easing = ZenoMotion.GlideExitEasing),
+                                targetScale = 0.84f,
+                            ),
+                        ) {
+                            val reorderContainerColor by animateColorAsState(
+                                targetValue = if (effectiveChecklistReorderMode) {
+                                    colorScheme.primary
+                                } else {
+                                    colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
+                                },
+                                animationSpec = tween(durationMillis = 180),
+                                label = "reorderToggleBg",
+                            )
+                            val reorderIconTint by animateColorAsState(
+                                targetValue = if (effectiveChecklistReorderMode) {
+                                    colorScheme.onPrimary
+                                } else {
+                                    colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = tween(durationMillis = 180),
+                                label = "reorderToggleTint",
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                EditorCircleAction(
+                                    onClick = ::handleToggleChecklistReorderMode,
+                                    contentDescription = if (effectiveChecklistReorderMode) {
+                                        "Done reordering checklist"
+                                    } else {
+                                        "Reorder checklist"
+                                    },
+                                    containerColor = reorderContainerColor,
+                                ) {
+                                    AnimatedContent(
+                                        targetState = effectiveChecklistReorderMode,
+                                        transitionSpec = {
+                                            (fadeIn(tween(170)) + scaleIn(tween(170), initialScale = 0.82f)) togetherWith
+                                                (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.82f))
+                                        },
+                                        label = "reorderToggleIcon",
+                                    ) { active ->
+                                        Icon(
+                                            imageVector = if (active) Icons.Rounded.Check else Icons.Rounded.SwapVert,
+                                            contentDescription = null,
+                                            tint = reorderIconTint,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                        }
                     }
 
-                    EditorCircleAction(
-                        onClick = {
-                            val nextExpanded = !showOverflowMenu
-                            if (nextExpanded) {
-                                // Clear focus immediately so Android's floating cursor teardrop PopupWindow
-                                // never renders on top of the overflow menu.
-                                focusManager.clearFocus(force = true)
-                                keyboardController?.hide()
-                            }
-                            showInsertMenu = false
-                            showFontSizeMenu = false
-                            showAlignmentMenu = false
-                            activeToolbarColorPicker = null
-                            showOverflowMenu = nextExpanded
-                        },
-                        contentDescription = "More note options",
-                        containerColor = if (showOverflowMenu) {
-                            colorScheme.secondaryContainer
-                        } else {
-                            colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                        },
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = null,
-                            tint = if (showOverflowMenu) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        EditorCircleAction(
+                            onClick = onTogglePin,
+                            contentDescription = if (uiState.isPinned) "Unpin note" else "Pin note",
+                            containerColor = if (uiState.isPinned) {
+                                colorScheme.primary
+                            } else {
+                                colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = null,
+                                tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+
+                        EditorCircleAction(
+                            onClick = {
+                                val nextExpanded = !showOverflowMenu
+                                if (nextExpanded) {
+                                    // Clear focus immediately so Android's floating cursor teardrop PopupWindow
+                                    // never renders on top of the overflow menu.
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                }
+                                showInsertMenu = false
+                                showFontSizeMenu = false
+                                showAlignmentMenu = false
+                                activeToolbarColorPicker = null
+                                showOverflowMenu = nextExpanded
+                            },
+                            contentDescription = "More note options",
+                            containerColor = if (showOverflowMenu) {
+                                colorScheme.secondaryContainer
+                            } else {
+                                colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                tint = if (showOverflowMenu) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -2226,6 +2365,8 @@ fun NoteEditorScreen(
                                     pendingChecklistSelectionOverride = pendingChecklistSelectionOverride,
                                     checklistFocusRequestNonce = checklistFocusRequestNonce,
                                     isCompletedExpanded = isCompletedExpanded,
+                                    isChecklistReorderMode = effectiveChecklistReorderMode,
+                                    isChecklistDragActive = isChecklistDragActive,
                                     onTitleChange = onTitleChange,
                                     onTitleNext = ::handleTitleNext,
                                     onOverflowIntoBody = ::handleOverflowIntoBody,
@@ -2278,6 +2419,16 @@ fun NoteEditorScreen(
                                     onRemoveChecklistItem = ::handleRemoveChecklistItem,
                                     onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
                                     onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
+                                    onBeginChecklistReorder = onBeginChecklistReorder,
+                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
+                                    onReorderCompletedChecklistItem = onReorderCompletedChecklistItem,
+                                    onFinishChecklistReorder = onFinishChecklistReorder,
+                                    onChecklistDragActiveChanged = { isChecklistDragActive = it },
+                                    onDismissKeyboardForChecklistDrag = {
+                                        focusedChecklistItemId = null
+                                        pendingChecklistFocusId = null
+                                        dismissKeyboardNow()
+                                    },
                                     onChecklistRowFocused = ::handleChecklistRowFocused,
                                     onChecklistRowBlurred = { id ->
                                         if (focusedChecklistItemId == id) focusedChecklistItemId = null
@@ -2330,6 +2481,8 @@ fun NoteEditorScreen(
                                     pendingChecklistSelectionOverride = pendingChecklistSelectionOverride,
                                     checklistFocusRequestNonce = checklistFocusRequestNonce,
                                     isCompletedExpanded = isCompletedExpanded,
+                                    isChecklistReorderMode = effectiveChecklistReorderMode,
+                                    isChecklistDragActive = isChecklistDragActive,
                                     onTitleChange = onTitleChange,
                                     onTitleNext = ::handleTitleNext,
                                     onOverflowIntoBody = ::handleOverflowIntoBody,
@@ -2390,6 +2543,16 @@ fun NoteEditorScreen(
                                     onRemoveChecklistItem = ::handleRemoveChecklistItem,
                                     onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
                                     onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
+                                    onBeginChecklistReorder = onBeginChecklistReorder,
+                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
+                                    onReorderCompletedChecklistItem = onReorderCompletedChecklistItem,
+                                    onFinishChecklistReorder = onFinishChecklistReorder,
+                                    onChecklistDragActiveChanged = { isChecklistDragActive = it },
+                                    onDismissKeyboardForChecklistDrag = {
+                                        focusedChecklistItemId = null
+                                        pendingChecklistFocusId = null
+                                        dismissKeyboardNow()
+                                    },
                                     onChecklistRowFocused = ::handleChecklistRowFocused,
                                     onChecklistRowBlurred = { id ->
                                         if (focusedChecklistItemId == id) focusedChecklistItemId = null
@@ -3290,6 +3453,8 @@ private fun VerticalNotePageContent(
     pendingChecklistSelectionOverride: Pair<String, TextRange>?,
     checklistFocusRequestNonce: Int,
     isCompletedExpanded: Boolean,
+    isChecklistReorderMode: Boolean,
+    isChecklistDragActive: Boolean,
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
@@ -3314,6 +3479,12 @@ private fun VerticalNotePageContent(
     onRemoveChecklistItem: (String) -> Unit,
     onBackspaceEmptyChecklistItem: (String) -> Unit,
     onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
+    onBeginChecklistReorder: () -> Unit,
+    onReorderActiveChecklistItem: (Int, Int) -> Unit,
+    onReorderCompletedChecklistItem: (Int, Int) -> Unit,
+    onFinishChecklistReorder: () -> Unit,
+    onChecklistDragActiveChanged: (Boolean) -> Unit,
+    onDismissKeyboardForChecklistDrag: () -> Unit,
     onChecklistRowFocused: (String, TextRange) -> Unit,
     onChecklistRowBlurred: (String) -> Unit,
     onPendingChecklistFocusConsumed: (String) -> Unit,
@@ -3650,7 +3821,7 @@ private fun VerticalNotePageContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
+                .verticalScroll(scrollState, enabled = !isChecklistDragActive)
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
             // Metadata row (auto-save runs silently without status text)
@@ -3825,6 +3996,7 @@ private fun VerticalNotePageContent(
                     isDark = isDark,
                     fontSizeSp = fontSizeSp,
                     typingStyle = typingStyle,
+                    isReorderMode = isChecklistReorderMode,
                     hideCursorHandles = hideCursorHandles,
                     focusedItemId = focusedChecklistItemId,
                     pendingFocusItemId = pendingChecklistFocusId,
@@ -3841,6 +4013,12 @@ private fun VerticalNotePageContent(
                     onRemoveItem = onRemoveChecklistItem,
                     onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
                     onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
+                    onBeginReorder = onBeginChecklistReorder,
+                    onReorderActiveItem = onReorderActiveChecklistItem,
+                    onReorderCompletedItem = onReorderCompletedChecklistItem,
+                    onFinishReorder = onFinishChecklistReorder,
+                    onDragActiveChanged = onChecklistDragActiveChanged,
+                    onDismissKeyboardForDrag = onDismissKeyboardForChecklistDrag,
                     onRowFocused = onChecklistRowFocused,
                     onRowBlurred = { id ->
                         if (focusedChecklistItemId == id) focusedChecklistBoundsInRoot = null
@@ -3920,6 +4098,8 @@ private fun HorizontalNotePagerContent(
     pendingChecklistSelectionOverride: Pair<String, TextRange>?,
     checklistFocusRequestNonce: Int,
     isCompletedExpanded: Boolean,
+    isChecklistReorderMode: Boolean,
+    isChecklistDragActive: Boolean,
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
@@ -3947,6 +4127,12 @@ private fun HorizontalNotePagerContent(
     onRemoveChecklistItem: (String) -> Unit,
     onBackspaceEmptyChecklistItem: (String) -> Unit,
     onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
+    onBeginChecklistReorder: () -> Unit,
+    onReorderActiveChecklistItem: (Int, Int) -> Unit,
+    onReorderCompletedChecklistItem: (Int, Int) -> Unit,
+    onFinishChecklistReorder: () -> Unit,
+    onChecklistDragActiveChanged: (Boolean) -> Unit,
+    onDismissKeyboardForChecklistDrag: () -> Unit,
     onChecklistRowFocused: (String, TextRange) -> Unit,
     onChecklistRowBlurred: (String) -> Unit,
     onPendingChecklistFocusConsumed: (String) -> Unit,
@@ -4195,6 +4381,7 @@ private fun HorizontalNotePagerContent(
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = 1,
+            userScrollEnabled = !isChecklistDragActive,
             modifier = Modifier.fillMaxSize(),
         ) { pageIndex ->
             val page: NotePage = pages.getOrElse(pageIndex) { pages.last() }
@@ -4497,7 +4684,7 @@ private fun HorizontalNotePagerContent(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(pageScroll)
+                            .verticalScroll(pageScroll, enabled = !isChecklistDragActive)
                             .padding(
                                 start = 22.dp,
                                 end = 22.dp,
@@ -4667,6 +4854,7 @@ private fun HorizontalNotePagerContent(
                                 isDark = isDark,
                                 fontSizeSp = fontSizeSp,
                                 typingStyle = typingStyle,
+                                isReorderMode = isChecklistReorderMode,
                                 hideCursorHandles = hideCursorHandles,
                                 focusedItemId = focusedChecklistItemId,
                                 pendingFocusItemId = pendingChecklistFocusId,
@@ -4683,6 +4871,12 @@ private fun HorizontalNotePagerContent(
                                 onRemoveItem = onRemoveChecklistItem,
                                 onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
                                 onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
+                                onBeginReorder = onBeginChecklistReorder,
+                                onReorderActiveItem = onReorderActiveChecklistItem,
+                                onReorderCompletedItem = onReorderCompletedChecklistItem,
+                                onFinishReorder = onFinishChecklistReorder,
+                                onDragActiveChanged = onChecklistDragActiveChanged,
+                                onDismissKeyboardForDrag = onDismissKeyboardForChecklistDrag,
                                 onRowFocused = onChecklistRowFocused,
                                 onRowBlurred = onChecklistRowBlurred,
                                 onPendingFocusConsumed = onPendingChecklistFocusConsumed,

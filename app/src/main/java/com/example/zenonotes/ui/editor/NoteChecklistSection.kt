@@ -3,18 +3,25 @@ package com.example.zenonotes.ui.editor
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,14 +49,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -57,19 +68,27 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,6 +101,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.RichTextSpan
@@ -89,10 +109,12 @@ import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.ui.theme.ZenoMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 private const val EMPTY_FIELD_SENTINEL = "\u200B"
 private const val SPLIT_ECHO_GUARD_MS = 240L
 private val CHECKLIST_ROW_SPACING = 2.dp
+private val DRAG_HANDLE_SLOT_WIDTH = 28.dp
 
 private class AnimatedChecklistEntry(
     val id: String,
@@ -104,6 +126,11 @@ private class AnimatedChecklistEntry(
     var exitCheckedVisual by mutableStateOf(initialItem.isChecked)
     val visibleState = MutableTransitionState(initialVisible)
 }
+
+private data class ChecklistRowMetrics(
+    val topPx: Float,
+    val heightPx: Float,
+)
 
 /**
  * Reconciles an animated display list of checklist entries against [targetItems], keeping
@@ -212,8 +239,9 @@ private fun reconcileAnimatedEntries(
 /**
  * Interactive checklist section for the Note Editor.
  * Keeps Zeno's exact original layout and visual styling (flush-left checkboxes, "+ List item",
- * and collapsible "Completed (N)" section) while animating adding, removing, checking, and
- * unchecking with smooth Google Keep–like motion, plus full character-range rich text formatting.
+ * and collapsible "Completed (N)" section) with 0dp drag handles by default; when [isReorderMode]
+ * is toggled ON via the top app bar, smoothly expands 6-dot drag handles on the left of each item
+ * for live drag-and-drop reordering.
  */
 @Composable
 fun NoteChecklistSection(
@@ -222,6 +250,7 @@ fun NoteChecklistSection(
     isDark: Boolean,
     fontSizeSp: Int,
     typingStyle: RichTextStyle,
+    isReorderMode: Boolean = false,
     hideCursorHandles: Boolean = false,
     focusedItemId: String?,
     pendingFocusItemId: String?,
@@ -245,6 +274,12 @@ fun NoteChecklistSection(
     onRemoveItem: (String) -> Unit,
     onBackspaceEmptyItem: (String) -> Unit,
     onBackspaceAtStartNonEmpty: (String) -> Unit,
+    onBeginReorder: () -> Unit = {},
+    onReorderActiveItem: (fromActiveIndex: Int, toActiveIndex: Int) -> Unit = { _, _ -> },
+    onReorderCompletedItem: (fromCompletedIndex: Int, toCompletedIndex: Int) -> Unit = { _, _ -> },
+    onFinishReorder: () -> Unit = {},
+    onDragActiveChanged: (Boolean) -> Unit = {},
+    onDismissKeyboardForDrag: () -> Unit = {},
     onRowFocused: (itemId: String, selection: TextRange) -> Unit,
     onRowBlurred: (String) -> Unit,
     onPendingFocusConsumed: (String) -> Unit,
@@ -361,76 +396,40 @@ fun NoteChecklistSection(
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
-        // Active unchecked items with smooth in-place enter/exit motion
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(CHECKLIST_ROW_SPACING),
-        ) {
-            activeEntries.forEach { entry ->
-                key(entry.id) {
-                    AnimatedVisibility(
-                        visibleState = entry.visibleState,
-                        enter = expandVertically(
-                            animationSpec = ZenoMotion.glideTween(220),
-                            expandFrom = Alignment.Top,
-                        ) + fadeIn(ZenoMotion.glideTween(180)),
-                        exit = shrinkVertically(
-                            animationSpec = ZenoMotion.glideExitTween(200),
-                            shrinkTowards = Alignment.Top,
-                        ) + fadeOut(ZenoMotion.glideExitTween(160)),
-                    ) {
-                        if (entry.isExiting) {
-                            ExitingChecklistRowSnapshot(
-                                item = entry.item,
-                                displayChecked = entry.exitCheckedVisual,
-                                isDark = isDark,
-                                fontSizeSp = fontSizeSp,
-                            )
-                        } else {
-                            InteractiveChecklistRow(
-                                item = entry.item,
-                                isDark = isDark,
-                                fontSizeSp = fontSizeSp,
-                                typingStyle = typingStyle,
-                                hideCursorHandles = hideCursorHandles,
-                                isFocused = focusedItemId == entry.id,
-                                shouldRequestFocus = pendingFocusItemId == entry.id,
-                                pendingSelectionOverride = pendingSelectionOverride
-                                    ?.takeIf { it.first == entry.id }
-                                    ?.second,
-                                focusRequestNonce = focusRequestNonce,
-                                externalChecklistVersion = externalChecklistVersion,
-                                onToggleChecked = { onToggleItem(entry.id) },
-                                onContentChange = { text, spans, selection ->
-                                    onItemContentChange(entry.id, text, spans, selection)
-                                },
-                                onSelectionChange = { selection ->
-                                    onSelectionChange(entry.id, selection)
-                                },
-                                onSplitAtCursor = { beforeText, beforeSpans, afterText, afterSpans ->
-                                    onSplitItem(
-                                        entry.id,
-                                        beforeText,
-                                        beforeSpans,
-                                        afterText,
-                                        afterSpans,
-                                        entry.id,
-                                    )
-                                },
-                                onDeleteClick = { onRemoveItem(entry.id) },
-                                onBackspaceEmpty = { onBackspaceEmptyItem(entry.id) },
-                                onBackspaceAtStartNonEmpty = { onBackspaceAtStartNonEmpty(entry.id) },
-                                onFocused = { selection -> onRowFocused(entry.id, selection) },
-                                onBlurred = { onRowBlurred(entry.id) },
-                                onFocusRequestHandled = { onPendingFocusConsumed(entry.id) },
-                                onSelectionOverrideHandled = { onPendingSelectionConsumed(entry.id) },
-                                onFocusedBoundsInRoot = onFocusedRowBoundsInRoot,
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        // Active unchecked items with smooth in-place enter/exit motion and toggleable drag reorder
+        ReorderableChecklistGroup(
+            groupKey = "${noteId}_active",
+            entries = activeEntries,
+            sectionItems = activeItems,
+            isReorderMode = isReorderMode,
+            isDark = isDark,
+            fontSizeSp = fontSizeSp,
+            typingStyle = typingStyle,
+            hideCursorHandles = hideCursorHandles,
+            focusedItemId = focusedItemId,
+            pendingFocusItemId = pendingFocusItemId,
+            pendingSelectionOverride = pendingSelectionOverride,
+            focusRequestNonce = focusRequestNonce,
+            externalChecklistVersion = externalChecklistVersion,
+            splitInsertAfterProvider = { entryId -> entryId },
+            onToggleItem = onToggleItem,
+            onItemContentChange = onItemContentChange,
+            onSelectionChange = onSelectionChange,
+            onSplitItem = onSplitItem,
+            onRemoveItem = onRemoveItem,
+            onBackspaceEmptyItem = onBackspaceEmptyItem,
+            onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmpty,
+            onBeginReorder = onBeginReorder,
+            onReorder = onReorderActiveItem,
+            onFinishReorder = onFinishReorder,
+            onDragActiveChanged = onDragActiveChanged,
+            onDismissKeyboardForDrag = onDismissKeyboardForDrag,
+            onRowFocused = onRowFocused,
+            onRowBlurred = onRowBlurred,
+            onPendingFocusConsumed = onPendingFocusConsumed,
+            onPendingSelectionConsumed = onPendingSelectionConsumed,
+            onFocusedRowBoundsInRoot = onFocusedRowBoundsInRoot,
+        )
 
         // Subtle "+ List item" quick-add action directly beneath active items
         Row(
@@ -442,6 +441,19 @@ fun NoteChecklistSection(
                 .semantics { contentDescription = "Add list item" },
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            AnimatedVisibility(
+                visible = isReorderMode,
+                enter = expandHorizontally(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    expandFrom = Alignment.Start,
+                ),
+                exit = shrinkHorizontally(
+                    animationSpec = tween(durationMillis = 200, easing = ZenoMotion.GlideExitEasing),
+                    shrinkTowards = Alignment.Start,
+                ),
+            ) {
+                Spacer(modifier = Modifier.width(DRAG_HANDLE_SLOT_WIDTH))
+            }
             Box(
                 modifier = Modifier.size(36.dp),
                 contentAlignment = Alignment.Center,
@@ -536,76 +548,384 @@ fun NoteChecklistSection(
                         shrinkTowards = Alignment.Top,
                     ) + fadeOut(ZenoMotion.glideExitTween(160)),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(CHECKLIST_ROW_SPACING),
-                    ) {
-                        completedEntries.forEach { entry ->
-                            key(entry.id) {
-                                AnimatedVisibility(
-                                    visibleState = entry.visibleState,
-                                    enter = expandVertically(
-                                        animationSpec = ZenoMotion.glideTween(220),
-                                        expandFrom = Alignment.Top,
-                                    ) + fadeIn(ZenoMotion.glideTween(180)),
-                                    exit = shrinkVertically(
-                                        animationSpec = ZenoMotion.glideExitTween(200),
-                                        shrinkTowards = Alignment.Top,
-                                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
-                                ) {
-                                    if (entry.isExiting) {
-                                        ExitingChecklistRowSnapshot(
-                                            item = entry.item,
-                                            displayChecked = entry.exitCheckedVisual,
-                                            isDark = isDark,
-                                            fontSizeSp = fontSizeSp,
+                    ReorderableChecklistGroup(
+                        groupKey = "${noteId}_completed",
+                        entries = completedEntries,
+                        sectionItems = completedItems,
+                        isReorderMode = isReorderMode,
+                        isDark = isDark,
+                        fontSizeSp = fontSizeSp,
+                        typingStyle = typingStyle,
+                        hideCursorHandles = hideCursorHandles,
+                        focusedItemId = focusedItemId,
+                        pendingFocusItemId = pendingFocusItemId,
+                        pendingSelectionOverride = pendingSelectionOverride,
+                        focusRequestNonce = focusRequestNonce,
+                        externalChecklistVersion = externalChecklistVersion,
+                        splitInsertAfterProvider = { activeItems.lastOrNull()?.id },
+                        onToggleItem = onToggleItem,
+                        onItemContentChange = onItemContentChange,
+                        onSelectionChange = onSelectionChange,
+                        onSplitItem = onSplitItem,
+                        onRemoveItem = onRemoveItem,
+                        onBackspaceEmptyItem = onBackspaceEmptyItem,
+                        onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmpty,
+                        onBeginReorder = onBeginReorder,
+                        onReorder = onReorderCompletedItem,
+                        onFinishReorder = onFinishReorder,
+                        onDragActiveChanged = onDragActiveChanged,
+                        onDismissKeyboardForDrag = onDismissKeyboardForDrag,
+                        onRowFocused = onRowFocused,
+                        onRowBlurred = onRowBlurred,
+                        onPendingFocusConsumed = onPendingFocusConsumed,
+                        onPendingSelectionConsumed = onPendingSelectionConsumed,
+                        onFocusedRowBoundsInRoot = onFocusedRowBoundsInRoot,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReorderableChecklistGroup(
+    groupKey: String,
+    entries: List<AnimatedChecklistEntry>,
+    sectionItems: List<ChecklistItem>,
+    isReorderMode: Boolean,
+    isDark: Boolean,
+    fontSizeSp: Int,
+    typingStyle: RichTextStyle,
+    hideCursorHandles: Boolean,
+    focusedItemId: String?,
+    pendingFocusItemId: String?,
+    pendingSelectionOverride: Pair<String, TextRange>?,
+    focusRequestNonce: Int,
+    externalChecklistVersion: Int,
+    splitInsertAfterProvider: (String) -> String?,
+    onToggleItem: (String) -> Unit,
+    onItemContentChange: (itemId: String, newText: String, newSpans: List<RichTextSpan>, newSelection: TextRange) -> Unit,
+    onSelectionChange: (itemId: String, selection: TextRange) -> Unit,
+    onSplitItem: (
+        itemId: String,
+        beforeText: String,
+        beforeSpans: List<RichTextSpan>,
+        afterText: String,
+        afterSpans: List<RichTextSpan>,
+        insertAfterItemId: String?,
+    ) -> Unit,
+    onRemoveItem: (String) -> Unit,
+    onBackspaceEmptyItem: (String) -> Unit,
+    onBackspaceAtStartNonEmpty: (String) -> Unit,
+    onBeginReorder: () -> Unit,
+    onReorder: (fromIndex: Int, toIndex: Int) -> Unit,
+    onFinishReorder: () -> Unit,
+    onDragActiveChanged: (Boolean) -> Unit,
+    onDismissKeyboardForDrag: () -> Unit,
+    onRowFocused: (itemId: String, selection: TextRange) -> Unit,
+    onRowBlurred: (String) -> Unit,
+    onPendingFocusConsumed: (String) -> Unit,
+    onPendingSelectionConsumed: (String) -> Unit,
+    onFocusedRowBoundsInRoot: ((Float, Float) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val rowMetrics = remember(groupKey) { mutableStateMapOf<String, ChecklistRowMetrics>() }
+    val siblingGlideOffsets = remember(groupKey) { mutableMapOf<String, Animatable<Float, AnimationVector1D>>() }
+    val liveDragOrder = remember(groupKey) { mutableListOf<String>() }
+    var draggingItemId by remember(groupKey) { mutableStateOf<String?>(null) }
+    var dragTranslationY by remember(groupKey) { mutableFloatStateOf(0f) }
+    var settlingItemId by remember(groupKey) { mutableStateOf<String?>(null) }
+    val settleOffsetAnim = remember(groupKey) { Animatable(0f) }
+
+    val latestSectionItems by rememberUpdatedState(sectionItems)
+    val latestIsReorderMode by rememberUpdatedState(isReorderMode)
+    val latestOnBeginReorder by rememberUpdatedState(onBeginReorder)
+    val latestOnReorder by rememberUpdatedState(onReorder)
+    val latestOnFinishReorder by rememberUpdatedState(onFinishReorder)
+    val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
+    val latestOnDismissKeyboardForDrag by rememberUpdatedState(onDismissKeyboardForDrag)
+    val rowSpacingPx = with(density) { CHECKLIST_ROW_SPACING.toPx() }
+
+    fun getOrCreateSiblingOffset(id: String): Animatable<Float, AnimationVector1D> =
+        siblingGlideOffsets.getOrPut(id) { Animatable(0f) }
+
+    // Cancel any active drag cleanly if reorder mode is turned off externally
+    LaunchedEffect(isReorderMode) {
+        if (!isReorderMode && draggingItemId != null) {
+            draggingItemId = null
+            dragTranslationY = 0f
+            settlingItemId = null
+            liveDragOrder.clear()
+            latestOnDragActiveChanged(false)
+            latestOnFinishReorder()
+        }
+    }
+
+    DisposableEffect(groupKey) {
+        onDispose {
+            if (draggingItemId != null) {
+                liveDragOrder.clear()
+                latestOnDragActiveChanged(false)
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(CHECKLIST_ROW_SPACING),
+    ) {
+        val canDragInGroup = isReorderMode && sectionItems.size > 1
+        entries.forEach { entry ->
+            key(entry.id) {
+                val isDragging = draggingItemId == entry.id
+                val isSettling = settlingItemId == entry.id
+                val siblingOffset = remember(entry.id) { getOrCreateSiblingOffset(entry.id) }
+                val dragScale by animateFloatAsState(
+                    targetValue = if (isDragging) 1.015f else 1f,
+                    animationSpec = if (isDragging) ZenoMotion.cardLiftSpring else ZenoMotion.dropSettleSpring,
+                    label = "checklistDragScale",
+                )
+                val dragElevation by animateDpAsState(
+                    targetValue = if (isDragging) 8.dp else 0.dp,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "checklistDragElevation",
+                )
+                val dragBgColor by animateColorAsState(
+                    targetValue = if (isDragging) {
+                        colorScheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.72f else 0.85f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(durationMillis = 140),
+                    label = "checklistDragBg",
+                )
+                val dragShadowColor = if (isDark) {
+                    Color.Black.copy(alpha = 0.48f)
+                } else {
+                    Color(0xFF23201D).copy(alpha = 0.16f)
+                }
+
+                val rowModifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(if (isDragging || isSettling) 10f else 0f)
+                    .onGloballyPositioned { coords ->
+                        if (!entry.isExiting) {
+                            rowMetrics[entry.id] = ChecklistRowMetrics(
+                                topPx = coords.positionInParent().y,
+                                heightPx = coords.size.height.toFloat(),
+                            )
+                        }
+                    }
+                    .graphicsLayer {
+                        translationY = when {
+                            isDragging -> dragTranslationY
+                            isSettling -> settleOffsetAnim.value
+                            else -> siblingOffset.value
+                        }
+                        scaleX = dragScale
+                        scaleY = dragScale
+                    }
+                    .then(
+                        if (dragElevation > 0.5.dp) {
+                            Modifier.shadow(
+                                elevation = dragElevation,
+                                shape = RoundedCornerShape(12.dp),
+                                clip = false,
+                                ambientColor = dragShadowColor,
+                                spotColor = dragShadowColor,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(dragBgColor)
+
+                val dragHandleModifier = if (canDragInGroup) {
+                    Modifier.pointerInput(entry.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                val snapshot = latestSectionItems
+                                if (!latestIsReorderMode || snapshot.size <= 1) return@detectDragGestures
+                                latestOnDismissKeyboardForDrag()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                liveDragOrder.clear()
+                                snapshot.forEach { liveDragOrder.add(it.id) }
+                                settlingItemId = null
+                                draggingItemId = entry.id
+                                dragTranslationY = 0f
+                                latestOnDragActiveChanged(true)
+                                latestOnBeginReorder()
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (draggingItemId != entry.id) return@detectDragGestures
+                                change.consume()
+                                val currentIndex = liveDragOrder.indexOf(entry.id)
+                                if (currentIndex < 0) return@detectDragGestures
+
+                                val myMetrics = rowMetrics[entry.id] ?: return@detectDragGestures
+                                val firstMetrics = rowMetrics[liveDragOrder.first()]
+                                val lastMetrics = rowMetrics[liveDragOrder.last()]
+                                val extraSlackPx = 28f
+                                val minTrans = if (firstMetrics != null) {
+                                    (firstMetrics.topPx - myMetrics.topPx) - extraSlackPx
+                                } else {
+                                    -1000f
+                                }
+                                val maxTrans = if (lastMetrics != null) {
+                                    ((lastMetrics.topPx + lastMetrics.heightPx) - (myMetrics.topPx + myMetrics.heightPx)) + extraSlackPx
+                                } else {
+                                    1000f
+                                }
+
+                                dragTranslationY = (dragTranslationY + dragAmount.y).coerceIn(minTrans, maxTrans)
+                                val dragCenterY = myMetrics.topPx + myMetrics.heightPx / 2f + dragTranslationY
+
+                                if (currentIndex > 0 && dragAmount.y < 0f) {
+                                    val prevId = liveDragOrder[currentIndex - 1]
+                                    val prevMetrics = rowMetrics[prevId]
+                                    if (prevMetrics != null && dragCenterY < prevMetrics.topPx + prevMetrics.heightPx * 0.55f) {
+                                        val stepPx = prevMetrics.heightPx + rowSpacingPx
+                                        dragTranslationY += stepPx
+                                        liveDragOrder[currentIndex] = prevId
+                                        liveDragOrder[currentIndex - 1] = entry.id
+                                        rowMetrics[entry.id] = myMetrics.copy(topPx = prevMetrics.topPx)
+                                        rowMetrics[prevId] = prevMetrics.copy(
+                                            topPx = prevMetrics.topPx + myMetrics.heightPx + rowSpacingPx,
                                         )
-                                    } else {
-                                        InteractiveChecklistRow(
-                                            item = entry.item,
-                                            isDark = isDark,
-                                            fontSizeSp = fontSizeSp,
-                                            typingStyle = typingStyle,
-                                            hideCursorHandles = hideCursorHandles,
-                                            isFocused = focusedItemId == entry.id,
-                                            shouldRequestFocus = pendingFocusItemId == entry.id,
-                                            pendingSelectionOverride = pendingSelectionOverride
-                                                ?.takeIf { it.first == entry.id }
-                                                ?.second,
-                                            focusRequestNonce = focusRequestNonce,
-                                            externalChecklistVersion = externalChecklistVersion,
-                                            onToggleChecked = { onToggleItem(entry.id) },
-                                            onContentChange = { text, spans, selection ->
-                                                onItemContentChange(entry.id, text, spans, selection)
-                                            },
-                                            onSelectionChange = { selection ->
-                                                onSelectionChange(entry.id, selection)
-                                            },
-                                            onSplitAtCursor = { beforeText, beforeSpans, afterText, afterSpans ->
-                                                onSplitItem(
-                                                    entry.id,
-                                                    beforeText,
-                                                    beforeSpans,
-                                                    afterText,
-                                                    afterSpans,
-                                                    activeItems.lastOrNull()?.id,
-                                                )
-                                            },
-                                            onDeleteClick = { onRemoveItem(entry.id) },
-                                            onBackspaceEmpty = { onBackspaceEmptyItem(entry.id) },
-                                            onBackspaceAtStartNonEmpty = { onBackspaceAtStartNonEmpty(entry.id) },
-                                            onFocused = { selection -> onRowFocused(entry.id, selection) },
-                                            onBlurred = { onRowBlurred(entry.id) },
-                                            onFocusRequestHandled = { onPendingFocusConsumed(entry.id) },
-                                            onSelectionOverrideHandled = { onPendingSelectionConsumed(entry.id) },
-                                            onFocusedBoundsInRoot = onFocusedRowBoundsInRoot,
+                                        latestOnReorder(currentIndex, currentIndex - 1)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val displacedAnim = getOrCreateSiblingOffset(prevId)
+                                        scope.launch {
+                                            displacedAnim.snapTo(-(myMetrics.heightPx + rowSpacingPx))
+                                            displacedAnim.animateTo(0f, ZenoMotion.glideTween(200))
+                                        }
+                                    }
+                                } else if (currentIndex < liveDragOrder.lastIndex && dragAmount.y > 0f) {
+                                    val nextId = liveDragOrder[currentIndex + 1]
+                                    val nextMetrics = rowMetrics[nextId]
+                                    if (nextMetrics != null && dragCenterY > nextMetrics.topPx + nextMetrics.heightPx * 0.45f) {
+                                        val stepPx = nextMetrics.heightPx + rowSpacingPx
+                                        dragTranslationY -= stepPx
+                                        liveDragOrder[currentIndex] = nextId
+                                        liveDragOrder[currentIndex + 1] = entry.id
+                                        rowMetrics[nextId] = nextMetrics.copy(topPx = myMetrics.topPx)
+                                        rowMetrics[entry.id] = myMetrics.copy(
+                                            topPx = myMetrics.topPx + nextMetrics.heightPx + rowSpacingPx,
                                         )
+                                        latestOnReorder(currentIndex, currentIndex + 1)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val displacedAnim = getOrCreateSiblingOffset(nextId)
+                                        scope.launch {
+                                            displacedAnim.snapTo(myMetrics.heightPx + rowSpacingPx)
+                                            displacedAnim.animateTo(0f, ZenoMotion.glideTween(200))
+                                        }
                                     }
                                 }
-                            }
-                        }
+                            },
+                            onDragEnd = {
+                                if (draggingItemId != entry.id) return@detectDragGestures
+                                val startOffset = dragTranslationY
+                                draggingItemId = null
+                                dragTranslationY = 0f
+                                liveDragOrder.clear()
+                                latestOnDragActiveChanged(false)
+                                latestOnFinishReorder()
+                                if (kotlin.math.abs(startOffset) > 0.5f) {
+                                    settlingItemId = entry.id
+                                    scope.launch {
+                                        settleOffsetAnim.snapTo(startOffset)
+                                        settleOffsetAnim.animateTo(0f, ZenoMotion.dropSettleSpring)
+                                        if (settlingItemId == entry.id) {
+                                            settlingItemId = null
+                                        }
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                if (draggingItemId != entry.id) return@detectDragGestures
+                                draggingItemId = null
+                                dragTranslationY = 0f
+                                settlingItemId = null
+                                liveDragOrder.clear()
+                                latestOnDragActiveChanged(false)
+                                latestOnFinishReorder()
+                            },
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+
+                AnimatedVisibility(
+                    visibleState = entry.visibleState,
+                    enter = expandVertically(
+                        animationSpec = ZenoMotion.glideTween(220),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(ZenoMotion.glideTween(180)),
+                    exit = shrinkVertically(
+                        animationSpec = ZenoMotion.glideExitTween(200),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
+                    modifier = rowModifier,
+                ) {
+                    if (entry.isExiting) {
+                        ExitingChecklistRowSnapshot(
+                            item = entry.item,
+                            displayChecked = entry.exitCheckedVisual,
+                            isReorderMode = isReorderMode,
+                            isDark = isDark,
+                            fontSizeSp = fontSizeSp,
+                        )
+                    } else {
+                        InteractiveChecklistRow(
+                            item = entry.item,
+                            isReorderMode = isReorderMode,
+                            isDragging = isDragging,
+                            dragHandleModifier = dragHandleModifier,
+                            isDark = isDark,
+                            fontSizeSp = fontSizeSp,
+                            typingStyle = typingStyle,
+                            hideCursorHandles = hideCursorHandles,
+                            isFocused = focusedItemId == entry.id,
+                            shouldRequestFocus = pendingFocusItemId == entry.id,
+                            pendingSelectionOverride = pendingSelectionOverride
+                                ?.takeIf { it.first == entry.id }
+                                ?.second,
+                            focusRequestNonce = focusRequestNonce,
+                            externalChecklistVersion = externalChecklistVersion,
+                            onToggleChecked = { onToggleItem(entry.id) },
+                            onContentChange = { text, spans, selection ->
+                                onItemContentChange(entry.id, text, spans, selection)
+                            },
+                            onSelectionChange = { selection ->
+                                onSelectionChange(entry.id, selection)
+                            },
+                            onSplitAtCursor = { beforeText, beforeSpans, afterText, afterSpans ->
+                                onSplitItem(
+                                    entry.id,
+                                    beforeText,
+                                    beforeSpans,
+                                    afterText,
+                                    afterSpans,
+                                    splitInsertAfterProvider(entry.id),
+                                )
+                            },
+                            onDeleteClick = { onRemoveItem(entry.id) },
+                            onBackspaceEmpty = { onBackspaceEmptyItem(entry.id) },
+                            onBackspaceAtStartNonEmpty = { onBackspaceAtStartNonEmpty(entry.id) },
+                            onFocused = { selection -> onRowFocused(entry.id, selection) },
+                            onBlurred = { onRowBlurred(entry.id) },
+                            onFocusRequestHandled = { onPendingFocusConsumed(entry.id) },
+                            onSelectionOverrideHandled = { onPendingSelectionConsumed(entry.id) },
+                            onFocusedBoundsInRoot = onFocusedRowBoundsInRoot,
+                        )
                     }
                 }
             }
@@ -621,6 +941,7 @@ fun NoteChecklistSection(
 private fun ExitingChecklistRowSnapshot(
     item: ChecklistItem,
     displayChecked: Boolean,
+    isReorderMode: Boolean,
     isDark: Boolean,
     fontSizeSp: Int,
 ) {
@@ -651,6 +972,32 @@ private fun ExitingChecklistRowSnapshot(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        AnimatedVisibility(
+            visible = isReorderMode,
+            enter = expandHorizontally(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Start,
+            ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
+            exit = shrinkHorizontally(
+                animationSpec = tween(durationMillis = 200, easing = ZenoMotion.GlideExitEasing),
+                shrinkTowards = Alignment.Start,
+            ) + fadeOut(tween(durationMillis = 160, easing = ZenoMotion.GlideExitEasing)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(DRAG_HANDLE_SLOT_WIDTH)
+                    .height(36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ChecklistDragHandleIcon,
+                    contentDescription = null,
+                    tint = colorScheme.outline.copy(alpha = if (isDark) 0.46f else 0.50f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
         ChecklistSquareCheckbox(
             checked = displayChecked,
             isDark = isDark,
@@ -690,6 +1037,9 @@ private fun ExitingChecklistRowSnapshot(
 @Composable
 private fun InteractiveChecklistRow(
     item: ChecklistItem,
+    isReorderMode: Boolean,
+    isDragging: Boolean,
+    dragHandleModifier: Modifier,
     isDark: Boolean,
     fontSizeSp: Int,
     typingStyle: RichTextStyle,
@@ -852,6 +1202,16 @@ private fun InteractiveChecklistRow(
         )
     }
 
+    val handleTint by animateColorAsState(
+        targetValue = if (isDragging) {
+            colorScheme.primary
+        } else {
+            colorScheme.outline.copy(alpha = if (isDark) 0.56f else 0.60f)
+        },
+        animationSpec = tween(durationMillis = 140),
+        label = "checklistDragHandleTint",
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -866,6 +1226,37 @@ private fun InteractiveChecklistRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Toggleable 6-dot drag handle (0dp / unmounted when Reorder Mode is OFF)
+        AnimatedVisibility(
+            visible = isReorderMode,
+            enter = expandHorizontally(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Start,
+            ) + fadeIn(tween(durationMillis = 200, easing = FastOutSlowInEasing)),
+            exit = shrinkHorizontally(
+                animationSpec = tween(durationMillis = 200, easing = ZenoMotion.GlideExitEasing),
+                shrinkTowards = Alignment.Start,
+            ) + fadeOut(tween(durationMillis = 160, easing = ZenoMotion.GlideExitEasing)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(DRAG_HANDLE_SLOT_WIDTH)
+                    .height(36.dp)
+                    .then(dragHandleModifier)
+                    .semantics {
+                        contentDescription = "Drag to reorder ${item.text.ifBlank { "list item" }}"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = ChecklistDragHandleIcon,
+                    contentDescription = null,
+                    tint = handleTint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
         // Real tappable rounded-square checkbox on the left
         ChecklistSquareCheckbox(
             checked = item.isChecked,
@@ -1076,7 +1467,7 @@ private fun InteractiveChecklistRow(
             contentAlignment = Alignment.Center,
         ) {
             androidx.compose.animation.AnimatedVisibility(
-                visible = isFocused || localFocused,
+                visible = (isFocused || localFocused) && !isDragging,
                 enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.82f),
                 exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.82f),
             ) {
@@ -1179,4 +1570,31 @@ private fun ChecklistSquareCheckbox(
             }
         }
     }
+}
+
+/**
+ * Clean 6-dot (2×3) drag handle icon shown only while Reorder Mode is toggled ON.
+ */
+private val ChecklistDragHandleIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ChecklistDragHandle",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val xs = floatArrayOf(8.5f, 15.5f)
+        val ys = floatArrayOf(5.5f, 12.0f, 18.5f)
+        val r = 1.65f
+        for (y in ys) {
+            for (x in xs) {
+                path(fill = SolidColor(Color.Black)) {
+                    moveTo(x - r, y)
+                    arcTo(r, r, 0f, true, true, x + r, y)
+                    arcTo(r, r, 0f, true, true, x - r, y)
+                    close()
+                }
+            }
+        }
+    }.build()
 }

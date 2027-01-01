@@ -914,14 +914,30 @@ class EditorViewModel(
     }
 
     fun onReorderActiveChecklistItem(fromActiveIndex: Int, toActiveIndex: Int) {
-        if (fromActiveIndex == toActiveIndex) return
+        applyChecklistSectionReorder(
+            fromIndex = fromActiveIndex,
+            toIndex = toActiveIndex,
+            reorder = ChecklistOperations::reorderActiveItem,
+        )
+    }
+
+    fun onReorderCompletedChecklistItem(fromCompletedIndex: Int, toCompletedIndex: Int) {
+        applyChecklistSectionReorder(
+            fromIndex = fromCompletedIndex,
+            toIndex = toCompletedIndex,
+            reorder = ChecklistOperations::reorderCompletedItem,
+        )
+    }
+
+    private fun applyChecklistSectionReorder(
+        fromIndex: Int,
+        toIndex: Int,
+        reorder: (List<ChecklistItem>, Int, Int) -> List<ChecklistItem>,
+    ) {
+        if (fromIndex == toIndex) return
         val now = clock()
         _uiState.update { current ->
-            val reordered = ChecklistOperations.reorderActiveItem(
-                items = current.checklistItems,
-                fromActiveIndex = fromActiveIndex,
-                toActiveIndex = toActiveIndex,
-            )
+            val reordered = reorder(current.checklistItems, fromIndex, toIndex)
             if (reordered == current.checklistItems) return@update current
             val pendingSnap = preDragChecklistSnapshot
             if (pendingSnap != null) {
