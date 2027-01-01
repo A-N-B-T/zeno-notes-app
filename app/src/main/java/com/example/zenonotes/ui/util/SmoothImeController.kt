@@ -20,6 +20,9 @@ import android.view.inputmethod.InputMethodManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlin.math.roundToInt
 
@@ -44,7 +47,9 @@ class SmoothImeController(
     private var activeHideAnimator: ValueAnimator? = null
     private var activeHideSignal: CancellationSignal? = null
     private var activeHideController: WindowInsetsAnimationController? = null
-    private var isCustomHideRunning: Boolean = false
+    private val pendingHideFinishedCallbacks = mutableListOf<() -> Unit>()
+    var isCustomHideRunning: Boolean by mutableStateOf(false)
+        private set
     private var isImeCurrentlyVisible: Boolean = false
 
     private var backCallbackRegistered: Boolean = false
@@ -210,6 +215,9 @@ class SmoothImeController(
         }
 
         if (isCustomHideRunning) {
+            if (onFinished != null) {
+                pendingHideFinishedCallbacks.add(onFinished)
+            }
             return
         }
 
@@ -221,6 +229,9 @@ class SmoothImeController(
         }
 
         isCustomHideRunning = true
+        if (onFinished != null) {
+            pendingHideFinishedCallbacks.add(onFinished)
+        }
         syncBackCallbackRegistration()
         val durationMs = learnedShowDurationMs
         val interpolator = learnedShowInterpolator
@@ -244,8 +255,9 @@ class SmoothImeController(
                         if (startBottom <= endBottom || !animController.isReady) {
                             if (animController.isReady) {
                                 animController.finish(false)
+                            } else {
+                                completeCustomHide(invokeCallbacks = true)
                             }
-                            completeCustomHide(onFinished)
                             return
                         }
 
@@ -289,7 +301,7 @@ class SmoothImeController(
 
                     override fun onFinished(animController: WindowInsetsAnimationController) {
                         Log.d(TAG, "Smooth IME hide finished (${durationMs}ms)")
-                        completeCustomHide(onFinished)
+                        completeCustomHide(invokeCallbacks = true)
                     }
 
                     override fun onCancelled(animController: WindowInsetsAnimationController?) {
@@ -297,7 +309,7 @@ class SmoothImeController(
                         activeHideAnimator?.cancel()
                         // Do NOT run onFinished (e.g. clearFocus) if cancelled because the user
                         // tapped back into an input field mid-dismiss.
-                        completeCustomHide(onFinished = null)
+                        completeCustomHide(invokeCallbacks = false)
                     }
                 },
             )
@@ -305,7 +317,7 @@ class SmoothImeController(
         }.getOrDefault(false)
 
         if (!started) {
-            completeCustomHide(null)
+            completeCustomHide(invokeCallbacks = false)
             fallbackHideApi30(targetView)
             onFinished?.invoke()
         }
@@ -317,6 +329,7 @@ class SmoothImeController(
     }
 
     private fun cancelActiveHide() {
+        pendingHideFinishedCallbacks.clear()
         activeHideAnimator?.cancel()
         activeHideAnimator = null
         activeHideSignal?.cancel()
@@ -325,7 +338,13 @@ class SmoothImeController(
         isCustomHideRunning = false
     }
 
-    private fun completeCustomHide(onFinished: (() -> Unit)?) {
+    private fun completeCustomHide(invokeCallbacks: Boolean) {
+        val callbacks = if (invokeCallbacks && pendingHideFinishedCallbacks.isNotEmpty()) {
+            pendingHideFinishedCallbacks.toList()
+        } else {
+            emptyList()
+        }
+        pendingHideFinishedCallbacks.clear()
         activeHideAnimator = null
         activeHideSignal = null
         activeHideController = null
@@ -337,7 +356,7 @@ class SmoothImeController(
             isImeCurrentlyVisible = false
         }
         syncBackCallbackRegistration()
-        onFinished?.invoke()
+        callbacks.forEach { it.invoke() }
     }
 
     companion object {

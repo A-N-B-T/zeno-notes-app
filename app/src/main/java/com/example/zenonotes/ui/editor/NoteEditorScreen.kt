@@ -483,6 +483,7 @@ fun NoteEditorScreen(
     onSaveImmediately: () -> Unit,
     onShowToast: (String) -> Unit = {},
     onBack: () -> Unit,
+    isEditorVisible: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
@@ -493,11 +494,21 @@ fun NoteEditorScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val smoothImeController = LocalSmoothImeController.current
     val scope = rememberCoroutineScope()
+    var isExitingEditor by remember { mutableStateOf(false) }
+    val latestIsExitingEditor by rememberUpdatedState(isExitingEditor)
+    val latestIsEditorVisible by rememberUpdatedState(isEditorVisible)
+    LaunchedEffect(isEditorVisible) {
+        if (isEditorVisible) {
+            isExitingEditor = false
+        }
+    }
 
-    fun dismissKeyboardNow() {
+    fun dismissKeyboardNow(clearFocusOnlyWhileExiting: Boolean = false) {
         if (smoothImeController != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             smoothImeController.hideImeSmoothly(anchorView = view) {
-                focusManager.clearFocus(force = true)
+                if (!clearFocusOnlyWhileExiting || latestIsExitingEditor) {
+                    focusManager.clearFocus(force = true)
+                }
             }
         } else {
             focusManager.clearFocus(force = true)
@@ -1700,6 +1711,8 @@ fun NoteEditorScreen(
         if (uiState.isLoaded && uiState.isNewNote && uiState.isBlankNote) {
             delay(160L)
             if (
+                latestIsEditorVisible &&
+                !latestIsExitingEditor &&
                 uiState.checklistItems.isEmpty() &&
                 bodyTextFieldValue.text.isEmpty() &&
                 !isBodyFocused &&
@@ -1715,15 +1728,18 @@ fun NoteEditorScreen(
     LaunchedEffect(isFindBarOpen) {
         if (isFindBarOpen) {
             delay(120L)
-            runCatching { findFocusRequester.requestFocus() }
+            if (latestIsEditorVisible && !latestIsExitingEditor) {
+                runCatching { findFocusRequester.requestFocus() }
+            }
         }
     }
 
     fun handleExitNote() {
+        isExitingEditor = true
         isChecklistReorderMode = false
         isChecklistDragActive = false
         closeAllToolbarPopovers()
-        dismissKeyboardNow()
+        dismissKeyboardNow(clearFocusOnlyWhileExiting = true)
         onBack()
     }
 
@@ -1746,7 +1762,7 @@ fun NoteEditorScreen(
     }
 
     // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> reorder mode -> exit
-    BackHandler {
+    BackHandler(enabled = isEditorVisible) {
         when {
             showSketchPad -> showSketchPad = false
             customColorModalTarget != null -> closeCustomColorModal()
@@ -2731,7 +2747,8 @@ fun NoteEditorScreen(
             },
             onSelectPageView = onPageViewSelect,
             onDelete = {
-                dismissKeyboardNow()
+                isExitingEditor = true
+                dismissKeyboardNow(clearFocusOnlyWhileExiting = true)
                 onDeleteNote()
             },
             modifier = Modifier.zIndex(30f),

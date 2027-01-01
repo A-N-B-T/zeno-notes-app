@@ -27,6 +27,7 @@ import com.example.zenonotes.data.repository.NoteRepository
 import com.example.zenonotes.ui.components.SettingsMenuSection
 import com.example.zenonotes.ui.components.toggleSettingsMenuSection
 import com.example.zenonotes.ui.editor.shouldShowEditorPageIndicator
+import com.example.zenonotes.ui.shouldHoldEditorMountedAfterVisualExit
 import com.example.zenonotes.ui.util.ActiveListKind
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
@@ -1031,6 +1032,57 @@ class EditorFeaturesUnitTest {
         val outdented = EditorListHelper.outdentLines(indented.text, indented.selection)
         assertEquals(multiLine, outdented?.text)
         assertEquals(TextRange(14), outdented?.selection)
+    }
+
+    @Test
+    fun exitingEditorStaysMountedOnlyWhileSmoothImeHideIsStillAnimating() {
+        // Visual exit finished while smooth IME hide is still animating -> hold composition alive
+        assertTrue(
+            shouldHoldEditorMountedAfterVisualExit(
+                isEditorVisible = false,
+                isVisualExitComplete = true,
+                isImeHideAnimating = true,
+                imeHideHoldTimedOut = false,
+            ),
+        )
+
+        // Smooth IME hide finished -> release editor immediately
+        assertFalse(
+            shouldHoldEditorMountedAfterVisualExit(
+                isEditorVisible = false,
+                isVisualExitComplete = true,
+                isImeHideAnimating = false,
+                imeHideHoldTimedOut = false,
+            ),
+        )
+
+        // Safety timeout elapsed -> never hold indefinitely
+        assertFalse(
+            shouldHoldEditorMountedAfterVisualExit(
+                isEditorVisible = false,
+                isVisualExitComplete = true,
+                isImeHideAnimating = true,
+                imeHideHoldTimedOut = true,
+            ),
+        )
+
+        // Editor reopened or still running its visual exit -> not in post-exit hold state
+        assertFalse(
+            shouldHoldEditorMountedAfterVisualExit(
+                isEditorVisible = true,
+                isVisualExitComplete = true,
+                isImeHideAnimating = true,
+                imeHideHoldTimedOut = false,
+            ),
+        )
+        assertFalse(
+            shouldHoldEditorMountedAfterVisualExit(
+                isEditorVisible = false,
+                isVisualExitComplete = false,
+                isImeHideAnimating = true,
+                imeHideHoldTimedOut = false,
+            ),
+        )
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

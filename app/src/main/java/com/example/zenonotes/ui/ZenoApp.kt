@@ -7,13 +7,10 @@ import android.net.Uri
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -35,6 +32,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -51,9 +49,11 @@ import com.example.zenonotes.ui.components.ZenoToastHostState
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.viewmodel.EditorViewModel
 import com.example.zenonotes.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -65,6 +65,20 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+/**
+ * Keeps the exiting editor composable mounted (at alpha 0 and shifted offscreen for touch
+ * pass-through) while [com.example.zenonotes.ui.util.SmoothImeController] is still finishing
+ * its `controlWindowInsetsAnimation` IME hide. Disposing a focused `BasicTextField` mid-hide
+ * makes Compose invoke `WindowInsetsController.hide(ime())`, which cancels the active user
+ * animation, snaps the keyboard leash back to 100% height, and plays a second hide animation.
+ */
+internal fun shouldHoldEditorMountedAfterVisualExit(
+    isEditorVisible: Boolean,
+    isVisualExitComplete: Boolean,
+    isImeHideAnimating: Boolean,
+    imeHideHoldTimedOut: Boolean,
+): Boolean = !isEditorVisible && isVisualExitComplete && isImeHideAnimating && !imeHideHoldTimedOut
 
 @Composable
 fun ZenoApp(
@@ -105,11 +119,18 @@ fun ZenoApp(
 
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val smoothImeController = LocalSmoothImeController.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val toastHostState = remember { ZenoToastHostState() }
 
     var isEditorVisible by rememberSaveable { mutableStateOf(false) }
+    val isImeHideAnimating = smoothImeController?.isCustomHideRunning == true
+    var isEditorMounted by rememberSaveable { mutableStateOf(isEditorVisible) }
+    var animateNextEditorMount by remember { mutableStateOf(!isEditorVisible) }
+    if (isEditorVisible && !isEditorMounted) {
+        isEditorMounted = true
+    }
     var activeUndoToastId by remember { mutableStateOf<Long?>(null) }
 
     fun showMessage(message: String) {
@@ -213,12 +234,16 @@ fun ZenoApp(
                     Modifier
                 },
                 onNoteClick = { noteId ->
-                    focusManager.clearFocus(force = true)
+                    if (!isImeHideAnimating) {
+                        focusManager.clearFocus(force = true)
+                    }
                     editorViewModel.openNote(noteId)
                     isEditorVisible = true
                 },
                 onCreateNote = {
-                    focusManager.clearFocus(force = true)
+                    if (!isImeHideAnimating) {
+                        focusManager.clearFocus(force = true)
+                    }
                     editorViewModel.openNote(null)
                     isEditorVisible = true
                 },
@@ -262,71 +287,166 @@ fun ZenoApp(
                 isEditorVisible = isEditorVisible,
             )
 
-            AnimatedVisibility(
-                visible = isEditorVisible,
-                enter = slideInVertically(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
-                    initialOffsetY = { (it * 0.06f).toInt() },
-                ) + scaleIn(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
-                    initialScale = 0.97f,
-                ) + fadeIn(ZenoMotion.glideTween(340)),
-                exit = slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(300),
-                    targetOffsetY = { (it * 0.04f).toInt() },
-                ) + scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(300),
-                    targetScale = 0.985f,
-                ) + fadeOut(ZenoMotion.glideExitTween(210)),
-            ) {
-                NoteEditorScreen(
-                    uiState = editorState,
-                    pageViewMode = homeState.preferences.pageViewMode,
-                    recentCustomColors = homeState.preferences.recentCustomColors,
-                    onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
-                    onTitleChange = editorViewModel::onTitleChange,
-                    onContentChange = editorViewModel::onContentChange,
-                    onApplyInlineAttachmentChange = editorViewModel::onApplyInlineAttachmentChange,
-                    isAttachmentReferencedInHistory = editorViewModel::isAttachmentReferencedInHistory,
-                    onSpansChange = editorViewModel::onSpansChange,
-                    onAddChecklistItem = editorViewModel::onAddChecklistItem,
-                    onSplitChecklistItem = editorViewModel::onSplitChecklistItem,
-                    onMergeChecklistItemWithPrevious = editorViewModel::onMergeChecklistItemWithPrevious,
-                    onEnableChecklistFromBody = editorViewModel::onEnableChecklistFromBody,
-                    onDisableChecklistToBody = editorViewModel::onDisableChecklistToBody,
-                    onChecklistItemContentChange = editorViewModel::onChecklistItemContentChange,
-                    onChecklistItemSpansChange = editorViewModel::onChecklistItemSpansChange,
-                    onToggleChecklistItem = editorViewModel::onToggleChecklistItem,
-                    onRemoveChecklistItem = editorViewModel::onRemoveChecklistItem,
-                    onBeginChecklistReorder = editorViewModel::onBeginChecklistReorder,
-                    onReorderActiveChecklistItem = editorViewModel::onReorderActiveChecklistItem,
-                    onReorderCompletedChecklistItem = editorViewModel::onReorderCompletedChecklistItem,
-                    onFinishChecklistReorder = editorViewModel::onFinishChecklistReorder,
-                    onUndo = editorViewModel::onUndo,
-                    onRedo = editorViewModel::onRedo,
-                    onAddAttachment = editorViewModel::onAddAttachment,
-                    onRemoveAttachment = editorViewModel::onRemoveAttachment,
-                    onColorChange = editorViewModel::onColorSelected,
-                    onBackgroundChange = editorViewModel::onBackgroundSelected,
-                    onPageViewSelect = homeViewModel::setPageViewMode,
-                    onTogglePin = editorViewModel::onTogglePin,
-                    onDeleteNote = {
-                        editorViewModel.deleteCurrentNote { deletedNote ->
-                            isEditorVisible = false
-                            if (deletedNote != null) {
-                                homeViewModel.recordExternalDeletion(deletedNote, "Moved to Trash")
-                            } else {
-                                showMessage("Moved to Trash")
-                            }
+            if (isEditorMounted) {
+                val editorTransitionState = remember {
+                    MutableTransitionState(
+                        when {
+                            animateNextEditorMount && isEditorVisible -> EnterExitState.PreEnter
+                            isEditorVisible -> EnterExitState.Visible
+                            else -> EnterExitState.PostExit
+                        },
+                    )
+                }
+                editorTransitionState.targetState =
+                    if (isEditorVisible) EnterExitState.Visible else EnterExitState.PostExit
+
+                val editorTransition = rememberTransition(editorTransitionState, label = "editorVisibility")
+                val editorAlpha by editorTransition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) {
+                            ZenoMotion.glideTween(340)
+                        } else {
+                            ZenoMotion.glideExitTween(210)
                         }
                     },
-                    onSaveImmediately = editorViewModel::saveImmediately,
-                    onShowToast = ::showMessage,
-                    onBack = {
-                        isEditorVisible = false
-                        editorViewModel.flushOnExit()
+                    label = "editorAlpha",
+                ) { state ->
+                    if (state == EnterExitState.Visible) 1f else 0f
+                }
+                val editorScale by editorTransition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) {
+                            ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER)
+                        } else {
+                            ZenoMotion.glideExitTween(300)
+                        }
                     },
+                    label = "editorScale",
+                ) { state ->
+                    when (state) {
+                        EnterExitState.PreEnter -> 0.97f
+                        EnterExitState.Visible -> 1f
+                        EnterExitState.PostExit -> 0.985f
+                    }
+                }
+                val editorOffsetYFraction by editorTransition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) {
+                            ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER)
+                        } else {
+                            ZenoMotion.glideExitTween(300)
+                        }
+                    },
+                    label = "editorOffsetYFraction",
+                ) { state ->
+                    when (state) {
+                        EnterExitState.PreEnter -> 0.06f
+                        EnterExitState.Visible -> 0f
+                        EnterExitState.PostExit -> 0.04f
+                    }
+                }
+
+                val isVisualExitComplete = !isEditorVisible &&
+                    editorTransitionState.currentState == EnterExitState.PostExit &&
+                    editorTransitionState.targetState == EnterExitState.PostExit
+                var imeHideHoldTimedOut by remember { mutableStateOf(false) }
+                LaunchedEffect(isEditorVisible) {
+                    if (isEditorVisible) {
+                        imeHideHoldTimedOut = false
+                    }
+                }
+                val holdForImeHide = shouldHoldEditorMountedAfterVisualExit(
+                    isEditorVisible = isEditorVisible,
+                    isVisualExitComplete = isVisualExitComplete,
+                    isImeHideAnimating = isImeHideAnimating,
+                    imeHideHoldTimedOut = imeHideHoldTimedOut,
                 )
+                LaunchedEffect(isVisualExitComplete, holdForImeHide) {
+                    if (isVisualExitComplete) {
+                        if (holdForImeHide) {
+                            // Safety cap far above MAX_SHOW_DURATION_MS so a dropped OS callback
+                            // can never leave the invisible editor mounted indefinitely.
+                            delay(1_200L)
+                            imeHideHoldTimedOut = true
+                        } else {
+                            animateNextEditorMount = true
+                            isEditorMounted = false
+                        }
+                    }
+                }
+
+                val isPassThroughExiting = !isEditorVisible && editorAlpha <= 0.001f
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (!isEditorVisible) {
+                                Modifier.semantics { hideFromAccessibility() }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .graphicsLayer {
+                            alpha = editorAlpha
+                            scaleX = editorScale
+                            scaleY = editorScale
+                            translationY = if (isPassThroughExiting) {
+                                size.height * 2f + 1_000f
+                            } else {
+                                size.height * editorOffsetYFraction
+                            }
+                        },
+                ) {
+                    NoteEditorScreen(
+                        uiState = editorState,
+                        pageViewMode = homeState.preferences.pageViewMode,
+                        recentCustomColors = homeState.preferences.recentCustomColors,
+                        onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
+                        onTitleChange = editorViewModel::onTitleChange,
+                        onContentChange = editorViewModel::onContentChange,
+                        onApplyInlineAttachmentChange = editorViewModel::onApplyInlineAttachmentChange,
+                        isAttachmentReferencedInHistory = editorViewModel::isAttachmentReferencedInHistory,
+                        onSpansChange = editorViewModel::onSpansChange,
+                        onAddChecklistItem = editorViewModel::onAddChecklistItem,
+                        onSplitChecklistItem = editorViewModel::onSplitChecklistItem,
+                        onMergeChecklistItemWithPrevious = editorViewModel::onMergeChecklistItemWithPrevious,
+                        onEnableChecklistFromBody = editorViewModel::onEnableChecklistFromBody,
+                        onDisableChecklistToBody = editorViewModel::onDisableChecklistToBody,
+                        onChecklistItemContentChange = editorViewModel::onChecklistItemContentChange,
+                        onChecklistItemSpansChange = editorViewModel::onChecklistItemSpansChange,
+                        onToggleChecklistItem = editorViewModel::onToggleChecklistItem,
+                        onRemoveChecklistItem = editorViewModel::onRemoveChecklistItem,
+                        onBeginChecklistReorder = editorViewModel::onBeginChecklistReorder,
+                        onReorderActiveChecklistItem = editorViewModel::onReorderActiveChecklistItem,
+                        onReorderCompletedChecklistItem = editorViewModel::onReorderCompletedChecklistItem,
+                        onFinishChecklistReorder = editorViewModel::onFinishChecklistReorder,
+                        onUndo = editorViewModel::onUndo,
+                        onRedo = editorViewModel::onRedo,
+                        onAddAttachment = editorViewModel::onAddAttachment,
+                        onRemoveAttachment = editorViewModel::onRemoveAttachment,
+                        onColorChange = editorViewModel::onColorSelected,
+                        onBackgroundChange = editorViewModel::onBackgroundSelected,
+                        onPageViewSelect = homeViewModel::setPageViewMode,
+                        onTogglePin = editorViewModel::onTogglePin,
+                        onDeleteNote = {
+                            editorViewModel.deleteCurrentNote { deletedNote ->
+                                isEditorVisible = false
+                                if (deletedNote != null) {
+                                    homeViewModel.recordExternalDeletion(deletedNote, "Moved to Trash")
+                                } else {
+                                    showMessage("Moved to Trash")
+                                }
+                            }
+                        },
+                        onSaveImmediately = editorViewModel::saveImmediately,
+                        onShowToast = ::showMessage,
+                        onBack = {
+                            isEditorVisible = false
+                            editorViewModel.flushOnExit()
+                        },
+                        isEditorVisible = isEditorVisible,
+                    )
+                }
             }
 
             val toastInsets = if (toastHostState.isVisible) {
