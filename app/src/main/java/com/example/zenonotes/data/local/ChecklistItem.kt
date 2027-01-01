@@ -100,7 +100,16 @@ object ChecklistOperations {
         return normalized to resolvedNew
     }
 
+    /**
+     * Empty/blank unchecked placeholder rows cannot be checked off into Completed,
+     * while any already-checked item can always be unchecked.
+     */
+    fun canToggleChecked(item: ChecklistItem): Boolean =
+        item.isChecked || item.text.isNotBlank()
+
     fun toggleChecked(items: List<ChecklistItem>, itemId: String): List<ChecklistItem> {
+        val target = items.firstOrNull { it.id == itemId } ?: return items
+        if (!canToggleChecked(target)) return items
         return items.map { item ->
             if (item.id == itemId) item.copy(isChecked = !item.isChecked) else item
         }

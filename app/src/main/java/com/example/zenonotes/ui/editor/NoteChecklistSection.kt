@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
@@ -18,6 +19,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +76,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -113,7 +117,9 @@ import kotlinx.coroutines.launch
 
 private const val EMPTY_FIELD_SENTINEL = "\u200B"
 private const val SPLIT_ECHO_GUARD_MS = 240L
-private val CHECKLIST_ROW_SPACING = 2.dp
+private const val CHECKLIST_ROW_MOTION_MS = 280
+private val CHECKLIST_ROW_MOTION_EASING = CubicBezierEasing(0.22f, 0.0f, 0.12f, 1.0f)
+private val CHECKLIST_ACCORDION_EASING = CubicBezierEasing(0.20f, 0.0f, 0.08f, 1.0f)
 private val DRAG_HANDLE_SLOT_WIDTH = 28.dp
 
 private class AnimatedChecklistEntry(
@@ -399,6 +405,7 @@ fun NoteChecklistSection(
         // Active unchecked items with smooth in-place enter/exit motion and toggleable drag reorder
         ReorderableChecklistGroup(
             groupKey = "${noteId}_active",
+            isCompletedSection = false,
             entries = activeEntries,
             sectionItems = activeItems,
             isReorderMode = isReorderMode,
@@ -477,16 +484,34 @@ fun NoteChecklistSection(
         }
 
         // Collapsible "Completed (N)" section (visible smoothly when >= 1 item checked)
+        val completedAccordionSlidePx = with(LocalDensity.current) { 12.dp.roundToPx() }
         AnimatedVisibility(
             visibleState = completedSectionVisibleState,
             enter = expandVertically(
-                animationSpec = ZenoMotion.glideTween(240),
+                animationSpec = tween(
+                    durationMillis = CHECKLIST_ROW_MOTION_MS,
+                    easing = CHECKLIST_ROW_MOTION_EASING,
+                ),
                 expandFrom = Alignment.Top,
-            ) + fadeIn(ZenoMotion.glideTween(180)),
+            ) + fadeIn(
+                animationSpec = tween(
+                    durationMillis = 210,
+                    delayMillis = 50,
+                    easing = FastOutSlowInEasing,
+                ),
+            ),
             exit = shrinkVertically(
-                animationSpec = ZenoMotion.glideExitTween(200),
+                animationSpec = tween(
+                    durationMillis = CHECKLIST_ROW_MOTION_MS,
+                    easing = CHECKLIST_ROW_MOTION_EASING,
+                ),
                 shrinkTowards = Alignment.Top,
-            ) + fadeOut(ZenoMotion.glideExitTween(160)),
+            ) + fadeOut(
+                animationSpec = tween(
+                    durationMillis = 120,
+                    easing = FastOutSlowInEasing,
+                ),
+            ),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Spacer(modifier = Modifier.height(6.dp))
@@ -498,7 +523,10 @@ fun NoteChecklistSection(
 
                 val chevronRotation by animateFloatAsState(
                     targetValue = if (isCompletedExpanded) 90f else 0f,
-                    animationSpec = ZenoMotion.glideTween(220),
+                    animationSpec = tween(
+                        durationMillis = 340,
+                        easing = CHECKLIST_ACCORDION_EASING,
+                    ),
                     label = "completedChevronRotation",
                 )
                 val displayCount = completedItems.size.takeIf { it > 0 } ?: lastNonZeroCompletedCount.coerceAtLeast(1)
@@ -540,16 +568,46 @@ fun NoteChecklistSection(
                 AnimatedVisibility(
                     visible = isCompletedExpanded,
                     enter = expandVertically(
-                        animationSpec = ZenoMotion.glideTween(260),
+                        animationSpec = tween(
+                            durationMillis = 360,
+                            easing = CHECKLIST_ACCORDION_EASING,
+                        ),
                         expandFrom = Alignment.Top,
-                    ) + fadeIn(ZenoMotion.glideTween(200)),
+                    ) + slideInVertically(
+                        animationSpec = tween(
+                            durationMillis = 360,
+                            easing = CHECKLIST_ACCORDION_EASING,
+                        ),
+                        initialOffsetY = { fullHeight -> -minOf(completedAccordionSlidePx, fullHeight / 3) },
+                    ) + fadeIn(
+                        animationSpec = tween(
+                            durationMillis = 300,
+                            delayMillis = 40,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ),
                     exit = shrinkVertically(
-                        animationSpec = ZenoMotion.glideExitTween(220),
+                        animationSpec = tween(
+                            durationMillis = 300,
+                            easing = CHECKLIST_ACCORDION_EASING,
+                        ),
                         shrinkTowards = Alignment.Top,
-                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
+                    ) + slideOutVertically(
+                        animationSpec = tween(
+                            durationMillis = 300,
+                            easing = CHECKLIST_ACCORDION_EASING,
+                        ),
+                        targetOffsetY = { fullHeight -> -minOf(completedAccordionSlidePx, fullHeight / 3) },
+                    ) + fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 200,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ),
                 ) {
                     ReorderableChecklistGroup(
                         groupKey = "${noteId}_completed",
+                        isCompletedSection = true,
                         entries = completedEntries,
                         sectionItems = completedItems,
                         isReorderMode = isReorderMode,
@@ -580,7 +638,9 @@ fun NoteChecklistSection(
                         onPendingFocusConsumed = onPendingFocusConsumed,
                         onPendingSelectionConsumed = onPendingSelectionConsumed,
                         onFocusedRowBoundsInRoot = onFocusedRowBoundsInRoot,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.ModulateAlpha },
                     )
                 }
             }
@@ -591,6 +651,7 @@ fun NoteChecklistSection(
 @Composable
 private fun ReorderableChecklistGroup(
     groupKey: String,
+    isCompletedSection: Boolean,
     entries: List<AnimatedChecklistEntry>,
     sectionItems: List<ChecklistItem>,
     isReorderMode: Boolean,
@@ -631,7 +692,6 @@ private fun ReorderableChecklistGroup(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -650,7 +710,7 @@ private fun ReorderableChecklistGroup(
     val latestOnFinishReorder by rememberUpdatedState(onFinishReorder)
     val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
     val latestOnDismissKeyboardForDrag by rememberUpdatedState(onDismissKeyboardForDrag)
-    val rowSpacingPx = with(density) { CHECKLIST_ROW_SPACING.toPx() }
+    val rowSpacingPx = 0f
 
     fun getOrCreateSiblingOffset(id: String): Animatable<Float, AnimationVector1D> =
         siblingGlideOffsets.getOrPut(id) { Animatable(0f) }
@@ -676,9 +736,10 @@ private fun ReorderableChecklistGroup(
         }
     }
 
+    // Spacing lives inside each row (padding vertical = 3.dp) rather than spacedBy so enter/exit
+    // AnimatedVisibility expands and collapses the full row pitch with zero gap snap.
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(CHECKLIST_ROW_SPACING),
     ) {
         val canDragInGroup = isReorderMode && sectionItems.size > 1
         entries.forEach { entry ->
@@ -866,19 +927,37 @@ private fun ReorderableChecklistGroup(
                 AnimatedVisibility(
                     visibleState = entry.visibleState,
                     enter = expandVertically(
-                        animationSpec = ZenoMotion.glideTween(220),
-                        expandFrom = Alignment.Top,
-                    ) + fadeIn(ZenoMotion.glideTween(180)),
+                        animationSpec = tween(
+                            durationMillis = CHECKLIST_ROW_MOTION_MS,
+                            easing = CHECKLIST_ROW_MOTION_EASING,
+                        ),
+                        expandFrom = Alignment.CenterVertically,
+                    ) + fadeIn(
+                        animationSpec = tween(
+                            durationMillis = 190,
+                            delayMillis = 70,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ),
                     exit = shrinkVertically(
-                        animationSpec = ZenoMotion.glideExitTween(200),
-                        shrinkTowards = Alignment.Top,
-                    ) + fadeOut(ZenoMotion.glideExitTween(160)),
+                        animationSpec = tween(
+                            durationMillis = CHECKLIST_ROW_MOTION_MS,
+                            easing = CHECKLIST_ROW_MOTION_EASING,
+                        ),
+                        shrinkTowards = Alignment.CenterVertically,
+                    ) + fadeOut(
+                        animationSpec = tween(
+                            durationMillis = 110,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ),
                     modifier = rowModifier,
                 ) {
                     if (entry.isExiting) {
                         ExitingChecklistRowSnapshot(
                             item = entry.item,
                             displayChecked = entry.exitCheckedVisual,
+                            exitingFromCompleted = isCompletedSection,
                             isReorderMode = isReorderMode,
                             isDark = isDark,
                             fontSizeSp = fontSizeSp,
@@ -941,12 +1020,16 @@ private fun ReorderableChecklistGroup(
 private fun ExitingChecklistRowSnapshot(
     item: ChecklistItem,
     displayChecked: Boolean,
+    exitingFromCompleted: Boolean,
     isReorderMode: Boolean,
     isDark: Boolean,
     fontSizeSp: Int,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val textColor = if (displayChecked) {
+    // Keep rows exiting from Completed softly muted while fading out so unchecking never
+    // flashes bright white before disappearing (prevents double-vision while Active expands).
+    val useMutedVisual = displayChecked || exitingFromCompleted
+    val textColor = if (useMutedVisual) {
         colorScheme.onSurfaceVariant.copy(alpha = if (isDark) 0.58f else 0.66f)
     } else {
         colorScheme.onSurface
@@ -957,19 +1040,19 @@ private fun ExitingChecklistRowSnapshot(
         color = textColor,
         textDecoration = if (displayChecked) TextDecoration.LineThrough else TextDecoration.None,
     )
-    val styledText = remember(item.text, item.spans, isDark, displayChecked) {
+    val styledText = remember(item.text, item.spans, isDark, useMutedVisual) {
         RichTextSpanEngine.toAnnotatedString(
             text = item.text,
             spans = item.spans,
             isDark = isDark,
-            isChecked = displayChecked,
+            isChecked = useMutedVisual,
         )
     }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AnimatedVisibility(
@@ -1223,7 +1306,7 @@ private fun InteractiveChecklistRow(
                     onFocusedBoundsInRoot?.invoke(bounds.first, bounds.second)
                 }
             }
-            .padding(vertical = 2.dp),
+            .padding(vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Toggleable 6-dot drag handle (0dp / unmounted when Reorder Mode is OFF)
@@ -1258,12 +1341,21 @@ private fun InteractiveChecklistRow(
         }
 
         // Real tappable rounded-square checkbox on the left
+        // Blank unchecked placeholder rows focus for typing instead of moving empty items to Completed
+        val canToggle = ChecklistOperations.canToggleChecked(item)
         ChecklistSquareCheckbox(
             checked = item.isChecked,
             isDark = isDark,
             itemLabel = item.text.ifBlank { "empty item" },
             enabled = true,
-            onClick = onToggleChecked,
+            onClick = {
+                if (canToggle) {
+                    onToggleChecked()
+                } else if (!isReorderMode) {
+                    runCatching { focusRequester.requestFocus() }
+                    keyboardController?.show()
+                }
+            },
         )
 
         Spacer(modifier = Modifier.width(6.dp))

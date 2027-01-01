@@ -813,6 +813,58 @@ class EditorFeaturesUnitTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun blankUncheckedChecklistItemsCannotBeCheckedIntoCompleted() = runTest {
+        val emptyActive = ChecklistItem(id = "e1", text = "", isChecked = false, order = 0)
+        val whitespaceActive = ChecklistItem(id = "e2", text = "   ", isChecked = false, order = 1)
+        val filledActive = ChecklistItem(id = "f1", text = "Pack passport", isChecked = false, order = 2)
+        val legacyBlankCompleted = ChecklistItem(id = "e3", text = "", isChecked = true, order = 3)
+        val items = listOf(emptyActive, whitespaceActive, filledActive, legacyBlankCompleted)
+
+        assertFalse(ChecklistOperations.canToggleChecked(emptyActive))
+        assertFalse(ChecklistOperations.canToggleChecked(whitespaceActive))
+        assertTrue(ChecklistOperations.canToggleChecked(filledActive))
+        // Legacy already-checked blank rows can still be unchecked to clean them up
+        assertTrue(ChecklistOperations.canToggleChecked(legacyBlankCompleted))
+
+        assertEquals(items, ChecklistOperations.toggleChecked(items, "e1"))
+        assertEquals(items, ChecklistOperations.toggleChecked(items, "e2"))
+        assertTrue(ChecklistOperations.toggleChecked(items, "f1").first { it.id == "f1" }.isChecked)
+        assertFalse(ChecklistOperations.toggleChecked(items, "e3").first { it.id == "e3" }.isChecked)
+
+        // ViewModel also ignores toggling blank unchecked items without polluting Undo history
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val now = 1_700_000_000_000L
+            val dao = FakeNoteDao(
+                NoteEntity(
+                    id = "n-blank-chk",
+                    title = "Errands",
+                    content = "",
+                    checklistJson = ChecklistCodec.encode(listOf(emptyActive, filledActive)),
+                    updatedAt = now,
+                    createdAt = now,
+                ),
+            )
+            val vm = EditorViewModel(NoteRepository(dao), clock = { now })
+            vm.openNote("n-blank-chk")
+            advanceUntilIdle()
+
+            vm.onToggleChecklistItem("e1")
+            assertFalse(vm.uiState.value.checklistItems.first { it.id == "e1" }.isChecked)
+            assertFalse(vm.uiState.value.canUndo)
+
+            vm.onToggleChecklistItem("f1")
+            assertTrue(vm.uiState.value.checklistItems.first { it.id == "f1" }.isChecked)
+            assertTrue(vm.uiState.value.canUndo)
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun checklistViewModelRichTextReorderAndUndoRedoFocusBehaveLikeKeep() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)

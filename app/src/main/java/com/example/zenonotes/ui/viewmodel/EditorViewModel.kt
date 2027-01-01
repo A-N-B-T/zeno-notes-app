@@ -972,9 +972,12 @@ class EditorViewModel(
     }
 
     fun onToggleChecklistItem(itemId: String) {
+        val target = _uiState.value.checklistItems.firstOrNull { it.id == itemId } ?: return
+        if (!ChecklistOperations.canToggleChecked(target)) return
         val now = System.currentTimeMillis()
         _uiState.update { current ->
-            if (current.checklistItems.none { it.id == itemId }) return@update current
+            val currentTarget = current.checklistItems.firstOrNull { it.id == itemId } ?: return@update current
+            if (!ChecklistOperations.canToggleChecked(currentTarget)) return@update current
             pushUndoSnapshot(current)
             val nextItems = ChecklistOperations.toggleChecked(current.checklistItems, itemId)
             current.copy(
