@@ -1682,7 +1682,40 @@ fun CompactFontBackgroundPopover(
 }
 
 /**
- * Renders inline image, sketch, and audio attachment blocks inside the Note Editor.
+ * Renders a single inline image, sketch, or audio attachment block inside the Note Editor.
+ * Consumes taps on the card body itself so interacting with an image or audio card never
+ * accidentally jumps focus away to the empty canvas handler, while tapping below the card
+ * moves the cursor directly to the text block underneath.
+ */
+@Composable
+fun InlineAttachmentCard(
+    attachment: NoteAttachment,
+    isDark: Boolean,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (attachment.type) {
+        AttachmentType.IMAGE, AttachmentType.SKETCH -> {
+            InlineVisualAttachmentBlock(
+                attachment = attachment,
+                isDark = isDark,
+                onRemove = onRemove,
+                modifier = modifier,
+            )
+        }
+        AttachmentType.AUDIO -> {
+            InlineAudioAttachmentBlock(
+                attachment = attachment,
+                isDark = isDark,
+                onRemove = onRemove,
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+/**
+ * Renders a stacked list of attachment blocks (used for checklist-only notes without body text).
  */
 @Composable
 fun NoteAttachmentsSection(
@@ -1698,22 +1731,11 @@ fun NoteAttachmentsSection(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         attachments.forEach { attachment ->
-            when (attachment.type) {
-                AttachmentType.IMAGE, AttachmentType.SKETCH -> {
-                    InlineVisualAttachmentBlock(
-                        attachment = attachment,
-                        isDark = isDark,
-                        onRemove = { onRemoveAttachment(attachment) },
-                    )
-                }
-                AttachmentType.AUDIO -> {
-                    InlineAudioAttachmentBlock(
-                        attachment = attachment,
-                        isDark = isDark,
-                        onRemove = { onRemoveAttachment(attachment) },
-                    )
-                }
-            }
+            InlineAttachmentCard(
+                attachment = attachment,
+                isDark = isDark,
+                onRemove = { onRemoveAttachment(attachment) },
+            )
         }
     }
 }
@@ -1723,6 +1745,7 @@ private fun InlineVisualAttachmentBlock(
     attachment: NoteAttachment,
     isDark: Boolean,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
@@ -1747,7 +1770,7 @@ private fun InlineVisualAttachmentBlock(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(shape)
             .background(containerBg)
@@ -1755,6 +1778,11 @@ private fun InlineVisualAttachmentBlock(
                 width = 0.75.dp,
                 color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f),
                 shape = shape,
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
             ),
     ) {
         AsyncImage(
@@ -1818,6 +1846,7 @@ private fun InlineAudioAttachmentBlock(
     attachment: NoteAttachment,
     isDark: Boolean,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val cardBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLow
@@ -1892,7 +1921,13 @@ private fun InlineAudioAttachmentBlock(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
         shape = shape,
         color = cardBg,
         border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)),

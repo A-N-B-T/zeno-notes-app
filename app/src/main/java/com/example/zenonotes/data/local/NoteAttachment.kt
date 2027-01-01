@@ -22,6 +22,21 @@ data class NoteAttachment(
     val width: Int = 0,
     val height: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    /**
+     * Character offset inside `NoteEntity.content` where this attachment is anchored inline.
+     * `-1` denotes a legacy attachment saved before inline positioning (resolves to end of content).
+     */
+    val anchorOffset: Int = -1,
+    /**
+     * Deterministic ordering among attachments that share the exact same [anchorOffset].
+     */
+    val anchorOrder: Int = 0,
+    /**
+     * In Horizontal paged mode, disambiguates an attachment anchored right at the boundary
+     * between page `i` and page `i + 1`: `true` keeps it at the bottom of page `i`, while
+     * `false` places it at the top of page `i + 1`.
+     */
+    val preferPreviousPage: Boolean = false,
 )
 
 object NoteAttachmentCodec {

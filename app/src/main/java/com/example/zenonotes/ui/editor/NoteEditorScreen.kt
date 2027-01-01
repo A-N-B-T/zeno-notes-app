@@ -86,10 +86,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -143,6 +146,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
@@ -178,6 +182,9 @@ import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.ImeRewriteReconciliation
+import com.example.zenonotes.ui.util.InlineDocumentBlock
+import com.example.zenonotes.ui.util.InlineDocumentEngine
+import com.example.zenonotes.ui.util.InlineTextSegment
 import com.example.zenonotes.ui.util.ListEditResult
 import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.MeasuredVisualLine
@@ -344,8 +351,10 @@ internal fun CompactCursorHandleScope(
 
 private data class VerticalCaretScrollState(
     val isFocused: Boolean,
+    val activeSegmentKey: String,
     val selection: TextRange,
     val textLength: Int,
+    val segmentTopPx: Float,
     val layout: TextLayoutResult?,
     val imeLiftPx: Int,
     val viewportHeightPx: Int,
@@ -363,44 +372,58 @@ private data class ChecklistScrollState(
 private data class HorizontalCaretScrollState(
     val isFocused: Boolean,
     val currentPage: Int,
+    val activeSegmentKey: String,
     val selection: TextRange,
     val textLength: Int,
+    val segmentTopPx: Float,
     val layout: TextLayoutResult?,
     val imeLiftPx: Int,
     val viewportHeightPx: Int,
     val maxScroll: Int,
 )
 
-private data class HorizontalPageEditOutcome(
-    val pageValue: TextFieldValue,
+private data class PendingAttachmentInsertTarget(
+    val segmentKey: String,
+    val localCursorOffset: Int,
+    val horizontalPageIndex: Int?,
+    val preferPreviousPage: Boolean,
+)
+
+private data class SegmentEditOutcome(
+    val fieldValue: TextFieldValue,
+    val rawStart: Int,
+    val rawEnd: Int,
     val fullText: String,
     val globalSelection: TextRange,
     val textChanged: Boolean,
 )
 
-private class LivePageSliceState(
-    var startIndex: Int,
-    var endIndex: Int,
-    var syncedFullText: String,
+private class LiveSegmentSliceState(
+    var rawStart: Int,
+    var rawEnd: Int,
+    var displayText: String,
+    var hasTrailingSeparator: Boolean,
 )
 
-private fun mapGlobalSelectionToPage(
+private fun mapGlobalSelectionToSegment(
     globalSelection: TextRange,
-    page: NotePage,
+    segment: InlineTextSegment,
 ): TextRange {
-    val len = page.text.length
+    val len = segment.displayText.length
+    val segStart = segment.rawStart
+    val segEnd = segStart + len
     val gStart = minOf(globalSelection.start, globalSelection.end)
     val gEnd = maxOf(globalSelection.start, globalSelection.end)
     return when {
-        gStart >= page.startIndex && gEnd <= page.endIndex -> TextRange(
-            (globalSelection.start - page.startIndex).coerceIn(0, len),
-            (globalSelection.end - page.startIndex).coerceIn(0, len),
+        gStart >= segStart && gEnd <= segEnd -> TextRange(
+            (globalSelection.start - segStart).coerceIn(0, len),
+            (globalSelection.end - segStart).coerceIn(0, len),
         )
-        gEnd <= page.startIndex -> TextRange(0)
-        gStart >= page.endIndex -> TextRange(len)
+        gEnd <= segStart -> TextRange(0)
+        gStart >= segEnd -> TextRange(len)
         else -> TextRange(
-            (globalSelection.start - page.startIndex).coerceIn(0, len),
-            (globalSelection.end - page.startIndex).coerceIn(0, len),
+            (globalSelection.start - segStart).coerceIn(0, len),
+            (globalSelection.end - segStart).coerceIn(0, len),
         )
     }
 }
@@ -412,7 +435,9 @@ fun NoteEditorScreen(
     recentCustomColors: List<Long> = emptyList(),
     onAddRecentCustomColor: (Long) -> Unit = {},
     onTitleChange: (String) -> Unit,
-    onContentChange: (String, List<RichTextSpan>?, TextRange) -> Unit,
+    onContentChange: (String, List<RichTextSpan>?, TextRange, List<NoteAttachment>?) -> Unit,
+    onApplyInlineAttachmentChange: (String, List<RichTextSpan>, List<NoteAttachment>, TextRange, String?) -> Unit,
+    isAttachmentReferencedInHistory: (String) -> Boolean = { false },
     onSpansChange: (List<RichTextSpan>) -> Unit,
     onAddChecklistItem: (text: String, afterItemId: String?, spans: List<RichTextSpan>) -> String,
     onSplitChecklistItem: (
@@ -500,8 +525,41 @@ fun NoteEditorScreen(
     var localSpans by remember(uiState.noteId) {
         mutableStateOf(uiState.spans)
     }
+    var localAttachments by remember(uiState.noteId) {
+        mutableStateOf(uiState.attachments)
+    }
     var globalBodySelection by remember(uiState.noteId) {
         mutableStateOf(TextRange(uiState.content.length))
+    }
+    var activeSegmentKey by remember(uiState.noteId) {
+        mutableStateOf(InlineDocumentEngine.START_SEGMENT_KEY)
+    }
+    var lastFocusedHorizontalPageIndex by remember(uiState.noteId) {
+        mutableStateOf<Int?>(null)
+    }
+    var currentHorizontalPageIndex by remember(uiState.noteId) {
+        mutableIntStateOf(0)
+    }
+    var currentHorizontalPages by remember(uiState.noteId) {
+        mutableStateOf<List<NotePage>>(emptyList())
+    }
+    var pendingAttachmentInsertTarget by remember(uiState.noteId) {
+        mutableStateOf<PendingAttachmentInsertTarget?>(null)
+    }
+    var pendingSegmentFocusKey by remember(uiState.noteId) {
+        mutableStateOf<String?>(null)
+    }
+    var pendingSegmentSelectionOverride by remember(uiState.noteId) {
+        mutableStateOf<Pair<String, TextRange>?>(null)
+    }
+    var segmentSelectionSyncNonce by remember(uiState.noteId) {
+        mutableIntStateOf(0)
+    }
+    var pendingScrollToSegmentKey by remember(uiState.noteId) {
+        mutableStateOf<String?>(null)
+    }
+    var pendingScrollToSegmentNonce by remember(uiState.noteId) {
+        mutableIntStateOf(0)
     }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     var savedSelectionBeforeColorModal by remember(uiState.noteId) { mutableStateOf<TextRange?>(null) }
@@ -521,13 +579,24 @@ fun NoteEditorScreen(
     var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var horizontalEditNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var pendingBodyImeRewrite by remember(uiState.noteId) { mutableStateOf<PendingImeRewrite?>(null) }
+    var pendingBodyImeRewriteSegmentKey by remember(uiState.noteId) { mutableStateOf<String?>(null) }
     var bodyImeResyncNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
 
-    fun requestBodyFocus() {
+    fun requestBodyFocus(
+        segmentKey: String? = null,
+        selectionOverride: TextRange? = null,
+    ) {
         focusedChecklistItemId = null
         lastFormattedChecklistItemId = null
         pendingChecklistFocusId = null
+        val resolvedKey = segmentKey ?: activeSegmentKey
+        activeSegmentKey = resolvedKey
+        pendingSegmentFocusKey = resolvedKey
+        if (selectionOverride != null) {
+            pendingSegmentSelectionOverride = resolvedKey to selectionOverride
+            segmentSelectionSyncNonce++
+        }
         bodyFocusRequestNonce++
     }
 
@@ -656,7 +725,7 @@ fun NoteEditorScreen(
         }
     }
 
-    // Sync local editor state ONLY when a note loads or Undo/Redo updates content externally
+    // Sync local editor state ONLY when a note loads or Undo/Redo/inline attachment updates content externally
     LaunchedEffect(uiState.noteId, uiState.isLoaded, uiState.externalContentVersion) {
         if (uiState.isLoaded) {
             val text = uiState.content
@@ -675,8 +744,27 @@ fun NoteEditorScreen(
             }
             bodyTextFieldValue = TextFieldValue(text, targetSel)
             localSpans = uiState.spans
+            localAttachments = uiState.attachments
             globalBodySelection = targetSel
             pendingBodyImeRewrite = null
+            pendingBodyImeRewriteSegmentKey = null
+            val sortedAtts = InlineDocumentEngine.canonicalSortAttachments(uiState.attachments, text.length)
+            val resolvedSegmentKey = when {
+                uiState.externalFocusSegmentKey != null -> uiState.externalFocusSegmentKey
+                uiState.externalContentVersion == 0 -> {
+                    sortedAtts.lastOrNull()?.let { InlineDocumentEngine.segmentKeyAfter(it.id) }
+                        ?: InlineDocumentEngine.START_SEGMENT_KEY
+                }
+                else -> {
+                    val blocks = InlineDocumentEngine.buildBlocks(text, sortedAtts)
+                    InlineDocumentEngine.resolveSegmentForOffset(
+                        blocks = blocks,
+                        globalOffset = targetSel.end,
+                        preferredSegmentKey = activeSegmentKey,
+                    ).stableKey
+                }
+            }
+            activeSegmentKey = resolvedSegmentKey
             typingStyle = RichTextSpanEngine.resolveStyleAt(
                 spans = uiState.spans,
                 selectionStart = targetSel.start,
@@ -805,268 +893,157 @@ fun NoteEditorScreen(
         }
     }
 
-    fun handleVerticalBodyValueChange(incoming: TextFieldValue) {
+    fun handleInlineSegmentEdit(
+        liveSegment: InlineTextSegment,
+        previousValue: TextFieldValue,
+        incomingValue: TextFieldValue,
+        isHorizontalPageEdit: Boolean = false,
+        horizontalPageIndex: Int? = null,
+    ): SegmentEditOutcome {
         val nowMs = SystemClock.uptimeMillis()
-        val previous = bodyTextFieldValue
-        val effectiveIncoming = when (
-            val reconciled = EditorListHelper.reconcileIncomingAfterRewrite(
-                guard = pendingBodyImeRewrite,
-                incoming = incoming,
-                nowMs = nowMs,
-            )
-        ) {
-            ImeRewriteReconciliation.IgnoreStaleEcho -> {
-                // Force BasicTextField to re-run EditProcessor.reset(bodyTextFieldValue) without losing focus
-                bodyImeResyncNonce++
-                return
-            }
-            is ImeRewriteReconciliation.Rebased -> {
-                pendingBodyImeRewrite = reconciled.updatedGuard
-                bodyImeResyncNonce++
-                reconciled.value
-            }
-            ImeRewriteReconciliation.Synced -> {
-                pendingBodyImeRewrite = null
-                incoming
-            }
-        }
-
-        val listContinuation = if (effectiveIncoming.text != previous.text) {
-            EditorListHelper.handleEnterContinuation(
-                oldText = previous.text,
-                oldSelection = previous.selection,
-                newText = effectiveIncoming.text,
-                newSelection = effectiveIncoming.selection,
-            )
+        val activeGuard = if (pendingBodyImeRewriteSegmentKey == liveSegment.stableKey) {
+            pendingBodyImeRewrite
         } else {
             null
         }
-        val resolved = if (listContinuation != null) {
-            TextFieldValue(listContinuation.text, listContinuation.selection)
-        } else {
-            effectiveIncoming
-        }
-        if (listContinuation != null) {
-            pendingBodyImeRewrite = PendingImeRewrite(
-                preRewriteText = effectiveIncoming.text,
-                preRewriteCursor = effectiveIncoming.selection.end.coerceIn(0, effectiveIncoming.text.length),
-                rewrittenText = resolved.text,
-                rewrittenSelection = resolved.selection,
-                insertedPrefix = listContinuation.insertedPrefix,
-                createdAtMs = nowMs,
-            )
-            bodyImeResyncNonce++
-        }
-        bodyTextFieldValue = resolved
-        globalBodySelection = resolved.selection
-
-        if (resolved.text != previous.text) {
-            val nextSpans = if (listContinuation != null) {
-                // Preserve active typingStyle on any autocorrected word right before '\n',
-                // then shift spans losslessly around the inserted prefix / renumbering.
-                val midSpans = RichTextSpanEngine.applyTextEdit(
-                    oldText = previous.text,
-                    newText = effectiveIncoming.text,
-                    oldSpans = localSpans,
-                    oldSelectionStart = previous.selection.start,
-                    oldSelectionEnd = previous.selection.end,
-                    newSelectionStart = effectiveIncoming.selection.start,
-                    newSelectionEnd = effectiveIncoming.selection.end,
-                    typingStyle = typingStyle,
-                )
-                RichTextSpanEngine.applyRangeReplacements(
-                    oldSpans = midSpans,
-                    replacements = listContinuation.rangeReplacements,
-                    newTextLength = resolved.text.length,
-                )
-            } else {
-                RichTextSpanEngine.applyTextEdit(
-                    oldText = previous.text,
-                    newText = resolved.text,
-                    oldSpans = localSpans,
-                    oldSelectionStart = previous.selection.start,
-                    oldSelectionEnd = previous.selection.end,
-                    newSelectionStart = resolved.selection.start,
-                    newSelectionEnd = resolved.selection.end,
-                    typingStyle = typingStyle,
-                )
-            }
-            localSpans = nextSpans
-            onContentChange(resolved.text, nextSpans, resolved.selection)
-            if (resolved.text.length < previous.text.length) {
-                typingStyle = RichTextSpanEngine.resolveStyleAt(
-                    spans = nextSpans,
-                    selectionStart = resolved.selection.start,
-                    selectionEnd = resolved.selection.end,
-                    textLength = resolved.text.length,
-                )
-            }
-        } else if (resolved.selection != previous.selection) {
-            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                spans = localSpans,
-                selectionStart = resolved.selection.start,
-                selectionEnd = resolved.selection.end,
-                textLength = resolved.text.length,
-            )
-        }
-    }
-
-    fun handleHorizontalPageEdit(
-        livePage: NotePage,
-        previousPageValue: TextFieldValue,
-        incomingPageValue: TextFieldValue,
-    ): HorizontalPageEditOutcome {
-        val nowMs = SystemClock.uptimeMillis()
-        val currentFullText = bodyTextFieldValue.text
-        val safeStart = livePage.startIndex.coerceIn(0, currentFullText.length)
-        val safeEnd = livePage.endIndex.coerceIn(safeStart, currentFullText.length)
-
-        val candidateFullFromIncoming = NotePaginator.applyPageEdit(
-            fullContent = currentFullText,
-            page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
-            updatedPageText = incomingPageValue.text,
-        )
-        val incomingGlobalStart = (safeStart + incomingPageValue.selection.start).coerceIn(0, candidateFullFromIncoming.length)
-        val incomingGlobalEnd = (safeStart + incomingPageValue.selection.end).coerceIn(0, candidateFullFromIncoming.length)
-
-        val effectivePageValue = when (
+        val effectiveIncoming = when (
             val reconciled = EditorListHelper.reconcileIncomingAfterRewrite(
-                guard = pendingBodyImeRewrite,
-                incoming = TextFieldValue(
-                    text = candidateFullFromIncoming,
-                    selection = TextRange(incomingGlobalStart, incomingGlobalEnd),
-                    composition = incomingPageValue.composition,
-                ),
+                guard = activeGuard,
+                incoming = incomingValue,
                 nowMs = nowMs,
             )
         ) {
             ImeRewriteReconciliation.IgnoreStaleEcho -> {
                 bodyImeResyncNonce++
-                return HorizontalPageEditOutcome(
-                    pageValue = previousPageValue,
-                    fullText = currentFullText,
+                return SegmentEditOutcome(
+                    fieldValue = previousValue,
+                    rawStart = liveSegment.rawStart,
+                    rawEnd = liveSegment.rawEnd,
+                    fullText = bodyTextFieldValue.text,
                     globalSelection = globalBodySelection,
                     textChanged = false,
                 )
             }
             is ImeRewriteReconciliation.Rebased -> {
                 pendingBodyImeRewrite = reconciled.updatedGuard
+                pendingBodyImeRewriteSegmentKey = liveSegment.stableKey
                 bodyImeResyncNonce++
-                val tailLen = (currentFullText.length - safeEnd).coerceAtLeast(0)
-                val rebasedPageEnd = (reconciled.value.text.length - tailLen).coerceIn(safeStart, reconciled.value.text.length)
-                val rebasedPageText = reconciled.value.text.substring(safeStart, rebasedPageEnd)
-                val rebasedPageSel = TextRange(
-                    (reconciled.value.selection.start - safeStart).coerceIn(0, rebasedPageText.length),
-                    (reconciled.value.selection.end - safeStart).coerceIn(0, rebasedPageText.length),
-                )
-                TextFieldValue(rebasedPageText, rebasedPageSel)
+                reconciled.value
             }
             ImeRewriteReconciliation.Synced -> {
-                pendingBodyImeRewrite = null
-                incomingPageValue
+                if (pendingBodyImeRewriteSegmentKey == liveSegment.stableKey) {
+                    pendingBodyImeRewrite = null
+                    pendingBodyImeRewriteSegmentKey = null
+                }
+                incomingValue
             }
         }
 
-        val listContinuation = if (effectivePageValue.text != previousPageValue.text) {
+        val listContinuation = if (effectiveIncoming.text != previousValue.text) {
             EditorListHelper.handleEnterContinuation(
-                oldText = previousPageValue.text,
-                oldSelection = previousPageValue.selection,
-                newText = effectivePageValue.text,
-                newSelection = effectivePageValue.selection,
+                oldText = previousValue.text,
+                oldSelection = previousValue.selection,
+                newText = effectiveIncoming.text,
+                newSelection = effectiveIncoming.selection,
             )
         } else {
             null
         }
-        val resolvedPageValue = if (listContinuation != null) {
+        val resolvedValue = if (listContinuation != null) {
             TextFieldValue(listContinuation.text, listContinuation.selection)
         } else {
-            effectivePageValue
+            effectiveIncoming
         }
 
-        val prevGlobalStart = (safeStart + previousPageValue.selection.start).coerceIn(0, currentFullText.length)
-        val prevGlobalEnd = (safeStart + previousPageValue.selection.end).coerceIn(0, currentFullText.length)
+        activeSegmentKey = liveSegment.stableKey
+        if (horizontalPageIndex != null) {
+            lastFocusedHorizontalPageIndex = horizontalPageIndex
+        }
 
-        if (resolvedPageValue.text != previousPageValue.text) {
-            val midFull = NotePaginator.applyPageEdit(
-                fullContent = currentFullText,
-                page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
-                updatedPageText = effectivePageValue.text,
-            )
-            val updatedFull = NotePaginator.applyPageEdit(
-                fullContent = currentFullText,
-                page = livePage.copy(startIndex = safeStart, endIndex = safeEnd),
-                updatedPageText = resolvedPageValue.text,
-            )
-            val nextGlobalStart = (safeStart + resolvedPageValue.selection.start).coerceIn(0, updatedFull.length)
-            val nextGlobalEnd = (safeStart + resolvedPageValue.selection.end).coerceIn(0, updatedFull.length)
-            val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
+        if (resolvedValue.text != previousValue.text) {
             if (listContinuation != null) {
-                val midGlobalCursor = (safeStart + effectivePageValue.selection.end).coerceIn(0, midFull.length)
                 pendingBodyImeRewrite = PendingImeRewrite(
-                    preRewriteText = midFull,
-                    preRewriteCursor = midGlobalCursor,
-                    rewrittenText = updatedFull,
-                    rewrittenSelection = nextGlobalSel,
+                    preRewriteText = effectiveIncoming.text,
+                    preRewriteCursor = effectiveIncoming.selection.end.coerceIn(0, effectiveIncoming.text.length),
+                    rewrittenText = resolvedValue.text,
+                    rewrittenSelection = resolvedValue.selection,
                     insertedPrefix = listContinuation.insertedPrefix,
                     createdAtMs = nowMs,
                 )
+                pendingBodyImeRewriteSegmentKey = liveSegment.stableKey
                 bodyImeResyncNonce++
             }
-            val nextSpans = if (listContinuation != null) {
-                val midGlobalStart = (safeStart + effectivePageValue.selection.start).coerceIn(0, midFull.length)
-                val midGlobalEnd = (safeStart + effectivePageValue.selection.end).coerceIn(0, midFull.length)
-                val midSpans = RichTextSpanEngine.applyTextEdit(
-                    oldText = currentFullText,
-                    newText = midFull,
-                    oldSpans = localSpans,
-                    oldSelectionStart = prevGlobalStart,
-                    oldSelectionEnd = prevGlobalEnd,
-                    newSelectionStart = midGlobalStart,
-                    newSelectionEnd = midGlobalEnd,
+
+            val editResult = if (listContinuation != null) {
+                val midResult = InlineDocumentEngine.applySegmentTextEdit(
+                    fullContent = bodyTextFieldValue.text,
+                    fullSpans = localSpans,
+                    allAttachments = localAttachments,
+                    segment = liveSegment.copy(displayText = previousValue.text),
+                    newDisplayText = effectiveIncoming.text,
+                    oldLocalSelection = previousValue.selection,
+                    newLocalSelection = effectiveIncoming.selection,
                     typingStyle = typingStyle,
                 )
-                val globalReplacements = listContinuation.rangeReplacements.map { (s, e, len) ->
-                    Triple(safeStart + s, safeStart + e, len)
-                }
-                RichTextSpanEngine.applyRangeReplacements(
-                    oldSpans = midSpans,
-                    replacements = globalReplacements,
-                    newTextLength = updatedFull.length,
+                val midSegment = liveSegment.copy(
+                    rawStart = midResult.rawStart,
+                    rawEnd = midResult.rawEnd,
+                    displayText = effectiveIncoming.text,
+                )
+                InlineDocumentEngine.applySegmentTextEdit(
+                    fullContent = midResult.content,
+                    fullSpans = midResult.spans,
+                    allAttachments = midResult.attachments,
+                    segment = midSegment,
+                    newDisplayText = resolvedValue.text,
+                    oldLocalSelection = effectiveIncoming.selection,
+                    newLocalSelection = resolvedValue.selection,
+                    typingStyle = typingStyle,
+                    rangeReplacements = listContinuation.rangeReplacements,
                 )
             } else {
-                RichTextSpanEngine.applyTextEdit(
-                    oldText = currentFullText,
-                    newText = updatedFull,
-                    oldSpans = localSpans,
-                    oldSelectionStart = prevGlobalStart,
-                    oldSelectionEnd = prevGlobalEnd,
-                    newSelectionStart = nextGlobalStart,
-                    newSelectionEnd = nextGlobalEnd,
+                InlineDocumentEngine.applySegmentTextEdit(
+                    fullContent = bodyTextFieldValue.text,
+                    fullSpans = localSpans,
+                    allAttachments = localAttachments,
+                    segment = liveSegment.copy(displayText = previousValue.text),
+                    newDisplayText = resolvedValue.text,
+                    oldLocalSelection = previousValue.selection,
+                    newLocalSelection = resolvedValue.selection,
                     typingStyle = typingStyle,
                 )
             }
-            bodyTextFieldValue = TextFieldValue(updatedFull, nextGlobalSel)
-            localSpans = nextSpans
-            globalBodySelection = nextGlobalSel
-            horizontalEditNonce++
-            onContentChange(updatedFull, nextSpans, nextGlobalSel)
-            if (updatedFull.length < currentFullText.length) {
+
+            val previousTextLen = bodyTextFieldValue.text.length
+            bodyTextFieldValue = TextFieldValue(editResult.content, editResult.globalSelection)
+            localSpans = editResult.spans
+            localAttachments = editResult.attachments
+            globalBodySelection = editResult.globalSelection
+            if (isHorizontalPageEdit) {
+                horizontalEditNonce++
+            }
+            onContentChange(editResult.content, editResult.spans, editResult.globalSelection, editResult.attachments)
+            if (editResult.content.length < previousTextLen) {
                 typingStyle = RichTextSpanEngine.resolveStyleAt(
-                    spans = nextSpans,
-                    selectionStart = nextGlobalStart,
-                    selectionEnd = nextGlobalEnd,
-                    textLength = updatedFull.length,
+                    spans = editResult.spans,
+                    selectionStart = editResult.globalSelection.start,
+                    selectionEnd = editResult.globalSelection.end,
+                    textLength = editResult.content.length,
                 )
             }
-            return HorizontalPageEditOutcome(
-                pageValue = resolvedPageValue,
-                fullText = updatedFull,
-                globalSelection = nextGlobalSel,
+            return SegmentEditOutcome(
+                fieldValue = resolvedValue.copy(selection = editResult.localSelection),
+                rawStart = editResult.rawStart,
+                rawEnd = editResult.rawEnd,
+                fullText = editResult.content,
+                globalSelection = editResult.globalSelection,
                 textChanged = true,
             )
-        } else if (resolvedPageValue.selection != previousPageValue.selection) {
-            val nextGlobalStart = (safeStart + resolvedPageValue.selection.start).coerceIn(0, currentFullText.length)
-            val nextGlobalEnd = (safeStart + resolvedPageValue.selection.end).coerceIn(0, currentFullText.length)
+        } else if (resolvedValue.selection != previousValue.selection) {
+            val currentFullText = bodyTextFieldValue.text
+            val safeStart = liveSegment.rawStart.coerceIn(0, currentFullText.length)
+            val nextGlobalStart = (safeStart + resolvedValue.selection.start).coerceIn(0, currentFullText.length)
+            val nextGlobalEnd = (safeStart + resolvedValue.selection.end).coerceIn(0, currentFullText.length)
             val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
             bodyTextFieldValue = bodyTextFieldValue.copy(selection = nextGlobalSel)
             globalBodySelection = nextGlobalSel
@@ -1076,16 +1053,20 @@ fun NoteEditorScreen(
                 selectionEnd = nextGlobalEnd,
                 textLength = currentFullText.length,
             )
-            return HorizontalPageEditOutcome(
-                pageValue = resolvedPageValue,
+            return SegmentEditOutcome(
+                fieldValue = resolvedValue,
+                rawStart = liveSegment.rawStart,
+                rawEnd = liveSegment.rawEnd,
                 fullText = currentFullText,
                 globalSelection = nextGlobalSel,
                 textChanged = false,
             )
         }
-        return HorizontalPageEditOutcome(
-            pageValue = resolvedPageValue,
-            fullText = currentFullText,
+        return SegmentEditOutcome(
+            fieldValue = resolvedValue,
+            rawStart = liveSegment.rawStart,
+            rawEnd = liveSegment.rawEnd,
+            fullText = bodyTextFieldValue.text,
             globalSelection = globalBodySelection,
             textChanged = false,
         )
@@ -1107,16 +1088,169 @@ fun NoteEditorScreen(
             newSelectionEnd = nextSel.end,
             typingStyle = typingStyle,
         )
+        val nextAttachments = localAttachments.map { att ->
+            val resolved = InlineDocumentEngine.resolvedAnchorOffset(att, currentFullText.length)
+            val shifted = if (resolved > deleteIndex) resolved - 1 else resolved
+            att.copy(anchorOffset = shifted.coerceIn(0, updatedFull.length))
+        }
         bodyTextFieldValue = TextFieldValue(updatedFull, nextSel)
         localSpans = nextSpans
+        localAttachments = nextAttachments
         globalBodySelection = nextSel
         horizontalEditNonce++
-        onContentChange(updatedFull, nextSpans, nextSel)
+        onContentChange(updatedFull, nextSpans, nextSel, nextAttachments)
         typingStyle = RichTextSpanEngine.resolveStyleAt(
             spans = nextSpans,
             selectionStart = nextSel.start,
             selectionEnd = nextSel.end,
             textLength = updatedFull.length,
+        )
+    }
+
+    fun captureAttachmentInsertTarget(): PendingAttachmentInsertTarget {
+        val fullText = bodyTextFieldValue.text
+        val currentAttachments = localAttachments
+        if (pageViewMode == EditorPageViewMode.HORIZONTAL && currentHorizontalPages.isNotEmpty()) {
+            val pageIdx = currentHorizontalPageIndex.coerceIn(0, currentHorizontalPages.lastIndex)
+            val page = currentHorizontalPages[pageIdx]
+            val buckets = InlineDocumentEngine.partitionAttachmentsByPage(
+                pages = currentHorizontalPages,
+                attachments = currentAttachments,
+                fullContentLength = fullText.length,
+            )
+            val pageAttachments = buckets.getOrElse(pageIdx) { emptyList() }
+            val precedingAttId = buckets.take(pageIdx).flatten().lastOrNull()?.id
+            val pageBlocks = InlineDocumentEngine.buildBlocks(
+                content = fullText,
+                attachments = pageAttachments,
+                rangeStart = page.startIndex,
+                rangeEnd = page.endIndex,
+                precedingAttachmentId = precedingAttId,
+            )
+            val pageSegments = pageBlocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
+            val matchedOnVisiblePage = if (lastFocusedHorizontalPageIndex == pageIdx) {
+                pageSegments.firstOrNull { seg ->
+                    seg.stableKey == activeSegmentKey
+                } ?: pageSegments.firstOrNull { seg ->
+                    val endEditable = seg.rawStart + seg.displayText.length
+                    globalBodySelection.end in seg.rawStart..endEditable ||
+                        globalBodySelection.end in seg.rawStart..seg.rawEnd
+                }
+            } else {
+                null
+            }
+            val targetSeg = matchedOnVisiblePage ?: pageSegments.last()
+            val localCursor = if (matchedOnVisiblePage != null) {
+                (globalBodySelection.end - targetSeg.rawStart).coerceIn(0, targetSeg.displayText.length)
+            } else {
+                targetSeg.displayText.length
+            }
+            val isNonLastPage = pageIdx < currentHorizontalPages.lastIndex
+            val atPageEnd = targetSeg.stableKey == pageSegments.last().stableKey &&
+                localCursor == targetSeg.displayText.length
+            return PendingAttachmentInsertTarget(
+                segmentKey = targetSeg.stableKey,
+                localCursorOffset = localCursor,
+                horizontalPageIndex = pageIdx,
+                preferPreviousPage = isNonLastPage && atPageEnd,
+            )
+        }
+
+        val blocks = InlineDocumentEngine.buildBlocks(fullText, currentAttachments)
+        val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
+            blocks = blocks,
+            globalOffset = globalBodySelection.end,
+            preferredSegmentKey = activeSegmentKey,
+        )
+        val localCursor = (globalBodySelection.end - targetSeg.rawStart)
+            .coerceIn(0, targetSeg.displayText.length)
+        return PendingAttachmentInsertTarget(
+            segmentKey = targetSeg.stableKey,
+            localCursorOffset = localCursor,
+            horizontalPageIndex = null,
+            preferPreviousPage = false,
+        )
+    }
+
+    fun handleInsertInlineAttachment(attachment: NoteAttachment) {
+        val captured = pendingAttachmentInsertTarget ?: captureAttachmentInsertTarget()
+        pendingAttachmentInsertTarget = null
+
+        val fullText = bodyTextFieldValue.text
+        // Pure checklist note with no body text: attach cleanly below the checklist
+        if (uiState.checklistItems.isNotEmpty() && fullText.isEmpty()) {
+            val anchored = attachment.copy(
+                anchorOffset = 0,
+                anchorOrder = localAttachments.size,
+                preferPreviousPage = false,
+            )
+            val nextAtts = localAttachments + anchored
+            localAttachments = nextAtts
+            onAddAttachment(anchored)
+            return
+        }
+
+        val targetSegment = if (
+            pageViewMode == EditorPageViewMode.HORIZONTAL &&
+            captured.horizontalPageIndex != null &&
+            currentHorizontalPages.isNotEmpty()
+        ) {
+            val pageIdx = captured.horizontalPageIndex.coerceIn(0, currentHorizontalPages.lastIndex)
+            val page = currentHorizontalPages[pageIdx]
+            val buckets = InlineDocumentEngine.partitionAttachmentsByPage(
+                pages = currentHorizontalPages,
+                attachments = localAttachments,
+                fullContentLength = fullText.length,
+            )
+            val pageAttachments = buckets.getOrElse(pageIdx) { emptyList() }
+            val precedingAttId = buckets.take(pageIdx).flatten().lastOrNull()?.id
+            val pageBlocks = InlineDocumentEngine.buildBlocks(
+                content = fullText,
+                attachments = pageAttachments,
+                rangeStart = page.startIndex,
+                rangeEnd = page.endIndex,
+                precedingAttachmentId = precedingAttId,
+            )
+            val pageSegments = pageBlocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
+            pageSegments.firstOrNull { it.stableKey == captured.segmentKey } ?: pageSegments.last()
+        } else {
+            val blocks = InlineDocumentEngine.buildBlocks(fullText, localAttachments)
+            val segments = blocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
+            segments.firstOrNull { it.stableKey == captured.segmentKey }
+                ?: InlineDocumentEngine.resolveSegmentForOffset(blocks, globalBodySelection.end, activeSegmentKey)
+        }
+
+        val result = InlineDocumentEngine.insertAttachment(
+            fullContent = fullText,
+            fullSpans = localSpans,
+            allAttachments = localAttachments,
+            newAttachment = attachment,
+            targetSegment = targetSegment,
+            cursorOffsetInSegment = captured.localCursorOffset,
+            preferPreviousPage = captured.preferPreviousPage,
+        )
+
+        bodyTextFieldValue = TextFieldValue(result.content, result.globalSelection)
+        localSpans = result.spans
+        localAttachments = result.attachments
+        globalBodySelection = result.globalSelection
+        activeSegmentKey = result.focusSegmentKey
+        if (captured.horizontalPageIndex != null) {
+            lastFocusedHorizontalPageIndex = captured.horizontalPageIndex
+        }
+        pendingSegmentSelectionOverride = result.focusSegmentKey to result.localSelection
+        segmentSelectionSyncNonce++
+        pendingScrollToSegmentKey = result.focusSegmentKey
+        pendingScrollToSegmentNonce++
+        pendingBodyImeRewrite = null
+        pendingBodyImeRewriteSegmentKey = null
+
+        onApplyInlineAttachmentChange(
+            result.content,
+            result.spans,
+            result.attachments,
+            result.globalSelection,
+            result.focusSegmentKey,
         )
     }
 
@@ -1203,9 +1337,10 @@ fun NoteEditorScreen(
                 sourceUri = uri,
             )
             saved.onSuccess { attachment ->
-                onAddAttachment(attachment)
+                handleInsertInlineAttachment(attachment)
                 showEditorToast("Image added")
             }.onFailure {
+                pendingAttachmentInsertTarget = null
                 showEditorToast("Could not add image")
             }
         }
@@ -1228,9 +1363,10 @@ fun NoteEditorScreen(
                 tempFile = file,
             )
             saved.onSuccess { attachment ->
-                onAddAttachment(attachment)
+                handleInsertInlineAttachment(attachment)
                 showEditorToast("Image added")
             }.onFailure {
+                pendingAttachmentInsertTarget = null
                 showEditorToast("Could not save camera photo")
             }
         }
@@ -1248,9 +1384,10 @@ fun NoteEditorScreen(
                 sourceUri = uri,
             )
             saved.onSuccess { attachment ->
-                onAddAttachment(attachment)
+                handleInsertInlineAttachment(attachment)
                 showEditorToast("Audio added")
             }.onFailure {
+                pendingAttachmentInsertTarget = null
                 showEditorToast("Could not add audio file")
             }
         }
@@ -1326,9 +1463,38 @@ fun NoteEditorScreen(
     }
 
     fun handleRemoveAttachment(attachment: NoteAttachment) {
-        onRemoveAttachment(attachment.id)
-        scope.launch {
-            NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
+        val result = InlineDocumentEngine.removeAttachment(
+            fullContent = bodyTextFieldValue.text,
+            fullSpans = localSpans,
+            allAttachments = localAttachments,
+            attachmentId = attachment.id,
+        )
+        val remainingBlocks = InlineDocumentEngine.buildBlocks(result.content, result.attachments)
+        val nextSeg = InlineDocumentEngine.resolveSegmentForOffset(
+            blocks = remainingBlocks,
+            globalOffset = result.globalSelection.end,
+            preferredSegmentKey = if (activeSegmentKey == InlineDocumentEngine.segmentKeyAfter(attachment.id)) {
+                null
+            } else {
+                activeSegmentKey
+            },
+        )
+        bodyTextFieldValue = TextFieldValue(result.content, result.globalSelection)
+        localSpans = result.spans
+        localAttachments = result.attachments
+        globalBodySelection = result.globalSelection
+        activeSegmentKey = nextSeg.stableKey
+        onApplyInlineAttachmentChange(
+            result.content,
+            result.spans,
+            result.attachments,
+            result.globalSelection,
+            nextSeg.stableKey,
+        )
+        if (!isAttachmentReferencedInHistory(attachment.filePath)) {
+            scope.launch {
+                NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
+            }
         }
     }
 
@@ -1336,32 +1502,33 @@ fun NoteEditorScreen(
     val bodyFocusRequester = remember { FocusRequester() }
     val findFocusRequester = remember { FocusRequester() }
 
-    fun applyProgrammaticBodyEdit(updatedText: String, newSelection: TextRange) {
-        val oldText = bodyTextFieldValue.text
-        val oldSel = globalBodySelection
-        val safeSelection = TextRange(
-            newSelection.start.coerceIn(0, updatedText.length),
-            newSelection.end.coerceIn(0, updatedText.length),
-        )
-        val nextSpans = RichTextSpanEngine.applyTextEdit(
-            oldText = oldText,
-            newText = updatedText,
-            oldSpans = localSpans,
-            oldSelectionStart = oldSel.start,
-            oldSelectionEnd = oldSel.end,
-            newSelectionStart = safeSelection.start,
-            newSelectionEnd = safeSelection.end,
+    fun handleOverflowIntoBody(overflow: String) {
+        val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
+        val firstSegment = blocks.firstNotNullOf { it as? InlineDocumentBlock.TextBlock }.segment
+        val nextDisplay = if (firstSegment.displayText.isEmpty()) {
+            overflow
+        } else {
+            "$overflow\n${firstSegment.displayText}"
+        }
+        val editRes = InlineDocumentEngine.applySegmentTextEdit(
+            fullContent = bodyTextFieldValue.text,
+            fullSpans = localSpans,
+            allAttachments = localAttachments,
+            segment = firstSegment,
+            newDisplayText = nextDisplay,
+            oldLocalSelection = TextRange(0),
+            newLocalSelection = TextRange(overflow.length),
             typingStyle = RichTextStyle(),
         )
-        bodyTextFieldValue = TextFieldValue(updatedText, safeSelection)
-        localSpans = nextSpans
-        globalBodySelection = safeSelection
-        onContentChange(updatedText, nextSpans, safeSelection)
-    }
-
-    fun applyProgrammaticBodyEdit(updatedText: String, newCursor: Int) {
-        val safeCursor = newCursor.coerceIn(0, updatedText.length)
-        applyProgrammaticBodyEdit(updatedText, TextRange(safeCursor))
+        bodyTextFieldValue = TextFieldValue(editRes.content, editRes.globalSelection)
+        localSpans = editRes.spans
+        localAttachments = editRes.attachments
+        globalBodySelection = editRes.globalSelection
+        activeSegmentKey = firstSegment.stableKey
+        pendingSegmentSelectionOverride = firstSegment.stableKey to editRes.localSelection
+        segmentSelectionSyncNonce++
+        onContentChange(editRes.content, editRes.spans, editRes.globalSelection, editRes.attachments)
+        requestBodyFocus(segmentKey = firstSegment.stableKey, selectionOverride = editRes.localSelection)
     }
 
     fun ensureNormalBodyForListAction() {
@@ -1388,84 +1555,84 @@ fun NoteEditorScreen(
         }
     }
 
-    fun applyProgrammaticListEdit(result: ListEditResult) {
-        val oldText = bodyTextFieldValue.text
-        val oldSel = globalBodySelection
-        val safeSelection = TextRange(
-            result.selection.start.coerceIn(0, result.text.length),
-            result.selection.end.coerceIn(0, result.text.length),
+    fun applyProgrammaticListEditOnActiveSegment(
+        transform: (segmentText: String, localSelection: TextRange) -> ListEditResult?,
+        focusAfter: Boolean,
+    ) {
+        val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
+        val seg = InlineDocumentEngine.resolveSegmentForOffset(
+            blocks = blocks,
+            globalOffset = globalBodySelection.end,
+            preferredSegmentKey = activeSegmentKey,
         )
-        val nextSpans = if (result.rangeReplacements.isNotEmpty()) {
-            RichTextSpanEngine.applyRangeReplacements(
-                oldSpans = localSpans,
-                replacements = result.rangeReplacements,
-                newTextLength = result.text.length,
-            )
-        } else {
-            RichTextSpanEngine.applyTextEdit(
-                oldText = oldText,
-                newText = result.text,
-                oldSpans = localSpans,
-                oldSelectionStart = oldSel.start,
-                oldSelectionEnd = oldSel.end,
-                newSelectionStart = safeSelection.start,
-                newSelectionEnd = safeSelection.end,
-                typingStyle = RichTextStyle(),
-            )
-        }
-        if (result.text != oldText) {
+        val localSel = mapGlobalSelectionToSegment(globalBodySelection, seg)
+        val listResult = transform(seg.displayText, localSel) ?: return
+        val editRes = InlineDocumentEngine.applySegmentTextEdit(
+            fullContent = bodyTextFieldValue.text,
+            fullSpans = localSpans,
+            allAttachments = localAttachments,
+            segment = seg,
+            newDisplayText = listResult.text,
+            oldLocalSelection = localSel,
+            newLocalSelection = listResult.selection,
+            typingStyle = RichTextStyle(),
+            rangeReplacements = listResult.rangeReplacements.takeIf { it.isNotEmpty() },
+        )
+        if (listResult.text != seg.displayText) {
             pendingBodyImeRewrite = PendingImeRewrite(
-                preRewriteText = oldText,
-                preRewriteCursor = oldSel.end.coerceIn(0, oldText.length),
-                rewrittenText = result.text,
-                rewrittenSelection = safeSelection,
-                insertedPrefix = result.insertedPrefix,
+                preRewriteText = seg.displayText,
+                preRewriteCursor = localSel.end.coerceIn(0, seg.displayText.length),
+                rewrittenText = listResult.text,
+                rewrittenSelection = editRes.localSelection,
+                insertedPrefix = listResult.insertedPrefix,
                 createdAtMs = SystemClock.uptimeMillis(),
             )
+            pendingBodyImeRewriteSegmentKey = seg.stableKey
             bodyImeResyncNonce++
         }
-        bodyTextFieldValue = TextFieldValue(result.text, safeSelection)
-        localSpans = nextSpans
-        globalBodySelection = safeSelection
-        onContentChange(result.text, nextSpans, safeSelection)
+        bodyTextFieldValue = TextFieldValue(editRes.content, editRes.globalSelection)
+        localSpans = editRes.spans
+        localAttachments = editRes.attachments
+        globalBodySelection = editRes.globalSelection
+        activeSegmentKey = seg.stableKey
+        pendingSegmentSelectionOverride = seg.stableKey to editRes.localSelection
+        segmentSelectionSyncNonce++
+        onContentChange(editRes.content, editRes.spans, editRes.globalSelection, editRes.attachments)
+        if (focusAfter) {
+            requestBodyFocus(segmentKey = seg.stableKey, selectionOverride = editRes.localSelection)
+        }
     }
 
     fun handleBulletListToolbarTap() {
         ensureNormalBodyForListAction()
-        val result = EditorListHelper.toggleBulletList(
-            text = bodyTextFieldValue.text,
-            selection = globalBodySelection,
+        applyProgrammaticListEditOnActiveSegment(
+            transform = { segText, localSel -> EditorListHelper.toggleBulletList(segText, localSel) },
+            focusAfter = true,
         )
-        applyProgrammaticListEdit(result)
-        requestBodyFocus()
     }
 
     fun handleNumberedListToolbarTap() {
         ensureNormalBodyForListAction()
-        val result = EditorListHelper.toggleNumberedList(
-            text = bodyTextFieldValue.text,
-            selection = globalBodySelection,
+        applyProgrammaticListEditOnActiveSegment(
+            transform = { segText, localSel -> EditorListHelper.toggleNumberedList(segText, localSel) },
+            focusAfter = true,
         )
-        applyProgrammaticListEdit(result)
-        requestBodyFocus()
     }
 
     fun handleIndentToolbarTap() {
         if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
-        val result = EditorListHelper.indentLines(
-            text = bodyTextFieldValue.text,
-            selection = globalBodySelection,
+        applyProgrammaticListEditOnActiveSegment(
+            transform = { segText, localSel -> EditorListHelper.indentLines(segText, localSel) },
+            focusAfter = false,
         )
-        applyProgrammaticListEdit(result)
     }
 
     fun handleOutdentToolbarTap() {
         if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
-        val result = EditorListHelper.outdentLines(
-            text = bodyTextFieldValue.text,
-            selection = globalBodySelection,
-        ) ?: return
-        applyProgrammaticListEdit(result)
+        applyProgrammaticListEditOnActiveSegment(
+            transform = { segText, localSel -> EditorListHelper.outdentLines(segText, localSel) },
+            focusAfter = false,
+        )
     }
 
     // Compute live Find-in-Note matches
@@ -1510,19 +1677,6 @@ fun NoteEditorScreen(
             ) {
                 runCatching { titleFocusRequester.requestFocus() }
             }
-        }
-    }
-
-    // Reliably focus body field and show IME after checklist exit, list toggle, or empty canvas tap
-    LaunchedEffect(bodyFocusRequestNonce) {
-        if (bodyFocusRequestNonce > 0) {
-            withFrameNanos { }
-            val focused = runCatching { bodyFocusRequester.requestFocus() }.isSuccess
-            if (!focused) {
-                delay(60L)
-                runCatching { bodyFocusRequester.requestFocus() }
-            }
-            keyboardController?.show()
         }
     }
 
@@ -1725,13 +1879,13 @@ fun NoteEditorScreen(
     fun handleEmptyCanvasTap() {
         closeAllToolbarPopovers()
         if (uiState.checklistItems.isEmpty()) {
-            val endCursor = bodyTextFieldValue.text.length
-            if (!isBodyFocused) {
-                val endSel = TextRange(endCursor)
-                bodyTextFieldValue = bodyTextFieldValue.copy(selection = endSel)
-                globalBodySelection = endSel
-            }
-            requestBodyFocus()
+            val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
+            val finalSegment = blocks.mapNotNull { it as? InlineDocumentBlock.TextBlock }.last().segment
+            val endLocal = TextRange(finalSegment.displayText.length)
+            val endGlobal = TextRange((finalSegment.rawStart + finalSegment.displayText.length).coerceIn(0, bodyTextFieldValue.text.length))
+            bodyTextFieldValue = bodyTextFieldValue.copy(selection = endGlobal)
+            globalBodySelection = endGlobal
+            requestBodyFocus(segmentKey = finalSegment.stableKey, selectionOverride = endLocal)
         } else {
             val active = ChecklistOperations.activeItems(uiState.checklistItems)
             val lastEmptyActive = active.lastOrNull { it.text.isEmpty() }
@@ -1747,7 +1901,7 @@ fun NoteEditorScreen(
 
     fun handleTitleNext() {
         if (uiState.checklistItems.isEmpty() || bodyTextFieldValue.text.isNotEmpty()) {
-            requestBodyFocus()
+            requestBodyFocus(segmentKey = InlineDocumentEngine.START_SEGMENT_KEY)
         } else {
             val active = ChecklistOperations.activeItems(uiState.checklistItems)
             val firstActive = active.firstOrNull()
@@ -2040,8 +2194,17 @@ fun NoteEditorScreen(
                             EditorPageViewMode.VERTICAL -> {
                                 VerticalNotePageContent(
                                     uiState = uiState,
-                                    bodyTextFieldValue = bodyTextFieldValue,
+                                    bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
+                                    attachments = localAttachments,
+                                    globalBodySelection = globalBodySelection,
+                                    activeSegmentKey = activeSegmentKey,
+                                    pendingSegmentFocusKey = pendingSegmentFocusKey,
+                                    pendingSegmentSelectionOverride = pendingSegmentSelectionOverride,
+                                    bodyFocusRequestNonce = bodyFocusRequestNonce,
+                                    segmentSelectionSyncNonce = segmentSelectionSyncNonce,
+                                    pendingScrollToSegmentKey = pendingScrollToSegmentKey,
+                                    pendingScrollToSegmentNonce = pendingScrollToSegmentNonce,
                                     bodyImeResyncNonce = bodyImeResyncNonce,
                                     typingStyle = typingStyle,
                                     isBodyFocused = isBodyFocused,
@@ -2065,16 +2228,44 @@ fun NoteEditorScreen(
                                     isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
                                     onTitleNext = ::handleTitleNext,
-                                    onOverflowIntoBody = { overflow ->
-                                        val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
-                                        applyProgrammaticBodyEdit(nextBody, overflow.length)
+                                    onOverflowIntoBody = ::handleOverflowIntoBody,
+                                    onSegmentEdit = { liveSeg, prevVal, incVal ->
+                                        handleInlineSegmentEdit(
+                                            liveSegment = liveSeg,
+                                            previousValue = prevVal,
+                                            incomingValue = incVal,
+                                            isHorizontalPageEdit = false,
+                                        )
                                     },
-                                    onBodyValueChange = ::handleVerticalBodyValueChange,
-                                    onBodyFocusChanged = { focused ->
-                                        isBodyFocused = focused
+                                    onSegmentFocusChanged = { segKey, focused, localSel, seg ->
                                         if (focused) {
+                                            isBodyFocused = true
+                                            activeSegmentKey = segKey
                                             focusedChecklistItemId = null
                                             lastFormattedChecklistItemId = null
+                                            val gStart = (seg.rawStart + localSel.start).coerceIn(0, bodyTextFieldValue.text.length)
+                                            val gEnd = (seg.rawStart + localSel.end).coerceIn(0, bodyTextFieldValue.text.length)
+                                            val gSel = TextRange(gStart, gEnd)
+                                            globalBodySelection = gSel
+                                            bodyTextFieldValue = bodyTextFieldValue.copy(selection = gSel)
+                                            typingStyle = RichTextSpanEngine.resolveStyleAt(
+                                                spans = localSpans,
+                                                selectionStart = gStart,
+                                                selectionEnd = gEnd,
+                                                textLength = bodyTextFieldValue.text.length,
+                                            )
+                                        } else if (activeSegmentKey == segKey) {
+                                            isBodyFocused = false
+                                        }
+                                    },
+                                    onPendingSegmentFocusConsumed = { consumedKey ->
+                                        if (pendingSegmentFocusKey == consumedKey) {
+                                            pendingSegmentFocusKey = null
+                                        }
+                                    },
+                                    onPendingSegmentSelectionConsumed = { consumedKey ->
+                                        if (pendingSegmentSelectionOverride?.first == consumedKey) {
+                                            pendingSegmentSelectionOverride = null
                                         }
                                     },
                                     onEmptyCanvasTap = ::handleEmptyCanvasTap,
@@ -2108,9 +2299,17 @@ fun NoteEditorScreen(
                                     showPageIndicator = shouldShowEditorPageIndicator(pageViewMode),
                                     bodyText = bodyTextFieldValue.text,
                                     bodySpans = localSpans,
+                                    attachments = localAttachments,
                                     bodyImeResyncNonce = bodyImeResyncNonce,
                                     typingStyle = typingStyle,
                                     globalBodySelection = globalBodySelection,
+                                    activeSegmentKey = activeSegmentKey,
+                                    pendingSegmentFocusKey = pendingSegmentFocusKey,
+                                    pendingSegmentSelectionOverride = pendingSegmentSelectionOverride,
+                                    bodyFocusRequestNonce = bodyFocusRequestNonce,
+                                    segmentSelectionSyncNonce = segmentSelectionSyncNonce,
+                                    pendingScrollToSegmentKey = pendingScrollToSegmentKey,
+                                    pendingScrollToSegmentNonce = pendingScrollToSegmentNonce,
                                     horizontalEditNonce = horizontalEditNonce,
                                     isBodyFocused = isBodyFocused,
                                     hideCursorHandles = hideCursorHandles,
@@ -2133,17 +2332,51 @@ fun NoteEditorScreen(
                                     isCompletedExpanded = isCompletedExpanded,
                                     onTitleChange = onTitleChange,
                                     onTitleNext = ::handleTitleNext,
-                                    onOverflowIntoBody = { overflow ->
-                                        val nextBody = if (bodyTextFieldValue.text.isEmpty()) overflow else "$overflow\n${bodyTextFieldValue.text}"
-                                        applyProgrammaticBodyEdit(nextBody, overflow.length)
+                                    onOverflowIntoBody = ::handleOverflowIntoBody,
+                                    onHorizontalPageStateChanged = { pageIdx, pageList ->
+                                        currentHorizontalPageIndex = pageIdx
+                                        currentHorizontalPages = pageList
                                     },
-                                    onPageBodyValueChange = ::handleHorizontalPageEdit,
+                                    onPageSegmentEdit = { pageIdx, liveSeg, prevVal, incVal ->
+                                        handleInlineSegmentEdit(
+                                            liveSegment = liveSeg,
+                                            previousValue = prevVal,
+                                            incomingValue = incVal,
+                                            isHorizontalPageEdit = true,
+                                            horizontalPageIndex = pageIdx,
+                                        )
+                                    },
                                     onPageBackspaceAtStart = ::handleHorizontalPageBackspaceAtStart,
-                                    onBodyFocusChanged = { focused ->
-                                        isBodyFocused = focused
+                                    onSegmentFocusChanged = { pageIdx, segKey, focused, localSel, seg ->
                                         if (focused) {
+                                            isBodyFocused = true
+                                            activeSegmentKey = segKey
+                                            lastFocusedHorizontalPageIndex = pageIdx
                                             focusedChecklistItemId = null
                                             lastFormattedChecklistItemId = null
+                                            val gStart = (seg.rawStart + localSel.start).coerceIn(0, bodyTextFieldValue.text.length)
+                                            val gEnd = (seg.rawStart + localSel.end).coerceIn(0, bodyTextFieldValue.text.length)
+                                            val gSel = TextRange(gStart, gEnd)
+                                            globalBodySelection = gSel
+                                            bodyTextFieldValue = bodyTextFieldValue.copy(selection = gSel)
+                                            typingStyle = RichTextSpanEngine.resolveStyleAt(
+                                                spans = localSpans,
+                                                selectionStart = gStart,
+                                                selectionEnd = gEnd,
+                                                textLength = bodyTextFieldValue.text.length,
+                                            )
+                                        } else if (activeSegmentKey == segKey && lastFocusedHorizontalPageIndex == pageIdx) {
+                                            isBodyFocused = false
+                                        }
+                                    },
+                                    onPendingSegmentFocusConsumed = { consumedKey ->
+                                        if (pendingSegmentFocusKey == consumedKey) {
+                                            pendingSegmentFocusKey = null
+                                        }
+                                    },
+                                    onPendingSegmentSelectionConsumed = { consumedKey ->
+                                        if (pendingSegmentSelectionOverride?.first == consumedKey) {
+                                            pendingSegmentSelectionOverride = null
                                         }
                                     },
                                     onEmptyCanvasTap = ::handleEmptyCanvasTap,
@@ -2193,6 +2426,9 @@ fun NoteEditorScreen(
             formatState = formatState,
             onToggleInsertMenu = {
                 val next = !showInsertMenu
+                if (next) {
+                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
+                }
                 closeAllToolbarPopovers(keepInsert = true)
                 showInsertMenu = next
             },
@@ -2344,16 +2580,28 @@ fun NoteEditorScreen(
             isDark = isDark,
             onDismiss = { showInsertMenu = false },
             onAddImage = {
+                if (pendingAttachmentInsertTarget == null) {
+                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
+                }
                 launchInlinePhotoPicker()
             },
             onOpenDrawing = {
+                if (pendingAttachmentInsertTarget == null) {
+                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
+                }
                 focusManager.clearFocus()
                 showSketchPad = true
             },
             onAddAudioFile = {
+                if (pendingAttachmentInsertTarget == null) {
+                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
+                }
                 requestAudioAction()
             },
             onOpenCamera = {
+                if (pendingAttachmentInsertTarget == null) {
+                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
+                }
                 requestCameraAction()
             },
             modifier = Modifier
@@ -2598,7 +2846,10 @@ fun NoteEditorScreen(
             SketchPadScreen(
                 recentCustomColors = recentCustomColors,
                 onAddRecentCustomColor = onAddRecentCustomColor,
-                onClose = { showSketchPad = false },
+                onClose = {
+                    pendingAttachmentInsertTarget = null
+                    showSketchPad = false
+                },
                 onDone = { bitmap ->
                     showSketchPad = false
                     scope.launch {
@@ -2609,9 +2860,10 @@ fun NoteEditorScreen(
                         )
                         bitmap.recycle()
                         saved.onSuccess { attachment ->
-                            onAddAttachment(attachment)
+                            handleInsertInlineAttachment(attachment)
                             showEditorToast("Sketch added")
                         }.onFailure {
+                            pendingAttachmentInsertTarget = null
                             showEditorToast("Could not save sketch")
                         }
                     }
@@ -2746,12 +2998,277 @@ private fun AmbientEditorBackdrop(
     }
 }
 
+@Composable
+private fun InlineBodySegmentField(
+    noteId: String,
+    segment: InlineTextSegment,
+    bodySpans: List<RichTextSpan>,
+    globalBodySelection: TextRange,
+    externalContentVersion: Int,
+    externalSelection: TextRange?,
+    segmentSelectionSyncNonce: Int,
+    pendingSelectionOverride: Pair<String, TextRange>?,
+    bodyImeResyncNonce: Int,
+    hideCursorHandles: Boolean,
+    textStyle: TextStyle,
+    placeholder: String?,
+    placeholderColor: Color,
+    minHeight: Dp,
+    topTapPadding: Dp,
+    bottomPadding: Dp,
+    isDark: Boolean,
+    findQuery: String,
+    activeMatch: FindMatch?,
+    matchHighlightBg: Color,
+    activeMatchBg: Color,
+    activeMatchText: Color,
+    focusRequester: FocusRequester,
+    semanticsLabel: String,
+    onSegmentEdit: (InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
+    onFocusChanged: (Boolean, TextRange) -> Unit,
+    onTextLayout: (TextLayoutResult) -> Unit,
+    onTopInParent: (Float) -> Unit,
+    onPendingSelectionConsumed: (String) -> Unit,
+    onLocalValueChanged: (TextFieldValue) -> Unit,
+    onBackspaceAtStart: (() -> Unit)? = null,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    val liveSlice = remember(noteId, segment.stableKey) {
+        LiveSegmentSliceState(
+            rawStart = segment.rawStart,
+            rawEnd = segment.rawEnd,
+            displayText = segment.displayText,
+            hasTrailingSeparator = segment.hasTrailingSeparator,
+        )
+    }
+    liveSlice.rawStart = segment.rawStart
+    liveSlice.rawEnd = segment.rawEnd
+    liveSlice.displayText = segment.displayText
+    liveSlice.hasTrailingSeparator = segment.hasTrailingSeparator
+
+    var fieldValue by remember(noteId, segment.stableKey) {
+        mutableStateOf(
+            TextFieldValue(
+                text = segment.displayText,
+                selection = mapGlobalSelectionToSegment(globalBodySelection, segment),
+            ),
+        )
+    }
+    var lastExternalVersion by remember(noteId, segment.stableKey) {
+        mutableIntStateOf(externalContentVersion)
+    }
+    var lastSyncNonce by remember(noteId, segment.stableKey) {
+        mutableIntStateOf(segmentSelectionSyncNonce)
+    }
+
+    if (lastExternalVersion != externalContentVersion) {
+        lastExternalVersion = externalContentVersion
+        val overrideSel = pendingSelectionOverride
+            ?.takeIf { it.first == segment.stableKey }
+            ?.second
+            ?.let { sel ->
+                TextRange(
+                    sel.start.coerceIn(0, segment.displayText.length),
+                    sel.end.coerceIn(0, segment.displayText.length),
+                )
+            }
+        fieldValue = TextFieldValue(
+            text = segment.displayText,
+            selection = overrideSel ?: mapGlobalSelectionToSegment(externalSelection ?: globalBodySelection, segment),
+        )
+        if (overrideSel != null) {
+            lastSyncNonce = segmentSelectionSyncNonce
+            onPendingSelectionConsumed(segment.stableKey)
+        }
+    } else if (lastSyncNonce != segmentSelectionSyncNonce) {
+        lastSyncNonce = segmentSelectionSyncNonce
+        val overrideSel = pendingSelectionOverride
+            ?.takeIf { it.first == segment.stableKey }
+            ?.second
+        if (overrideSel != null) {
+            val clamped = TextRange(
+                overrideSel.start.coerceIn(0, segment.displayText.length),
+                overrideSel.end.coerceIn(0, segment.displayText.length),
+            )
+            fieldValue = TextFieldValue(segment.displayText, clamped)
+            onPendingSelectionConsumed(segment.stableKey)
+        } else if (fieldValue.text != segment.displayText) {
+            fieldValue = TextFieldValue(
+                text = segment.displayText,
+                selection = mapGlobalSelectionToSegment(globalBodySelection, segment),
+            )
+        }
+    } else if (fieldValue.text != segment.displayText) {
+        fieldValue = TextFieldValue(
+            text = segment.displayText,
+            selection = mapGlobalSelectionToSegment(globalBodySelection, segment),
+        )
+    }
+
+    SideEffect {
+        onLocalValueChanged(fieldValue)
+    }
+
+    val segmentSpans = remember(bodySpans, segment.rawStart, segment.displayText.length) {
+        RichTextSpanEngine.sliceSpans(
+            bodySpans,
+            segment.rawStart,
+            segment.rawStart + segment.displayText.length,
+        )
+    }
+    val segmentTransformation = remember(
+        segmentSpans,
+        isDark,
+        findQuery,
+        activeMatch,
+        segment.rawStart,
+        matchHighlightBg,
+        activeMatchBg,
+        activeMatchText,
+    ) {
+        RichTextSpanEngine.buildVisualTransformation(
+            spans = segmentSpans,
+            isDark = isDark,
+            findQuery = findQuery,
+            activeMatch = activeMatch,
+            highlightBackground = matchHighlightBg,
+            activeBackground = activeMatchBg,
+            activeTextColor = activeMatchText,
+            sectionRangeOffset = segment.rawStart,
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { onTopInParent(it.positionInParent().y) },
+    ) {
+        // Zero-dead-zone tap strip directly beneath an attachment so tapping the bottom edge of
+        // any image, drawing, or audio card immediately places the cursor right below it.
+        if (topTapPadding > 0.dp) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topTapPadding)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            val startSel = TextRange(0)
+                            val prevVal = fieldValue
+                            val nextVal = prevVal.copy(selection = startSel)
+                            val liveSeg = segment.copy(
+                                rawStart = liveSlice.rawStart,
+                                rawEnd = liveSlice.rawEnd,
+                                displayText = prevVal.text,
+                                hasTrailingSeparator = liveSlice.hasTrailingSeparator,
+                            )
+                            val outcome = onSegmentEdit(liveSeg, prevVal, nextVal)
+                            fieldValue = outcome.fieldValue
+                            onLocalValueChanged(outcome.fieldValue)
+                            runCatching { focusRequester.requestFocus() }
+                            keyboardController?.show()
+                        },
+                    ),
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight)
+                .padding(bottom = bottomPadding),
+        ) {
+            if (!placeholder.isNullOrEmpty() && fieldValue.text.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = textStyle.copy(color = placeholderColor),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            CompactCursorHandleScope(
+                hideHandles = hideCursorHandles || fieldValue.selection.collapsed,
+            ) {
+                val resyncNonce = bodyImeResyncNonce
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = { incoming ->
+                        @Suppress("UNUSED_EXPRESSION")
+                        resyncNonce
+                        val previousVal = fieldValue
+                        val liveSeg = segment.copy(
+                            rawStart = liveSlice.rawStart,
+                            rawEnd = liveSlice.rawEnd,
+                            displayText = previousVal.text,
+                            hasTrailingSeparator = liveSlice.hasTrailingSeparator,
+                        )
+                        val outcome = onSegmentEdit(liveSeg, previousVal, incoming)
+                        if (outcome.textChanged) {
+                            liveSlice.rawStart = outcome.rawStart
+                            liveSlice.rawEnd = outcome.rawEnd
+                            liveSlice.displayText = outcome.fieldValue.text
+                        }
+                        fieldValue = outcome.fieldValue
+                        onLocalValueChanged(outcome.fieldValue)
+                    },
+                    textStyle = textStyle,
+                    cursorBrush = SolidColor(colorScheme.primary),
+                    visualTransformation = segmentTransformation,
+                    onTextLayout = onTextLayout,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = minHeight / EDITOR_HANDLE_SCALE)
+                        .focusRequester(focusRequester)
+                        .then(
+                            if (onBackspaceAtStart != null) {
+                                Modifier.onPreviewKeyEvent { keyEvent ->
+                                    if (
+                                        keyEvent.type == KeyEventType.KeyDown &&
+                                        keyEvent.key == Key.Backspace &&
+                                        fieldValue.selection.collapsed &&
+                                        fieldValue.selection.start == 0 &&
+                                        liveSlice.rawStart > 0
+                                    ) {
+                                        onBackspaceAtStart()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .onFocusChanged { focusState ->
+                            onFocusChanged(focusState.isFocused, fieldValue.selection)
+                        }
+                        .semantics { contentDescription = semanticsLabel },
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VerticalNotePageContent(
     uiState: EditorUiState,
-    bodyTextFieldValue: TextFieldValue,
+    bodyText: String,
     bodySpans: List<RichTextSpan>,
+    attachments: List<NoteAttachment>,
+    globalBodySelection: TextRange,
+    activeSegmentKey: String,
+    pendingSegmentFocusKey: String?,
+    pendingSegmentSelectionOverride: Pair<String, TextRange>?,
+    bodyFocusRequestNonce: Int,
+    segmentSelectionSyncNonce: Int,
+    pendingScrollToSegmentKey: String?,
+    pendingScrollToSegmentNonce: Int,
     bodyImeResyncNonce: Int,
     typingStyle: RichTextStyle,
     isBodyFocused: Boolean,
@@ -2776,8 +3293,10 @@ private fun VerticalNotePageContent(
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
-    onBodyValueChange: (TextFieldValue) -> Unit,
-    onBodyFocusChanged: (Boolean) -> Unit,
+    onSegmentEdit: (InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
+    onSegmentFocusChanged: (String, Boolean, TextRange, InlineTextSegment) -> Unit,
+    onPendingSegmentFocusConsumed: (String) -> Unit,
+    onPendingSegmentSelectionConsumed: (String) -> Unit,
     onEmptyCanvasTap: () -> Unit,
     onToggleCompletedExpanded: () -> Unit,
     onToggleChecklistItem: (String) -> Unit,
@@ -2803,43 +3322,117 @@ private fun VerticalNotePageContent(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
 
-    // Pure live WindowInsets.ime (no imeAnimationTarget) so the bottom clearance Spacer grows
-    // 1:1 with the rising keyboard and caret auto-scroll pushes long text up smoothly along with
-    // the toolbar instead of teleporting/jerking before the keyboard arrives.
     val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
 
     var viewportHeightPx by remember { mutableIntStateOf(0) }
     var viewportTopInRootPx by remember { mutableFloatStateOf(0f) }
     var titleTopPx by remember { mutableFloatStateOf(0f) }
-    var bodyTopPx by remember { mutableFloatStateOf(0f) }
     var titleLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    var bodyLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
     var focusedChecklistBoundsInRoot by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
+    val segmentFocusRequesters = remember(uiState.noteId) { mutableMapOf<String, FocusRequester>() }
+    fun focusRequesterForSegment(key: String): FocusRequester =
+        if (key == InlineDocumentEngine.START_SEGMENT_KEY) {
+            bodyFocusRequester
+        } else {
+            segmentFocusRequesters.getOrPut(key) { FocusRequester() }
+        }
+
+    val segmentTopPxMap = remember(uiState.noteId) { mutableStateMapOf<String, Float>() }
+    val segmentLayoutMap = remember(uiState.noteId) { mutableStateMapOf<String, TextLayoutResult>() }
+    val segmentValuesMap = remember(uiState.noteId) { mutableStateMapOf<String, TextFieldValue>() }
+    val attachmentTopPxMap = remember(uiState.noteId) { mutableStateMapOf<String, Float>() }
+
+    val blocks = remember(bodyText, attachments) {
+        InlineDocumentEngine.buildBlocks(bodyText, attachments)
+    }
+
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
-    val latestBodyValue by rememberUpdatedState(bodyTextFieldValue)
+    val latestActiveSegmentKey by rememberUpdatedState(activeSegmentKey)
     val latestFocusedChecklistId by rememberUpdatedState(focusedChecklistItemId)
+    val latestBlocks by rememberUpdatedState(blocks)
 
     val contentTopPaddingPx = with(density) { 20.dp.toPx() }
     val topSafeMarginPx = with(density) { 24.dp.toPx() }
     val comfortableBottomMarginPx = with(density) { 28.dp.toPx() }
 
-    // Auto-scroll to keep the active body caret comfortably above the floating toolbar & keyboard
-    // without reading WindowInsets.ime during Composition (zero per-frame editor recomposition).
+    // Reliably focus the requested inline body segment and show IME
+    LaunchedEffect(bodyFocusRequestNonce) {
+        if (bodyFocusRequestNonce > 0) {
+            val targetKey = pendingSegmentFocusKey ?: latestActiveSegmentKey
+            withFrameNanos { }
+            val requester = focusRequesterForSegment(targetKey)
+            val focused = runCatching { requester.requestFocus() }.isSuccess
+            if (!focused) {
+                delay(60L)
+                runCatching { requester.requestFocus() }
+            }
+            onPendingSegmentFocusConsumed(targetKey)
+            keyboardController?.show()
+        }
+    }
+
+    // Smoothly scroll newly inserted attachment + ready-to-tap space below it into view
+    LaunchedEffect(pendingScrollToSegmentNonce) {
+        if (pendingScrollToSegmentNonce <= 0) return@LaunchedEffect
+        val segKey = pendingScrollToSegmentKey ?: return@LaunchedEffect
+        withFrameNanos { }
+        withFrameNanos { }
+        if (viewportHeightPx <= 0) return@LaunchedEffect
+        val segTop = segmentTopPxMap[segKey] ?: return@LaunchedEffect
+        val attId = segKey.removePrefix("seg_after_").takeIf { it != segKey }
+        val attTop = attId?.let { attachmentTopPxMap[it] }
+        val occludedBottomPx = imeAboveNavInsets.getBottom(density).toFloat().coerceAtLeast(0f)
+        val visibleHeightPx = (viewportHeightPx - occludedBottomPx).coerceAtLeast(1f)
+        val spaceBelowPx = with(density) { 88.dp.toPx() }
+        val desiredBottomInContent = contentTopPaddingPx + segTop + spaceBelowPx
+        val desiredTopInContent = contentTopPaddingPx + (attTop ?: segTop) - topSafeMarginPx
+        val currentTop = scrollState.value.toFloat()
+        val currentBottom = currentTop + visibleHeightPx
+        val targetScroll = when {
+            desiredBottomInContent > currentBottom -> {
+                val revealBottom = desiredBottomInContent - visibleHeightPx
+                if (attTop != null && revealBottom > desiredTopInContent) {
+                    desiredTopInContent
+                } else {
+                    revealBottom
+                }
+            }
+            desiredTopInContent < currentTop -> desiredTopInContent
+            else -> null
+        }
+        if (targetScroll != null) {
+            val clamped = targetScroll.roundToInt().coerceIn(0, scrollState.maxValue)
+            if (clamped != scrollState.value) {
+                scrollState.animateScrollTo(
+                    value = clamped,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                )
+            }
+        }
+    }
+
+    // Auto-scroll to keep the active segment caret comfortably above the floating toolbar & keyboard
     LaunchedEffect(scrollState, imeAboveNavInsets, density) {
         var wasFocused = latestIsBodyFocused
         var lastAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
         var lastAutoScrollMaxScroll = scrollState.maxValue
-        var lastAutoScrollTextLength = latestBodyValue.text.length
-        var lastAutoScrollSelection = latestBodyValue.selection
+        var lastAutoScrollTextLength = segmentValuesMap[latestActiveSegmentKey]?.text?.length ?: 0
+        var lastAutoScrollSelection = segmentValuesMap[latestActiveSegmentKey]?.selection ?: TextRange(0)
+        var lastAutoScrollSegKey = latestActiveSegmentKey
         snapshotFlow {
+            val segKey = latestActiveSegmentKey
+            val segVal = segmentValuesMap[segKey]
             VerticalCaretScrollState(
                 isFocused = latestIsBodyFocused,
-                selection = latestBodyValue.selection,
-                textLength = latestBodyValue.text.length,
-                layout = bodyLayoutResult,
+                activeSegmentKey = segKey,
+                selection = segVal?.selection ?: TextRange(0),
+                textLength = segVal?.text?.length ?: 0,
+                segmentTopPx = segmentTopPxMap[segKey] ?: 0f,
+                layout = segmentLayoutMap[segKey],
                 imeLiftPx = imeAboveNavInsets.getBottom(density),
                 viewportHeightPx = viewportHeightPx,
                 maxScroll = scrollState.maxValue,
@@ -2848,7 +3441,9 @@ private fun VerticalNotePageContent(
             val justGainedFocus = state.isFocused && !wasFocused
             wasFocused = state.isFocused
             val textOrSelectionChanged =
-                state.textLength != lastAutoScrollTextLength || state.selection != lastAutoScrollSelection
+                state.activeSegmentKey != lastAutoScrollSegKey ||
+                    state.textLength != lastAutoScrollTextLength ||
+                    state.selection != lastAutoScrollSelection
             val imeTrackingStep = state.imeLiftPx != lastAutoScrollImeLiftPx ||
                 (!textOrSelectionChanged && state.maxScroll != lastAutoScrollMaxScroll)
             if (!state.isFocused || state.viewportHeightPx <= 0 || (justGainedFocus && state.imeLiftPx == 0)) {
@@ -2856,6 +3451,7 @@ private fun VerticalNotePageContent(
                 lastAutoScrollMaxScroll = state.maxScroll
                 lastAutoScrollTextLength = state.textLength
                 lastAutoScrollSelection = state.selection
+                lastAutoScrollSegKey = state.activeSegmentKey
                 return@collect
             }
             val layout = state.layout ?: return@collect
@@ -2866,12 +3462,13 @@ private fun VerticalNotePageContent(
             lastAutoScrollMaxScroll = state.maxScroll
             lastAutoScrollTextLength = state.textLength
             lastAutoScrollSelection = state.selection
+            lastAutoScrollSegKey = state.activeSegmentKey
             val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
             val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
             val occludedBottomPx = state.imeLiftPx.toFloat().coerceAtLeast(0f)
-            val cursorTopInContent = contentTopPaddingPx + bodyTopPx + cursorRect.top
-            val cursorBottomInContent = contentTopPaddingPx + bodyTopPx + cursorRect.bottom
+            val cursorTopInContent = contentTopPaddingPx + state.segmentTopPx + cursorRect.top
+            val cursorBottomInContent = contentTopPaddingPx + state.segmentTopPx + cursorRect.bottom
             val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - comfortableBottomMarginPx)
                 .coerceAtLeast(topSafeMarginPx + cursorRect.height)
 
@@ -2940,15 +3537,25 @@ private fun VerticalNotePageContent(
         }
     }
 
-    // Scroll smoothly to bring the active Find-in-Note match into view
-    LaunchedEffect(activeMatch, titleLayoutResult, bodyLayoutResult) {
+    // Scroll smoothly to bring the active Find-in-Note match into view across title or any inline segment
+    LaunchedEffect(activeMatch, titleLayoutResult, segmentLayoutMap.size) {
         val match = activeMatch ?: return@LaunchedEffect
-        val (layout, baseTop) = when (match.section) {
-            FindSection.TITLE -> titleLayoutResult to titleTopPx
-            FindSection.BODY -> bodyLayoutResult to bodyTopPx
+        val (layout, baseTop, localOffset) = when (match.section) {
+            FindSection.TITLE -> Triple(titleLayoutResult, titleTopPx, match.start)
+            FindSection.BODY -> {
+                val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
+                    blocks = latestBlocks,
+                    globalOffset = match.start,
+                )
+                Triple(
+                    segmentLayoutMap[targetSeg.stableKey],
+                    segmentTopPxMap[targetSeg.stableKey] ?: 0f,
+                    (match.start - targetSeg.rawStart).coerceAtLeast(0),
+                )
+            }
         }
         if (layout != null) {
-            val safeOffset = match.start.coerceIn(0, layout.layoutInput.text.length)
+            val safeOffset = localOffset.coerceIn(0, layout.layoutInput.text.length)
             val box = runCatching { layout.getBoundingBox(safeOffset) }.getOrNull()
             if (box != null) {
                 val marginPx = with(density) { 80.dp.toPx() }
@@ -2975,25 +3582,6 @@ private fun VerticalNotePageContent(
         NoteFindHelper.highlightTransformation(
             query = findQuery,
             section = FindSection.TITLE,
-            activeMatch = activeMatch,
-            highlightBackground = matchHighlightBg,
-            activeBackground = activeMatchBg,
-            activeTextColor = activeMatchText,
-        )
-    }
-    val bodyTransformation = remember(
-        bodySpans,
-        isDark,
-        findQuery,
-        activeMatch,
-        matchHighlightBg,
-        activeMatchBg,
-        activeMatchText,
-    ) {
-        RichTextSpanEngine.buildVisualTransformation(
-            spans = bodySpans,
-            isDark = isDark,
-            findQuery = findQuery,
             activeMatch = activeMatch,
             highlightBackground = matchHighlightBg,
             activeBackground = activeMatchBg,
@@ -3103,7 +3691,6 @@ private fun VerticalNotePageContent(
                                 val overflow = parts.getOrNull(1).orEmpty()
                                 if (overflow.isNotEmpty()) {
                                     onOverflowIntoBody(overflow)
-                                    runCatching { bodyFocusRequester.requestFocus() }
                                 } else {
                                     onTitleNext()
                                 }
@@ -3132,7 +3719,7 @@ private fun VerticalNotePageContent(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Body input (character-range formatting comes exclusively from RichTextSpanEngine)
+            // Body & inline attachments (interleaved seamlessly at cursor anchor offsets)
             val bodyTextStyle = MaterialTheme.typography.bodyLarge.copy(
                 color = colorScheme.onSurface,
                 fontSize = fontSizeSp.sp,
@@ -3140,54 +3727,90 @@ private fun VerticalNotePageContent(
                 textAlign = textAlign,
             )
             val hasChecklist = uiState.checklistItems.isNotEmpty()
-            val showBodyField = !hasChecklist || bodyTextFieldValue.text.isNotEmpty()
+            val showBodyField = !hasChecklist || bodyText.isNotEmpty()
             if (showBodyField) {
-                val bodyMinHeight = when {
-                    hasChecklist -> 40.dp
-                    uiState.attachments.isNotEmpty() -> 140.dp
-                    else -> 320.dp
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = bodyMinHeight)
-                        .onGloballyPositioned { bodyTopPx = it.positionInParent().y },
-                ) {
-                    if (bodyTextFieldValue.text.isEmpty()) {
-                        Text(
-                            text = "Start writing...",
-                            style = bodyTextStyle.copy(color = metaColor.copy(alpha = 0.65f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    CompactCursorHandleScope(
-                        hideHandles = hideCursorHandles || bodyTextFieldValue.selection.collapsed,
-                    ) {
-                        val resyncNonce = bodyImeResyncNonce
-                        BasicTextField(
-                            value = bodyTextFieldValue,
-                            onValueChange = { incoming ->
-                                // Capturing resyncNonce forces CoreTextField's SideEffect to reset
-                                // EditProcessor when a stale IME echo was rejected.
-                                @Suppress("UNUSED_EXPRESSION")
-                                resyncNonce
-                                onBodyValueChange(incoming)
-                            },
-                            textStyle = bodyTextStyle,
-                            cursorBrush = SolidColor(colorScheme.primary),
-                            visualTransformation = bodyTransformation,
-                            onTextLayout = { bodyLayoutResult = it },
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = bodyMinHeight / EDITOR_HANDLE_SCALE)
-                                .focusRequester(bodyFocusRequester)
-                                .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                                .semantics { contentDescription = "Note body" },
-                        )
+                val hasAttachments = attachments.isNotEmpty()
+                val lastSegmentIndex = blocks.count { it is InlineDocumentBlock.TextBlock } - 1
+                blocks.forEach { block ->
+                    when (block) {
+                        is InlineDocumentBlock.TextBlock -> {
+                            val seg = block.segment
+                            val isFirstSeg = seg.segmentIndex == 0
+                            val isLastSeg = seg.segmentIndex == lastSegmentIndex
+                            val segMinHeight = when {
+                                !hasAttachments -> if (hasChecklist) 40.dp else 320.dp
+                                isLastSeg -> if (hasChecklist) 48.dp else 140.dp
+                                isFirstSeg -> if (seg.displayText.isEmpty()) 18.dp else 28.dp
+                                else -> 32.dp // Tappable gap between adjacent attachments
+                            }
+                            val segTopTapPadding = if (!isFirstSeg) 12.dp else 0.dp
+                            val segBottomPadding = if (!isLastSeg) 10.dp else 0.dp
+                            val placeholderText = if (!hasAttachments && isFirstSeg) "Start writing..." else null
+                            val semanticsLabel = if (isFirstSeg && !hasAttachments) {
+                                "Note body"
+                            } else {
+                                "Note body section ${seg.segmentIndex + 1}"
+                            }
+                            key(seg.stableKey) {
+                                InlineBodySegmentField(
+                                    noteId = uiState.noteId,
+                                    segment = seg,
+                                    bodySpans = bodySpans,
+                                    globalBodySelection = globalBodySelection,
+                                    externalContentVersion = uiState.externalContentVersion,
+                                    externalSelection = uiState.externalSelection,
+                                    segmentSelectionSyncNonce = segmentSelectionSyncNonce,
+                                    pendingSelectionOverride = pendingSegmentSelectionOverride,
+                                    bodyImeResyncNonce = bodyImeResyncNonce,
+                                    hideCursorHandles = hideCursorHandles,
+                                    textStyle = bodyTextStyle,
+                                    placeholder = placeholderText,
+                                    placeholderColor = metaColor.copy(alpha = 0.65f),
+                                    minHeight = segMinHeight,
+                                    topTapPadding = segTopTapPadding,
+                                    bottomPadding = segBottomPadding,
+                                    isDark = isDark,
+                                    findQuery = findQuery,
+                                    activeMatch = activeMatch,
+                                    matchHighlightBg = matchHighlightBg,
+                                    activeMatchBg = activeMatchBg,
+                                    activeMatchText = activeMatchText,
+                                    focusRequester = focusRequesterForSegment(seg.stableKey),
+                                    semanticsLabel = semanticsLabel,
+                                    onSegmentEdit = onSegmentEdit,
+                                    onFocusChanged = { focused, localSel ->
+                                        onSegmentFocusChanged(seg.stableKey, focused, localSel, seg)
+                                    },
+                                    onTextLayout = { layout ->
+                                        segmentLayoutMap[seg.stableKey] = layout
+                                    },
+                                    onTopInParent = { topPx ->
+                                        segmentTopPxMap[seg.stableKey] = topPx
+                                    },
+                                    onPendingSelectionConsumed = onPendingSegmentSelectionConsumed,
+                                    onLocalValueChanged = { value ->
+                                        segmentValuesMap[seg.stableKey] = value
+                                    },
+                                )
+                            }
+                        }
+                        is InlineDocumentBlock.AttachmentBlock -> {
+                            key(block.stableKey) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onGloballyPositioned { coords ->
+                                            attachmentTopPxMap[block.attachment.id] = coords.positionInParent().y
+                                        },
+                                ) {
+                                    InlineAttachmentCard(
+                                        attachment = block.attachment,
+                                        isDark = isDark,
+                                        onRemove = { onRemoveAttachment(block.attachment) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3231,20 +3854,17 @@ private fun VerticalNotePageContent(
                 )
             }
 
-            if (uiState.attachments.isNotEmpty()) {
+            // Pure checklist note with no body text: render attachments cleanly below the checklist
+            if (!showBodyField && attachments.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
                 NoteAttachmentsSection(
-                    attachments = uiState.attachments,
+                    attachments = attachments,
                     isDark = isDark,
                     onRemoveAttachment = onRemoveAttachment,
                 )
             }
 
             // Recomposition-free bottom clearance above the lifted note card bottom edge.
-            // The parent Column already applies 20.dp bottom padding, and the card's visible bottom
-            // lifts 1:1 by `imeLift` (staying 10.dp above the floating toolbar), so `imeLift + 8.dp`
-            // (+ 20.dp Column padding) keeps a consistent 28.dp breathing margin above the rounded
-            // card bottom whether the keyboard is up or down.
             Spacer(
                 modifier = Modifier.layout { measurable, constraints ->
                     val imeLift = imeAboveNavInsets.getBottom(this)
@@ -3269,9 +3889,17 @@ private fun HorizontalNotePagerContent(
     showPageIndicator: Boolean,
     bodyText: String,
     bodySpans: List<RichTextSpan>,
+    attachments: List<NoteAttachment>,
     bodyImeResyncNonce: Int,
     typingStyle: RichTextStyle,
     globalBodySelection: TextRange,
+    activeSegmentKey: String,
+    pendingSegmentFocusKey: String?,
+    pendingSegmentSelectionOverride: Pair<String, TextRange>?,
+    bodyFocusRequestNonce: Int,
+    segmentSelectionSyncNonce: Int,
+    pendingScrollToSegmentKey: String?,
+    pendingScrollToSegmentNonce: Int,
     horizontalEditNonce: Int,
     isBodyFocused: Boolean,
     hideCursorHandles: Boolean,
@@ -3295,9 +3923,12 @@ private fun HorizontalNotePagerContent(
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
-    onPageBodyValueChange: (NotePage, TextFieldValue, TextFieldValue) -> HorizontalPageEditOutcome,
+    onHorizontalPageStateChanged: (Int, List<NotePage>) -> Unit,
+    onPageSegmentEdit: (Int, InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
     onPageBackspaceAtStart: (NotePage) -> Unit,
-    onBodyFocusChanged: (Boolean) -> Unit,
+    onSegmentFocusChanged: (Int, String, Boolean, TextRange, InlineTextSegment) -> Unit,
+    onPendingSegmentFocusConsumed: (String) -> Unit,
+    onPendingSegmentSelectionConsumed: (String) -> Unit,
     onEmptyCanvasTap: () -> Unit,
     onClosePopovers: () -> Unit,
     onToggleCompletedExpanded: () -> Unit,
@@ -3324,10 +3955,12 @@ private fun HorizontalNotePagerContent(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val textMeasurer = rememberTextMeasurer()
     val metaColor = if (hasCustomBackground) colorScheme.onSurfaceVariant else colorScheme.outline
     val imeAboveNavInsets = WindowInsets.ime.exclude(WindowInsets.navigationBars)
     val latestIsBodyFocused by rememberUpdatedState(isBodyFocused)
+    val latestActiveSegmentKey by rememberUpdatedState(activeSegmentKey)
     val pageContentTopPaddingPx = with(density) { 4.dp.toPx() }
     val pageTopSafeMarginPx = with(density) { 12.dp.toPx() }
     val pageComfortableBottomMarginPx = with(density) { 20.dp.toPx() }
@@ -3396,16 +4029,39 @@ private fun HorizontalNotePagerContent(
                 subsequentPageMaxHeightPx = subsequentPageBodyMaxHeightPx,
             )
         }
+        val pageAttachmentBuckets = remember(pages, attachments, bodyText.length) {
+            InlineDocumentEngine.partitionAttachmentsByPage(
+                pages = pages,
+                attachments = attachments,
+                fullContentLength = bodyText.length,
+            )
+        }
 
         val pagerState = rememberPagerState(
             initialPage = 0,
             pageCount = { pages.size },
         )
-        val pageFocusRequesters = remember(uiState.noteId) { mutableMapOf<Int, FocusRequester>() }
-        fun focusRequesterForPage(index: Int): FocusRequester =
-            if (index == 0) bodyFocusRequester else pageFocusRequesters.getOrPut(index) { FocusRequester() }
+
+        // Report active page & page slices up to NoteEditorScreen so `+` inserts on the visible page
+        LaunchedEffect(pagerState.currentPage, pages) {
+            onHorizontalPageStateChanged(
+                pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
+                pages,
+            )
+        }
+
+        val pageSegmentFocusRequesters = remember(uiState.noteId) {
+            mutableMapOf<Pair<Int, String>, FocusRequester>()
+        }
+        fun focusRequesterFor(pageIndex: Int, segKey: String): FocusRequester =
+            if (pageIndex == 0 && segKey == InlineDocumentEngine.START_SEGMENT_KEY) {
+                bodyFocusRequester
+            } else {
+                pageSegmentFocusRequesters.getOrPut(pageIndex to segKey) { FocusRequester() }
+            }
 
         val latestPages by rememberUpdatedState(pages)
+        val latestBuckets by rememberUpdatedState(pageAttachmentBuckets)
         val latestGlobalSelection by rememberUpdatedState(globalBodySelection)
         val latestExternalSelection by rememberUpdatedState(uiState.externalSelection)
 
@@ -3413,6 +4069,23 @@ private fun HorizontalNotePagerContent(
         LaunchedEffect(pages.size) {
             if (pagerState.currentPage >= pages.size) {
                 pagerState.scrollToPage((pages.size - 1).coerceAtLeast(0))
+            }
+        }
+
+        // Reliably focus requested segment on the current Horizontal page
+        LaunchedEffect(bodyFocusRequestNonce) {
+            if (bodyFocusRequestNonce > 0) {
+                val targetKey = pendingSegmentFocusKey ?: latestActiveSegmentKey
+                val pageIdx = pagerState.currentPage.coerceIn(0, (latestPages.size - 1).coerceAtLeast(0))
+                withFrameNanos { }
+                val requester = focusRequesterFor(pageIdx, targetKey)
+                val focused = runCatching { requester.requestFocus() }.isSuccess
+                if (!focused) {
+                    delay(60L)
+                    runCatching { requester.requestFocus() }
+                }
+                onPendingSegmentFocusConsumed(targetKey)
+                keyboardController?.show()
             }
         }
 
@@ -3426,7 +4099,20 @@ private fun HorizontalNotePagerContent(
             ).coerceIn(0, (currentPages.size - 1).coerceAtLeast(0))
             if (targetPage != pagerState.currentPage) {
                 pagerState.scrollToPage(targetPage)
-                val targetRequester = focusRequesterForPage(targetPage)
+                val pageAtts = latestBuckets.getOrElse(targetPage) { emptyList() }
+                val prevAttId = latestBuckets.take(targetPage).flatten().lastOrNull()?.id
+                val targetBlocks = InlineDocumentEngine.buildBlocks(
+                    content = bodyText,
+                    attachments = pageAtts,
+                    rangeStart = currentPages[targetPage].startIndex,
+                    rangeEnd = currentPages[targetPage].endIndex,
+                    precedingAttachmentId = prevAttId,
+                )
+                val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
+                    blocks = targetBlocks,
+                    globalOffset = latestGlobalSelection.end,
+                )
+                val targetRequester = focusRequesterFor(targetPage, targetSeg.stableKey)
                 val focusedNow = runCatching { targetRequester.requestFocus() }.isSuccess
                 if (!focusedNow) {
                     withFrameNanos { }
@@ -3439,16 +4125,41 @@ private fun HorizontalNotePagerContent(
         LaunchedEffect(uiState.noteId, uiState.externalContentVersion) {
             if (uiState.externalContentVersion <= 0) return@LaunchedEffect
             val desired = latestExternalSelection ?: return@LaunchedEffect
+            // Skip page jump when we intentionally pinned an attachment to the current page
             val currentPages = latestPages
-            val targetPage = NotePaginator.pageIndexForContentOffset(
-                pages = currentPages,
-                offset = desired.end,
+            val focusKey = uiState.externalFocusSegmentKey
+            val pinnedPageIndex = if (focusKey != null && focusKey.startsWith("seg_after_")) {
+                val attId = focusKey.removePrefix("seg_after_")
+                latestBuckets.indexOfFirst { bucket -> bucket.any { it.id == attId } }
+                    .takeIf { it >= 0 }
+            } else {
+                null
+            }
+            val targetPage = (
+                pinnedPageIndex ?: NotePaginator.pageIndexForContentOffset(
+                    pages = currentPages,
+                    offset = desired.end,
+                )
             ).coerceIn(0, (currentPages.size - 1).coerceAtLeast(0))
             if (targetPage != pagerState.currentPage) {
                 val shouldTransferFocus = latestIsBodyFocused
                 pagerState.scrollToPage(targetPage)
                 if (shouldTransferFocus) {
-                    val targetRequester = focusRequesterForPage(targetPage)
+                    val pageAtts = latestBuckets.getOrElse(targetPage) { emptyList() }
+                    val prevAttId = latestBuckets.take(targetPage).flatten().lastOrNull()?.id
+                    val targetBlocks = InlineDocumentEngine.buildBlocks(
+                        content = bodyText,
+                        attachments = pageAtts,
+                        rangeStart = currentPages[targetPage].startIndex,
+                        rangeEnd = currentPages[targetPage].endIndex,
+                        precedingAttachmentId = prevAttId,
+                    )
+                    val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
+                        blocks = targetBlocks,
+                        globalOffset = desired.end,
+                        preferredSegmentKey = focusKey,
+                    )
+                    val targetRequester = focusRequesterFor(targetPage, targetSeg.stableKey)
                     val focusedNow = runCatching { targetRequester.requestFocus() }.isSuccess
                     if (!focusedNow) {
                         withFrameNanos { }
@@ -3487,67 +4198,109 @@ private fun HorizontalNotePagerContent(
             modifier = Modifier.fillMaxSize(),
         ) { pageIndex ->
             val page: NotePage = pages.getOrElse(pageIndex) { pages.last() }
+            val pageAttachments = pageAttachmentBuckets.getOrElse(pageIndex) { emptyList() }
+            val precedingAttachmentId = remember(pageAttachmentBuckets, pageIndex) {
+                pageAttachmentBuckets.take(pageIndex).flatten().lastOrNull()?.id
+            }
+            val pageBlocks = remember(bodyText, pageAttachments, page.startIndex, page.endIndex, precedingAttachmentId) {
+                InlineDocumentEngine.buildBlocks(
+                    content = bodyText,
+                    attachments = pageAttachments,
+                    rangeStart = page.startIndex,
+                    rangeEnd = page.endIndex,
+                    precedingAttachmentId = precedingAttachmentId,
+                )
+            }
+            val pageSegments = remember(pageBlocks) {
+                pageBlocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
+            }
+
             val pageScroll = rememberScrollState()
-            val pageFocusRequester = remember(uiState.noteId, pageIndex) {
-                focusRequesterForPage(pageIndex)
-            }
             var pageViewportHeightPx by remember { mutableIntStateOf(0) }
-            var pageBodyTopPx by remember { mutableFloatStateOf(0f) }
-            var pageBodyLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+            val pageSegTopPxMap = remember(uiState.noteId, pageIndex) { mutableStateMapOf<String, Float>() }
+            val pageSegLayoutMap = remember(uiState.noteId, pageIndex) { mutableStateMapOf<String, TextLayoutResult>() }
+            val pageSegValuesMap = remember(uiState.noteId, pageIndex) { mutableStateMapOf<String, TextFieldValue>() }
+            val pageAttTopPxMap = remember(uiState.noteId, pageIndex) { mutableStateMapOf<String, Float>() }
+            val latestPageBlocks by rememberUpdatedState(pageBlocks)
 
-            // Track live page slice indices synchronously so rapid multi-keystroke bursts before
-            // recomposition splice cleanly instead of duplicating trailing characters right of the cursor.
-            val liveSlice = remember(uiState.noteId, pageIndex) {
-                LivePageSliceState(
-                    startIndex = page.startIndex,
-                    endIndex = page.endIndex,
-                    syncedFullText = bodyText,
-                )
-            }
-            liveSlice.startIndex = page.startIndex
-            liveSlice.endIndex = page.endIndex
-            liveSlice.syncedFullText = bodyText
-
-            var pageFieldValue by remember(uiState.noteId, pageIndex) {
-                mutableStateOf(
-                    TextFieldValue(
-                        text = page.text,
-                        selection = mapGlobalSelectionToPage(globalBodySelection, page),
-                    ),
-                )
-            }
-            var lastHandledExternalVersion by remember(uiState.noteId, pageIndex) {
-                mutableIntStateOf(uiState.externalContentVersion)
-            }
-            if (lastHandledExternalVersion != uiState.externalContentVersion) {
-                lastHandledExternalVersion = uiState.externalContentVersion
-                val desired = uiState.externalSelection ?: globalBodySelection
-                pageFieldValue = TextFieldValue(
-                    text = page.text,
-                    selection = mapGlobalSelectionToPage(desired, page),
-                )
-            } else if (pageFieldValue.text != page.text) {
-                pageFieldValue = TextFieldValue(
-                    text = page.text,
-                    selection = mapGlobalSelectionToPage(globalBodySelection, page),
-                )
+            // Smoothly scroll this page vertically to reveal a newly added attachment + space below it
+            LaunchedEffect(pendingScrollToSegmentNonce, pageIndex) {
+                if (pendingScrollToSegmentNonce <= 0 || pagerState.currentPage != pageIndex) return@LaunchedEffect
+                val segKey = pendingScrollToSegmentKey ?: return@LaunchedEffect
+                withFrameNanos { }
+                withFrameNanos { }
+                if (pageViewportHeightPx <= 0) return@LaunchedEffect
+                val segTop = pageSegTopPxMap[segKey] ?: return@LaunchedEffect
+                val attId = segKey.removePrefix("seg_after_").takeIf { it != segKey }
+                val attTop = attId?.let { pageAttTopPxMap[it] }
+                val occludedBottomPx = imeAboveNavInsets.getBottom(density).toFloat().coerceAtLeast(0f)
+                val visibleHeightPx = (pageViewportHeightPx - occludedBottomPx).coerceAtLeast(1f)
+                val spaceBelowPx = with(density) { 80.dp.toPx() }
+                val desiredBottom = pageContentTopPaddingPx + segTop + spaceBelowPx
+                val desiredTop = pageContentTopPaddingPx + (attTop ?: segTop) - pageTopSafeMarginPx
+                val currentTop = pageScroll.value.toFloat()
+                val currentBottom = currentTop + visibleHeightPx
+                val targetScroll = when {
+                    desiredBottom > currentBottom -> {
+                        val revealBottom = desiredBottom - visibleHeightPx
+                        if (attTop != null && revealBottom > desiredTop) desiredTop else revealBottom
+                    }
+                    desiredTop < currentTop -> desiredTop
+                    else -> null
+                }
+                if (targetScroll != null) {
+                    val clamped = targetScroll.roundToInt().coerceIn(0, pageScroll.maxValue)
+                    if (clamped != pageScroll.value) {
+                        pageScroll.animateScrollTo(
+                            value = clamped,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        )
+                    }
+                }
             }
 
-            // Keep active caret on the current horizontal page visible above toolbar & keyboard
-            // without reading WindowInsets.ime during Composition.
+            // Scroll vertically inside a scrollable page to reveal an active Find-in-Note match
+            LaunchedEffect(activeMatch, pageIndex, pageSegLayoutMap.size) {
+                val match = activeMatch ?: return@LaunchedEffect
+                if (match.section != FindSection.BODY) return@LaunchedEffect
+                val matchPage = NotePaginator.pageIndexForContentOffset(pages, match.start)
+                if (matchPage != pageIndex) return@LaunchedEffect
+                val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
+                    blocks = latestPageBlocks,
+                    globalOffset = match.start,
+                )
+                val layout = pageSegLayoutMap[targetSeg.stableKey] ?: return@LaunchedEffect
+                val segTop = pageSegTopPxMap[targetSeg.stableKey] ?: 0f
+                val localOffset = (match.start - targetSeg.rawStart).coerceIn(0, layout.layoutInput.text.length)
+                val box = runCatching { layout.getBoundingBox(localOffset) }.getOrNull() ?: return@LaunchedEffect
+                val marginPx = with(density) { 64.dp.toPx() }
+                val targetY = (pageContentTopPaddingPx + segTop + box.top - marginPx)
+                    .roundToInt()
+                    .coerceIn(0, pageScroll.maxValue)
+                if (targetY != pageScroll.value) {
+                    pageScroll.animateScrollTo(targetY)
+                }
+            }
+
+            // Keep active caret on the current Horizontal page visible above toolbar & keyboard
             LaunchedEffect(pageScroll, imeAboveNavInsets, density, pageIndex) {
                 var wasFocused = latestIsBodyFocused
                 var lastPageAutoScrollImeLiftPx = imeAboveNavInsets.getBottom(density)
                 var lastPageAutoScrollMaxScroll = pageScroll.maxValue
-                var lastPageAutoScrollTextLength = pageFieldValue.text.length
-                var lastPageAutoScrollSelection = pageFieldValue.selection
+                var lastPageAutoScrollSegKey = latestActiveSegmentKey
+                var lastPageAutoScrollTextLength = pageSegValuesMap[latestActiveSegmentKey]?.text?.length ?: 0
+                var lastPageAutoScrollSelection = pageSegValuesMap[latestActiveSegmentKey]?.selection ?: TextRange(0)
                 snapshotFlow {
+                    val segKey = latestActiveSegmentKey
+                    val segVal = pageSegValuesMap[segKey]
                     HorizontalCaretScrollState(
                         isFocused = latestIsBodyFocused,
                         currentPage = pagerState.currentPage,
-                        selection = pageFieldValue.selection,
-                        textLength = pageFieldValue.text.length,
-                        layout = pageBodyLayoutResult,
+                        activeSegmentKey = segKey,
+                        selection = segVal?.selection ?: TextRange(0),
+                        textLength = segVal?.text?.length ?: 0,
+                        segmentTopPx = pageSegTopPxMap[segKey] ?: 0f,
+                        layout = pageSegLayoutMap[segKey],
                         imeLiftPx = imeAboveNavInsets.getBottom(density),
                         viewportHeightPx = pageViewportHeightPx,
                         maxScroll = pageScroll.maxValue,
@@ -3556,7 +4309,8 @@ private fun HorizontalNotePagerContent(
                     val justGainedFocus = state.isFocused && !wasFocused
                     wasFocused = state.isFocused
                     val textOrSelectionChanged =
-                        state.textLength != lastPageAutoScrollTextLength ||
+                        state.activeSegmentKey != lastPageAutoScrollSegKey ||
+                            state.textLength != lastPageAutoScrollTextLength ||
                             state.selection != lastPageAutoScrollSelection
                     val imeTrackingStep = state.imeLiftPx != lastPageAutoScrollImeLiftPx ||
                         (!textOrSelectionChanged && state.maxScroll != lastPageAutoScrollMaxScroll)
@@ -3568,6 +4322,7 @@ private fun HorizontalNotePagerContent(
                     ) {
                         lastPageAutoScrollImeLiftPx = state.imeLiftPx
                         lastPageAutoScrollMaxScroll = state.maxScroll
+                        lastPageAutoScrollSegKey = state.activeSegmentKey
                         lastPageAutoScrollTextLength = state.textLength
                         lastPageAutoScrollSelection = state.selection
                         return@collect
@@ -3578,14 +4333,15 @@ private fun HorizontalNotePagerContent(
                     }
                     lastPageAutoScrollImeLiftPx = state.imeLiftPx
                     lastPageAutoScrollMaxScroll = state.maxScroll
+                    lastPageAutoScrollSegKey = state.activeSegmentKey
                     lastPageAutoScrollTextLength = state.textLength
                     lastPageAutoScrollSelection = state.selection
                     val cursorOffset = state.selection.end.coerceIn(0, layout.layoutInput.text.length)
                     val cursorRect = runCatching { layout.getCursorRect(cursorOffset) }.getOrNull() ?: return@collect
 
                     val occludedBottomPx = state.imeLiftPx.toFloat().coerceAtLeast(0f)
-                    val cursorTopInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.top
-                    val cursorBottomInContent = pageContentTopPaddingPx + pageBodyTopPx + cursorRect.bottom
+                    val cursorTopInContent = pageContentTopPaddingPx + state.segmentTopPx + cursorRect.top
+                    val cursorBottomInContent = pageContentTopPaddingPx + state.segmentTopPx + cursorRect.bottom
                     val visibleBottomInViewport = (state.viewportHeightPx - occludedBottomPx - pageComfortableBottomMarginPx)
                         .coerceAtLeast(pageTopSafeMarginPx + cursorRect.height)
 
@@ -3619,34 +4375,22 @@ private fun HorizontalNotePagerContent(
                 }
             }
 
-            val pageSpans = remember(bodySpans, page.startIndex, page.endIndex) {
-                RichTextSpanEngine.sliceSpans(bodySpans, page.startIndex, page.endIndex)
-            }
-            val pageBodyTransformation = remember(
-                pageSpans,
-                isDark,
-                findQuery,
-                activeMatch,
-                page.startIndex,
-                matchHighlightBg,
-                activeMatchBg,
-                activeMatchText,
-            ) {
-                RichTextSpanEngine.buildVisualTransformation(
-                    spans = pageSpans,
-                    isDark = isDark,
-                    findQuery = findQuery,
-                    activeMatch = activeMatch,
-                    highlightBackground = matchHighlightBg,
-                    activeBackground = activeMatchBg,
-                    activeTextColor = activeMatchText,
-                    sectionRangeOffset = page.startIndex,
-                )
-            }
+            // Subtle vertical scroll edge fades (only active on pages that scroll vertically, e.g. pages with images/audio)
+            val pageTopFadeStrength by animateFloatAsState(
+                targetValue = if (pageScroll.value > 4) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "horizontalPageTopFade",
+            )
+            val pageBottomFadeStrength by animateFloatAsState(
+                targetValue = if (pageScroll.canScrollForward) 1f else 0f,
+                animationSpec = tween(durationMillis = 160),
+                label = "horizontalPageBottomFade",
+            )
+            val pageTopFadePx = with(density) { 22.dp.toPx() }
+            val pageBottomFadePx = with(density) { 28.dp.toPx() }
 
             Column(modifier = Modifier.fillMaxSize()) {
                 // Pinned top header row so `Page X/Y` stays cleanly visible in the top-right corner
-                // even when the on-screen keyboard is open or the page is scrolled.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3686,25 +4430,68 @@ private fun HorizontalNotePagerContent(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {
-                                if (page.isFirstPage) {
+                                if (page.isFirstPage && uiState.checklistItems.isNotEmpty()) {
                                     onEmptyCanvasTap()
                                 } else {
                                     onClosePopovers()
-                                    val endSel = TextRange(pageFieldValue.text.length)
-                                    if (!isBodyFocused || pageFieldValue.selection != endSel) {
-                                        val nextValue = pageFieldValue.copy(selection = endSel)
-                                        val livePage = page.copy(
-                                            startIndex = liveSlice.startIndex,
-                                            endIndex = liveSlice.endIndex,
-                                            text = pageFieldValue.text,
-                                        )
-                                        val outcome = onPageBodyValueChange(livePage, pageFieldValue, nextValue)
-                                        pageFieldValue = outcome.pageValue
-                                    }
-                                    runCatching { pageFocusRequester.requestFocus() }
+                                    val lastSeg = pageSegments.last()
+                                    val endSel = TextRange(lastSeg.displayText.length)
+                                    val prevVal = pageSegValuesMap[lastSeg.stableKey]
+                                        ?: TextFieldValue(lastSeg.displayText, endSel)
+                                    val outcome = onPageSegmentEdit(
+                                        pageIndex,
+                                        lastSeg,
+                                        prevVal,
+                                        prevVal.copy(selection = endSel),
+                                    )
+                                    pageSegValuesMap[lastSeg.stableKey] = outcome.fieldValue
+                                    runCatching { focusRequesterFor(pageIndex, lastSeg.stableKey).requestFocus() }
+                                    keyboardController?.show()
                                 }
                             },
-                        ),
+                        )
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            if (pageTopFadeStrength > 0.01f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Black.copy(alpha = 1f - pageTopFadeStrength),
+                                            Color.Black,
+                                        ),
+                                        startY = 0f,
+                                        endY = pageTopFadePx,
+                                    ),
+                                    size = Size(size.width, pageTopFadePx),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                            if (pageBottomFadeStrength > 0.01f) {
+                                val visibleBottom = resolveEditorCardVisibleBottomPx(
+                                    cardHeightPx = size.height,
+                                    imeLiftPx = imeAboveNavInsets.getBottom(this).toFloat(),
+                                    cornerRadiusPx = EDITOR_CARD_CORNER_RADIUS_DP.dp.toPx(),
+                                )
+                                val effectiveFadePx = pageBottomFadePx.coerceAtMost(visibleBottom)
+                                if (effectiveFadePx > 0.5f) {
+                                    val startY = (visibleBottom - effectiveFadePx).coerceAtLeast(0f)
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Black,
+                                                Color.Black.copy(alpha = 1f - pageBottomFadeStrength),
+                                            ),
+                                            startY = startY,
+                                            endY = visibleBottom,
+                                        ),
+                                        topLeft = Offset(0f, startY),
+                                        size = Size(size.width, effectiveFadePx),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            }
+                        },
                 ) {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides EditorNoOpBringIntoViewSpec) {
                     Column(
@@ -3736,7 +4523,6 @@ private fun HorizontalNotePagerContent(
                                                 val overflow = parts.getOrNull(1).orEmpty()
                                                 if (overflow.isNotEmpty()) {
                                                     onOverflowIntoBody(overflow)
-                                                    runCatching { bodyFocusRequester.requestFocus() }
                                                 } else {
                                                     onTitleNext()
                                                 }
@@ -3766,83 +4552,107 @@ private fun HorizontalNotePagerContent(
                         }
 
                         val pageHasChecklist = page.isFirstPage && uiState.checklistItems.isNotEmpty()
-                        val showPageBodyField = !pageHasChecklist || uiState.content.isNotEmpty()
+                        val showPageBodyField = !pageHasChecklist || bodyText.isNotEmpty()
                         if (showPageBodyField) {
-                            val pageBodyMinHeight = when {
-                                pageHasChecklist -> 40.dp
-                                page.isFirstPage && uiState.attachments.isNotEmpty() -> 120.dp
-                                else -> 220.dp
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = pageBodyMinHeight)
-                                    .onGloballyPositioned { pageBodyTopPx = it.positionInParent().y },
-                            ) {
-                                if (page.isFirstPage && uiState.content.isEmpty()) {
-                                    Text(
-                                        text = "Start writing...",
-                                        style = pageBodyStyle.copy(color = metaColor.copy(alpha = 0.65f)),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                CompactCursorHandleScope(
-                                    hideHandles = hideCursorHandles || pageFieldValue.selection.collapsed,
-                                ) {
-                                    val resyncNonce = bodyImeResyncNonce
-                                    BasicTextField(
-                                        value = pageFieldValue,
-                                        onValueChange = { incomingSlice ->
-                                            @Suppress("UNUSED_EXPRESSION")
-                                            resyncNonce
-                                            val previousSlice = pageFieldValue
-                                            val livePage = page.copy(
-                                                startIndex = liveSlice.startIndex,
-                                                endIndex = liveSlice.endIndex,
-                                                text = previousSlice.text,
+                            val pageHasAttachments = pageAttachments.isNotEmpty()
+                            val lastSegIdx = pageSegments.lastIndex
+                            pageBlocks.forEach { block ->
+                                when (block) {
+                                    is InlineDocumentBlock.TextBlock -> {
+                                        val seg = block.segment
+                                        val isFirstSeg = seg.segmentIndex == 0
+                                        val isLastSeg = seg.segmentIndex == lastSegIdx
+                                        val segMinHeight = when {
+                                            !pageHasAttachments -> if (pageHasChecklist) 40.dp else 220.dp
+                                            isLastSeg -> if (pageHasChecklist) 44.dp else 96.dp
+                                            isFirstSeg -> if (seg.displayText.isEmpty()) 16.dp else 24.dp
+                                            else -> 28.dp // Tappable gap between adjacent attachments on page
+                                        }
+                                        val segTopTapPadding = if (!isFirstSeg) 12.dp else 0.dp
+                                        val segBottomPadding = if (!isLastSeg) 10.dp else 0.dp
+                                        val placeholderText = if (
+                                            page.isFirstPage &&
+                                            isFirstSeg &&
+                                            !pageHasAttachments &&
+                                            bodyText.isEmpty()
+                                        ) {
+                                            "Start writing..."
+                                        } else {
+                                            null
+                                        }
+                                        val semanticsLabel = if (!pageHasAttachments) {
+                                            "Note body page ${pageIndex + 1}"
+                                        } else {
+                                            "Note body page ${pageIndex + 1} section ${seg.segmentIndex + 1}"
+                                        }
+                                        val backspaceHandler: (() -> Unit)? = if (!page.isFirstPage && isFirstSeg) {
+                                            { onPageBackspaceAtStart(page) }
+                                        } else {
+                                            null
+                                        }
+                                        key(pageIndex, seg.stableKey) {
+                                            InlineBodySegmentField(
+                                                noteId = uiState.noteId,
+                                                segment = seg,
+                                                bodySpans = bodySpans,
+                                                globalBodySelection = globalBodySelection,
+                                                externalContentVersion = uiState.externalContentVersion,
+                                                externalSelection = uiState.externalSelection,
+                                                segmentSelectionSyncNonce = segmentSelectionSyncNonce,
+                                                pendingSelectionOverride = pendingSegmentSelectionOverride,
+                                                bodyImeResyncNonce = bodyImeResyncNonce,
+                                                hideCursorHandles = hideCursorHandles,
+                                                textStyle = pageBodyStyle,
+                                                placeholder = placeholderText,
+                                                placeholderColor = metaColor.copy(alpha = 0.65f),
+                                                minHeight = segMinHeight,
+                                                topTapPadding = segTopTapPadding,
+                                                bottomPadding = segBottomPadding,
+                                                isDark = isDark,
+                                                findQuery = findQuery,
+                                                activeMatch = activeMatch,
+                                                matchHighlightBg = matchHighlightBg,
+                                                activeMatchBg = activeMatchBg,
+                                                activeMatchText = activeMatchText,
+                                                focusRequester = focusRequesterFor(pageIndex, seg.stableKey),
+                                                semanticsLabel = semanticsLabel,
+                                                onSegmentEdit = { liveSeg, prevVal, incVal ->
+                                                    onPageSegmentEdit(pageIndex, liveSeg, prevVal, incVal)
+                                                },
+                                                onFocusChanged = { focused, localSel ->
+                                                    onSegmentFocusChanged(pageIndex, seg.stableKey, focused, localSel, seg)
+                                                },
+                                                onTextLayout = { layout ->
+                                                    pageSegLayoutMap[seg.stableKey] = layout
+                                                },
+                                                onTopInParent = { topPx ->
+                                                    pageSegTopPxMap[seg.stableKey] = topPx
+                                                },
+                                                onPendingSelectionConsumed = onPendingSegmentSelectionConsumed,
+                                                onLocalValueChanged = { value ->
+                                                    pageSegValuesMap[seg.stableKey] = value
+                                                },
+                                                onBackspaceAtStart = backspaceHandler,
                                             )
-                                            val outcome = onPageBodyValueChange(livePage, previousSlice, incomingSlice)
-                                            if (outcome.textChanged) {
-                                                liveSlice.endIndex = liveSlice.startIndex + outcome.pageValue.text.length
-                                                liveSlice.syncedFullText = outcome.fullText
+                                        }
+                                    }
+                                    is InlineDocumentBlock.AttachmentBlock -> {
+                                        key(pageIndex, block.stableKey) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .onGloballyPositioned { coords ->
+                                                        pageAttTopPxMap[block.attachment.id] = coords.positionInParent().y
+                                                    },
+                                            ) {
+                                                InlineAttachmentCard(
+                                                    attachment = block.attachment,
+                                                    isDark = isDark,
+                                                    onRemove = { onRemoveAttachment(block.attachment) },
+                                                )
                                             }
-                                            pageFieldValue = outcome.pageValue
-                                        },
-                                        textStyle = pageBodyStyle,
-                                        cursorBrush = SolidColor(colorScheme.primary),
-                                        visualTransformation = pageBodyTransformation,
-                                        onTextLayout = { pageBodyLayoutResult = it },
-                                        keyboardOptions = KeyboardOptions(
-                                            capitalization = KeyboardCapitalization.Sentences,
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .defaultMinSize(minHeight = pageBodyMinHeight / EDITOR_HANDLE_SCALE)
-                                            .focusRequester(pageFocusRequester)
-                                            .onPreviewKeyEvent { keyEvent ->
-                                                if (
-                                                    !page.isFirstPage &&
-                                                    keyEvent.type == KeyEventType.KeyDown &&
-                                                    keyEvent.key == Key.Backspace &&
-                                                    pageFieldValue.selection.collapsed &&
-                                                    pageFieldValue.selection.start == 0 &&
-                                                    liveSlice.startIndex > 0
-                                                ) {
-                                                    onPageBackspaceAtStart(
-                                                        page.copy(
-                                                            startIndex = liveSlice.startIndex,
-                                                            endIndex = liveSlice.endIndex,
-                                                        ),
-                                                    )
-                                                    true
-                                                } else {
-                                                    false
-                                                }
-                                            }
-                                            .onFocusChanged { onBodyFocusChanged(it.isFocused) }
-                                            .semantics { contentDescription = "Note body page ${pageIndex + 1}" },
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3880,19 +4690,17 @@ private fun HorizontalNotePagerContent(
                             )
                         }
 
-                        if (page.isFirstPage && uiState.attachments.isNotEmpty()) {
+                        // Pure checklist note on Page 1 with no body text: render attachments cleanly below checklist
+                        if (!showPageBodyField && page.isFirstPage && pageAttachments.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(14.dp))
                             NoteAttachmentsSection(
-                                attachments = uiState.attachments,
+                                attachments = pageAttachments,
                                 isDark = isDark,
                                 onRemoveAttachment = onRemoveAttachment,
                             )
                         }
 
                         // Recomposition-free bottom clearance above the lifted note card bottom edge.
-                        // The card's visible bottom lifts 1:1 by `imeLift` (staying 10.dp above the
-                        // floating toolbar), so `imeLift + 20.dp` keeps the exact same 20.dp bottom
-                        // margin above the rounded card edge when the keyboard is up as when it is down.
                         Spacer(
                             modifier = Modifier.layout { measurable, constraints ->
                                 val imeLift = imeAboveNavInsets.getBottom(this)

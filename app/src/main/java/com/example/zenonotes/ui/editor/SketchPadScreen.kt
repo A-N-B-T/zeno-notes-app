@@ -957,9 +957,9 @@ private fun SketchBottomToolBar(
 
 /**
  * Custom Compose Canvas Tapered Brush-Stroke Wedge slider:
- * - Organic G1-continuous teardrop/wedge silhouette tapering from ~2.dp on the left to ~16.dp on the right at rest.
- * - Expands smoothly on press & drag via spring animation up to ~24.dp at the thick end.
- * - Clean fill up to the current size with a crisp thin hairline indicator inside the wedge (no external thumb).
+ * - Organic G1-continuous teardrop/wedge silhouette tapering from ~3.5.dp on the left to ~21.dp on the right at rest.
+ * - Expands smoothly on press & drag via spring animation up to ~29.dp at the thick end.
+ * - Clean solid fill up to the current size (no external thumb or hairline).
  */
 @Composable
 private fun TaperedBrushWedgeSlider(
@@ -989,11 +989,6 @@ private fun TaperedBrushWedgeSlider(
     val fillColor = colorScheme.primary
     val trackColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.54f)
     val trackOutlineColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.58f else 0.66f)
-    val hairlineColor = if (fillColor.luminance() > 0.46f) {
-        Color(0xFF161514).copy(alpha = 0.72f)
-    } else {
-        Color(0xFFFAF9F4).copy(alpha = 0.88f)
-    }
 
     Canvas(
         modifier = modifier
@@ -1083,7 +1078,7 @@ private fun TaperedBrushWedgeSlider(
             close()
         }
 
-        // Fill wedge track, active brush-size region, and crisp inner hairline indicator
+        // Fill wedge track and active brush-size region cleanly
         clipPath(wedgePath) {
             drawRect(color = trackColor)
 
@@ -1093,17 +1088,6 @@ private fun TaperedBrushWedgeSlider(
                 color = fillColor,
                 topLeft = Offset.Zero,
                 size = Size(width = fillX, height = h),
-            )
-
-            // Thin crisp hairline positioned cleanly inside the filled edge of the wedge
-            val hairlineWidth = (1.75f + 0.35f * expandProgress).dp.toPx()
-            val hairlineX = (fillX - hairlineWidth * 0.75f).coerceIn(rLeft + 1.5.dp.toPx(), w - 2.5.dp.toPx())
-            drawLine(
-                color = hairlineColor,
-                start = Offset(hairlineX, 0f),
-                end = Offset(hairlineX, h),
-                strokeWidth = hairlineWidth,
-                cap = StrokeCap.Round,
             )
         }
 

@@ -286,6 +286,8 @@ fun ZenoApp(
                     onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
                     onTitleChange = editorViewModel::onTitleChange,
                     onContentChange = editorViewModel::onContentChange,
+                    onApplyInlineAttachmentChange = editorViewModel::onApplyInlineAttachmentChange,
+                    isAttachmentReferencedInHistory = editorViewModel::isAttachmentReferencedInHistory,
                     onSpansChange = editorViewModel::onSpansChange,
                     onAddChecklistItem = editorViewModel::onAddChecklistItem,
                     onSplitChecklistItem = editorViewModel::onSplitChecklistItem,

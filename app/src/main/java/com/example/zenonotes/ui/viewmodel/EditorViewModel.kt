@@ -45,6 +45,7 @@ data class EditorUiState(
     val canRedo: Boolean = false,
     val externalContentVersion: Int = 0,
     val externalSelection: TextRange? = null,
+    val externalFocusSegmentKey: String? = null,
     val externalChecklistVersion: Int = 0,
     val externalChecklistFocusId: String? = null,
 ) {
@@ -61,6 +62,7 @@ private data class EditorSnapshot(
     val content: String,
     val spans: List<RichTextSpan>,
     val checklistItems: List<ChecklistItem>,
+    val attachments: List<NoteAttachment> = emptyList(),
     val contentSelection: TextRange = TextRange(content.length),
 )
 
@@ -218,6 +220,7 @@ class EditorViewModel(
             content = current.content,
             spans = current.spans,
             checklistItems = current.checklistItems,
+            attachments = current.attachments,
             contentSelection = sel,
         )
         if (undoStack.lastOrNull() != snapshot) {
@@ -294,6 +297,7 @@ class EditorViewModel(
         newContent: String,
         newSpans: List<RichTextSpan>? = null,
         newSelection: TextRange = TextRange(newContent.length),
+        newAttachments: List<NoteAttachment>? = null,
     ) {
         val now = clock()
         _uiState.update { current ->
@@ -302,6 +306,7 @@ class EditorViewModel(
                 spans = newSpans ?: current.spans,
                 textLength = newContent.length,
             )
+            val resolvedAttachments = newAttachments ?: current.attachments
             val clampedNewSel = clampedSelection(newSelection, newContent.length)
             if (oldContent != newContent) {
                 val withinPause = (now - lastEditTimestampMs) in 0L..UNDO_GROUP_PAUSE_MS
@@ -392,7 +397,7 @@ class EditorViewModel(
                     resetEditBurst()
                     lastEditTimestampMs = now
                 }
-            } else if (current.spans != resolvedSpans) {
+            } else if (current.spans != resolvedSpans || current.attachments != resolvedAttachments) {
                 pushUndoSnapshot(current)
                 resetEditBurst()
                 lastEditTimestampMs = now
@@ -401,6 +406,7 @@ class EditorViewModel(
             current.copy(
                 content = newContent,
                 spans = resolvedSpans,
+                attachments = resolvedAttachments,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
@@ -438,6 +444,7 @@ class EditorViewModel(
                 content = current.content,
                 spans = current.spans,
                 checklistItems = current.checklistItems,
+                attachments = current.attachments,
                 contentSelection = currentSel,
             ),
         )
@@ -457,12 +464,14 @@ class EditorViewModel(
                 content = previous.content,
                 spans = previous.spans,
                 checklistItems = previous.checklistItems,
+                attachments = previous.attachments,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
                 externalSelection = restoredSel,
+                externalFocusSegmentKey = null,
                 externalChecklistVersion = if (checklistChanged) it.externalChecklistVersion + 1 else it.externalChecklistVersion,
                 externalChecklistFocusId = focusChecklistId,
             )
@@ -480,6 +489,7 @@ class EditorViewModel(
                 content = current.content,
                 spans = current.spans,
                 checklistItems = current.checklistItems,
+                attachments = current.attachments,
                 contentSelection = currentSel,
             ),
         )
@@ -499,12 +509,14 @@ class EditorViewModel(
                 content = next.content,
                 spans = next.spans,
                 checklistItems = next.checklistItems,
+                attachments = next.attachments,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = it.externalContentVersion + 1,
                 externalSelection = restoredSel,
+                externalFocusSegmentKey = null,
                 externalChecklistVersion = if (checklistChanged) it.externalChecklistVersion + 1 else it.externalChecklistVersion,
                 externalChecklistFocusId = focusChecklistId,
             )
@@ -604,16 +616,21 @@ class EditorViewModel(
             val createdItems = ChecklistOperations.fromBodyTextWithSpans(current.content, current.spans)
             focusTargetId = createdItems.last().id
             currentContentSelection = TextRange(0)
+            val clampedAttachments = current.attachments.map { att ->
+                att.copy(anchorOffset = 0, preferPreviousPage = false)
+            }
             current.copy(
                 content = "",
                 spans = emptyList(),
                 checklistItems = createdItems,
+                attachments = clampedAttachments,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = current.externalContentVersion + 1,
                 externalSelection = TextRange(0),
+                externalFocusSegmentKey = null,
             )
         }
         saveImmediately()
@@ -664,16 +681,31 @@ class EditorViewModel(
             val nextSpans = RichTextSpanEngine.normalize(baseBodySpans + shiftedChecklistSpans, mergedBody.length)
             val endSel = TextRange(mergedBody.length)
             currentContentSelection = endSel
+            val adjustedAttachments = if (current.content.isBlank() && current.attachments.isNotEmpty()) {
+                current.attachments.mapIndexed { idx, att ->
+                    att.copy(anchorOffset = mergedBody.length, anchorOrder = idx, preferPreviousPage = false)
+                }
+            } else {
+                current.attachments.map { att ->
+                    if (att.anchorOffset < 0) {
+                        att
+                    } else {
+                        att.copy(anchorOffset = att.anchorOffset.coerceIn(0, mergedBody.length))
+                    }
+                }
+            }
             current.copy(
                 content = mergedBody,
                 spans = nextSpans,
                 checklistItems = emptyList(),
+                attachments = adjustedAttachments,
                 updatedAt = now,
                 isSaving = true,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 externalContentVersion = current.externalContentVersion + 1,
                 externalSelection = endSel,
+                externalFocusSegmentKey = null,
             )
         }
         saveImmediately()
@@ -875,6 +907,7 @@ class EditorViewModel(
             content = current.content,
             spans = current.spans,
             checklistItems = current.checklistItems,
+            attachments = current.attachments,
             contentSelection = sel,
         )
         dragReorderDidChange = false
@@ -957,27 +990,69 @@ class EditorViewModel(
     }
 
     fun onAddAttachment(attachment: NoteAttachment) {
-        val now = System.currentTimeMillis()
+        val now = clock()
         _uiState.update { current ->
+            pushUndoSnapshot(current)
             current.copy(
                 attachments = current.attachments + attachment,
                 updatedAt = now,
                 isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        saveImmediately()
+    }
+
+    fun onApplyInlineAttachmentChange(
+        newContent: String,
+        newSpans: List<RichTextSpan>,
+        newAttachments: List<NoteAttachment>,
+        newSelection: TextRange,
+        focusSegmentKey: String? = null,
+    ) {
+        val now = clock()
+        _uiState.update { current ->
+            pushUndoSnapshot(current)
+            val normalizedSpans = RichTextSpanEngine.normalize(newSpans, newContent.length)
+            val clampedSel = clampedSelection(newSelection, newContent.length)
+            currentContentSelection = clampedSel
+            current.copy(
+                content = newContent,
+                spans = normalizedSpans,
+                attachments = newAttachments,
+                updatedAt = now,
+                isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                externalContentVersion = current.externalContentVersion + 1,
+                externalSelection = clampedSel,
+                externalFocusSegmentKey = focusSegmentKey,
             )
         }
         saveImmediately()
     }
 
     fun onRemoveAttachment(attachmentId: String) {
-        val now = System.currentTimeMillis()
+        val now = clock()
         _uiState.update { current ->
+            pushUndoSnapshot(current)
             current.copy(
                 attachments = current.attachments.filterNot { it.id == attachmentId },
                 updatedAt = now,
                 isSaving = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
             )
         }
         saveImmediately()
+    }
+
+    fun isAttachmentReferencedInHistory(filePath: String): Boolean {
+        if (_uiState.value.attachments.any { it.filePath == filePath }) return true
+        if (undoStack.any { snap -> snap.attachments.any { it.filePath == filePath } }) return true
+        if (redoStack.any { snap -> snap.attachments.any { it.filePath == filePath } }) return true
+        return false
     }
 
     fun onColorSelected(colorKey: String) {
