@@ -146,9 +146,11 @@ class NoteBackgroundColorTest {
     }
 
     @Test
-    fun noteBackgroundMenuSwatches_areVisiblyDistinctWithoutChangingPaperCardIntensity() {
+    fun noteBackgroundMenuSwatches_andPaperCards_areVisiblyDistinctAndReadable() {
         val lightMenuContainer = ZenoLightColorScheme.surfaceContainer
         val darkMenuContainer = ZenoDarkColorScheme.surfaceContainer
+        val lightInk = Color(0xFF23201D)
+        val darkInk = Color(0xFFEFECE6)
 
         for (tone in NotePaperTone.entries.filter { it != NotePaperTone.DEFAULT }) {
             // Menu swatches stand out clearly from the menu container in both Light and Dark modes
@@ -163,9 +165,25 @@ class NoteBackgroundColorTest {
                 darkSwatchContrast >= 3.0f,
             )
 
-            // Actual note paper surfaces remain gentle & readable (unchanged light/dark paper intensity)
-            assertTrue(tone.cardColor(false).luminance() >= 0.80f)
-            assertTrue(tone.cardColor(true).luminance() <= 0.04f)
+            // Colored note paper surfaces are visibly tinted while preserving WCAG AAA ink contrast (>= 10:1)
+            val lightCard = tone.cardColor(false)
+            val darkCard = tone.cardColor(true)
+            assertTrue(
+                "Expected light card ${tone.key} luminance in [0.65, 0.78], got ${lightCard.luminance()}",
+                lightCard.luminance() in 0.65f..0.78f,
+            )
+            assertTrue(
+                "Expected dark card ${tone.key} luminance in [0.02, 0.05], got ${darkCard.luminance()}",
+                darkCard.luminance() in 0.02f..0.05f,
+            )
+            assertTrue(
+                "Expected WCAG AAA light ink contrast >= 10.0 for ${tone.key}",
+                contrastRatio(lightCard, lightInk) >= 10.0f,
+            )
+            assertTrue(
+                "Expected WCAG AAA dark ink contrast >= 10.0 for ${tone.key}",
+                contrastRatio(darkCard, darkInk) >= 10.0f,
+            )
         }
     }
 }
