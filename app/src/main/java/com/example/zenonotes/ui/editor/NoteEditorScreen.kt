@@ -200,7 +200,6 @@ import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
 import com.example.zenonotes.ui.util.PendingImeRewrite
 import com.example.zenonotes.ui.viewmodel.EditorUiState
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
@@ -497,7 +496,7 @@ fun NoteEditorScreen(
     var isExitingEditor by remember { mutableStateOf(false) }
     val latestIsExitingEditor by rememberUpdatedState(isExitingEditor)
     val latestIsEditorVisible by rememberUpdatedState(isEditorVisible)
-    LaunchedEffect(isEditorVisible) {
+    LaunchedEffect(isEditorVisible, uiState.noteId) {
         if (isEditorVisible) {
             isExitingEditor = false
         }
@@ -1706,30 +1705,54 @@ fun NoteEditorScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Gently focus title on a brand-new empty note unless user already interacted with body/checklist
-    LaunchedEffect(uiState.isLoaded, uiState.noteId) {
-        if (uiState.isLoaded && uiState.isNewNote && uiState.isBlankNote) {
-            delay(160L)
-            if (
-                latestIsEditorVisible &&
-                !latestIsExitingEditor &&
-                uiState.checklistItems.isEmpty() &&
-                bodyTextFieldValue.text.isEmpty() &&
-                !isBodyFocused &&
-                focusedChecklistItemId == null &&
-                pendingChecklistFocusId == null
-            ) {
-                runCatching { titleFocusRequester.requestFocus() }
+    // Immediately focus title on a brand-new empty note so the keyboard rises in parallel
+    // with the editor enter animation (instead of waiting until after the note finishes opening).
+    LaunchedEffect(uiState.isLoaded, uiState.noteId, isEditorVisible) {
+        if (
+            isEditorVisible &&
+            !latestIsExitingEditor &&
+            uiState.isLoaded &&
+            uiState.isNewNote &&
+            uiState.isBlankNote &&
+            uiState.checklistItems.isEmpty() &&
+            bodyTextFieldValue.text.isEmpty() &&
+            !isBodyFocused &&
+            focusedChecklistItemId == null &&
+            pendingChecklistFocusId == null
+        ) {
+            val focusedNow = runCatching { titleFocusRequester.requestFocus() }.isSuccess
+            if (!focusedNow) {
+                withFrameNanos { }
+                if (
+                    latestIsEditorVisible &&
+                    !latestIsExitingEditor &&
+                    uiState.checklistItems.isEmpty() &&
+                    bodyTextFieldValue.text.isEmpty() &&
+                    !isBodyFocused &&
+                    focusedChecklistItemId == null &&
+                    pendingChecklistFocusId == null
+                ) {
+                    runCatching { titleFocusRequester.requestFocus() }
+                }
+            }
+            if (latestIsEditorVisible && !latestIsExitingEditor) {
+                keyboardController?.show()
             }
         }
     }
 
-    // Focus Find bar input smoothly when opened
+    // Focus Find bar input immediately when opened (single-frame fallback if not yet attached)
     LaunchedEffect(isFindBarOpen) {
-        if (isFindBarOpen) {
-            delay(120L)
+        if (isFindBarOpen && latestIsEditorVisible && !latestIsExitingEditor) {
+            val focusedNow = runCatching { findFocusRequester.requestFocus() }.isSuccess
+            if (!focusedNow) {
+                withFrameNanos { }
+                if (latestIsEditorVisible && !latestIsExitingEditor) {
+                    runCatching { findFocusRequester.requestFocus() }
+                }
+            }
             if (latestIsEditorVisible && !latestIsExitingEditor) {
-                runCatching { findFocusRequester.requestFocus() }
+                keyboardController?.show()
             }
         }
     }
@@ -3547,15 +3570,18 @@ private fun VerticalNotePageContent(
     val topSafeMarginPx = with(density) { 24.dp.toPx() }
     val comfortableBottomMarginPx = with(density) { 28.dp.toPx() }
 
-    // Reliably focus the requested inline body segment and show IME
+    // Reliably focus the requested inline body segment and show IME without an unnecessary frame delay
     LaunchedEffect(bodyFocusRequestNonce) {
         if (bodyFocusRequestNonce > 0) {
             val targetKey = pendingSegmentFocusKey ?: latestActiveSegmentKey
-            withFrameNanos { }
             val requester = focusRequesterForSegment(targetKey)
-            val focused = runCatching { requester.requestFocus() }.isSuccess
+            var focused = runCatching { requester.requestFocus() }.isSuccess
             if (!focused) {
-                delay(60L)
+                withFrameNanos { }
+                focused = runCatching { requester.requestFocus() }.isSuccess
+            }
+            if (!focused) {
+                withFrameNanos { }
                 runCatching { requester.requestFocus() }
             }
             onPendingSegmentFocusConsumed(targetKey)
@@ -4275,16 +4301,19 @@ private fun HorizontalNotePagerContent(
             }
         }
 
-        // Reliably focus requested segment on the current Horizontal page
+        // Reliably focus requested segment on the current Horizontal page without an unnecessary frame delay
         LaunchedEffect(bodyFocusRequestNonce) {
             if (bodyFocusRequestNonce > 0) {
                 val targetKey = pendingSegmentFocusKey ?: latestActiveSegmentKey
                 val pageIdx = pagerState.currentPage.coerceIn(0, (latestPages.size - 1).coerceAtLeast(0))
-                withFrameNanos { }
                 val requester = focusRequesterFor(pageIdx, targetKey)
-                val focused = runCatching { requester.requestFocus() }.isSuccess
+                var focused = runCatching { requester.requestFocus() }.isSuccess
                 if (!focused) {
-                    delay(60L)
+                    withFrameNanos { }
+                    focused = runCatching { requester.requestFocus() }.isSuccess
+                }
+                if (!focused) {
+                    withFrameNanos { }
                     runCatching { requester.requestFocus() }
                 }
                 onPendingSegmentFocusConsumed(targetKey)

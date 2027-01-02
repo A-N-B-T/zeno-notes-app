@@ -50,6 +50,7 @@ data class HomeUiState(
     val regularNotes: List<NoteEntity> = emptyList(),
     val trashedNotes: List<NoteEntity> = emptyList(),
     val totalNoteCount: Int = 0,
+    val nextNewNoteSortOrder: Int = -1,
     val searchQuery: String = "",
     val selectedNoteIds: Set<String> = emptySet(),
     val isSelectionMode: Boolean = false,
@@ -147,6 +148,12 @@ class HomeViewModel(
         val sorted = applySort(filtered, prefs.sortMode, prefs.sortAscending)
         val pinned = sorted.filter { it.isPinned }
         val regular = sorted.filterNot { it.isPinned }
+        val nextNewNoteSortOrder = (
+            allNotes.asSequence()
+                .filterNot { it.isPinned }
+                .minOfOrNull { it.sortOrder }
+                ?: 0
+            ) - 1
         val validSelection = selected.intersect(allNotes.map { it.id }.toSet())
         val isReady = accountSync.isAuthReady
 
@@ -155,6 +162,7 @@ class HomeViewModel(
             regularNotes = regular,
             trashedNotes = trashed,
             totalNoteCount = allNotes.size,
+            nextNewNoteSortOrder = nextNewNoteSortOrder,
             searchQuery = query,
             selectedNoteIds = validSelection,
             isSelectionMode = inSelection,

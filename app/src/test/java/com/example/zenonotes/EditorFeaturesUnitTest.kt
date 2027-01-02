@@ -1137,6 +1137,44 @@ class EditorFeaturesUnitTest {
         )
     }
 
+    @Test
+    fun openNotePopulatesNewAndExistingNotesSynchronouslyWithoutAsyncWait() {
+        val fakeNow = 1_700_000_000_000L
+        val existing = NoteEntity(
+            id = "n-fast",
+            title = "Fast Open",
+            content = "Instant body text",
+            colorKey = "sage",
+            isPinned = true,
+            sortOrder = 2,
+            createdAt = fakeNow - 10_000L,
+            updatedAt = fakeNow - 1_000L,
+        )
+        val vm = EditorViewModel(NoteRepository(FakeNoteDao(existing)), clock = { fakeNow })
+
+        // New note with precomputed sortOrder is loaded synchronously before any coroutine runs
+        vm.openNote(noteId = null, nextRegularSortOrder = -3)
+        val newState = vm.uiState.value
+        assertTrue(newState.isLoaded)
+        assertTrue(newState.isNewNote)
+        assertTrue(newState.isBlankNote)
+        assertFalse(newState.hasPersistedOnce)
+        assertEquals(-3, newState.sortOrder)
+        assertTrue(newState.noteId.isNotBlank())
+
+        // Existing note with cached entity is loaded synchronously before any coroutine runs
+        vm.openNote(noteId = existing.id, initialNote = existing)
+        val existingState = vm.uiState.value
+        assertTrue(existingState.isLoaded)
+        assertFalse(existingState.isNewNote)
+        assertTrue(existingState.hasPersistedOnce)
+        assertEquals("n-fast", existingState.noteId)
+        assertEquals("Fast Open", existingState.title)
+        assertEquals("Instant body text", existingState.content)
+        assertEquals("sage", existingState.colorKey)
+        assertTrue(existingState.isPinned)
+    }
+
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {
         private val notes = LinkedHashMap<String, NoteEntity>().apply {
             initial.forEach { put(it.id, it) }

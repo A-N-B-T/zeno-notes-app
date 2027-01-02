@@ -1228,11 +1228,14 @@ private fun InteractiveChecklistRow(
                     TextFieldValue(item.text, TextRange(item.text.length))
                 }
             }
-            withFrameNanos { }
             val focusedNow = runCatching { focusRequester.requestFocus() }.isSuccess
             if (!focusedNow) {
                 withFrameNanos { }
-                runCatching { focusRequester.requestFocus() }
+                val retried = runCatching { focusRequester.requestFocus() }.isSuccess
+                if (!retried) {
+                    withFrameNanos { }
+                    runCatching { focusRequester.requestFocus() }
+                }
             }
             keyboardController?.show()
             onFocusRequestHandled()

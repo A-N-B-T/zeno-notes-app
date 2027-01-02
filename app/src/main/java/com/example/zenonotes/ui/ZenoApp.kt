@@ -237,14 +237,21 @@ fun ZenoApp(
                     if (!isImeHideAnimating) {
                         focusManager.clearFocus(force = true)
                     }
-                    editorViewModel.openNote(noteId)
+                    val cachedNote = homeState.allVisibleNotes.firstOrNull { it.id == noteId }
+                    editorViewModel.openNote(
+                        noteId = noteId,
+                        initialNote = cachedNote,
+                    )
                     isEditorVisible = true
                 },
                 onCreateNote = {
                     if (!isImeHideAnimating) {
                         focusManager.clearFocus(force = true)
                     }
-                    editorViewModel.openNote(null)
+                    editorViewModel.openNote(
+                        noteId = null,
+                        nextRegularSortOrder = homeState.nextNewNoteSortOrder,
+                    )
                     isEditorVisible = true
                 },
                 onSearchQueryChange = homeViewModel::onSearchQueryChange,

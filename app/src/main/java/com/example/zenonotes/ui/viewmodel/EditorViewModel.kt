@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 data class EditorUiState(
     val noteId: String = "",
@@ -85,6 +86,7 @@ class EditorViewModel(
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private var autoSaveJob: Job? = null
+    private var openNoteJob: Job? = null
     private val undoStack = ArrayDeque<EditorSnapshot>()
     private val redoStack = ArrayDeque<EditorSnapshot>()
     private var currentContentSelection: TextRange = TextRange(0)
@@ -95,17 +97,70 @@ class EditorViewModel(
     private var preDragChecklistSnapshot: EditorSnapshot? = null
     private var dragReorderDidChange: Boolean = false
 
-    fun openNote(noteId: String?) {
+    fun openNote(
+        noteId: String?,
+        initialNote: NoteEntity? = null,
+        nextRegularSortOrder: Int? = null,
+    ) {
         autoSaveJob?.cancel()
+        openNoteJob?.cancel()
         undoStack.clear()
         redoStack.clear()
         resetEditBurst()
         preDragChecklistSnapshot = null
         dragReorderDidChange = false
         currentContentSelection = TextRange(0)
+
+        // Fast synchronous path: populate EditorUiState immediately before Frame 0 so
+        // NoteEditorScreen never renders a blank loading frame, never double-composes,
+        // and can request focus / open the keyboard immediately alongside the enter animation.
+        if (noteId == null && nextRegularSortOrder != null) {
+            val now = clock()
+            _uiState.value = EditorUiState(
+                noteId = UUID.randomUUID().toString(),
+                title = "",
+                content = "",
+                spans = emptyList(),
+                checklistItems = emptyList(),
+                colorKey = "default",
+                backgroundUri = null,
+                attachments = emptyList(),
+                isPinned = false,
+                sortOrder = nextRegularSortOrder,
+                createdAt = now,
+                updatedAt = now,
+                isNewNote = true,
+                isLoaded = true,
+                hasPersistedOnce = false,
+            )
+            return
+        }
+
+        if (noteId != null && initialNote != null && initialNote.id == noteId) {
+            currentContentSelection = TextRange(initialNote.content.length)
+            _uiState.value = EditorUiState(
+                noteId = initialNote.id,
+                title = initialNote.title,
+                content = initialNote.content,
+                spans = RichTextSpanEngine.normalize(initialNote.richTextSpans, initialNote.content.length),
+                checklistItems = initialNote.checklistItems,
+                colorKey = initialNote.colorKey,
+                backgroundUri = initialNote.backgroundUri,
+                attachments = initialNote.attachments,
+                isPinned = initialNote.isPinned,
+                sortOrder = initialNote.sortOrder,
+                createdAt = initialNote.createdAt,
+                updatedAt = initialNote.updatedAt,
+                isNewNote = false,
+                isLoaded = true,
+                hasPersistedOnce = true,
+            )
+            return
+        }
+
         _uiState.value = EditorUiState(isLoaded = false)
 
-        viewModelScope.launch {
+        openNoteJob = viewModelScope.launch {
             if (noteId == null) {
                 val draft = noteRepository.createEmptyDraft()
                 currentContentSelection = TextRange(0)
