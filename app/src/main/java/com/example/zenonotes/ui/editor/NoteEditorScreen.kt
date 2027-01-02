@@ -569,6 +569,9 @@ fun NoteEditorScreen(
     var currentHorizontalPages by remember(uiState.noteId) {
         mutableStateOf<List<NotePage>>(emptyList())
     }
+    var currentHorizontalPageAtCapacity by remember(uiState.noteId) {
+        mutableStateOf(false)
+    }
     var pendingAttachmentInsertTarget by remember(uiState.noteId) {
         mutableStateOf<PendingAttachmentInsertTarget?>(null)
     }
@@ -604,6 +607,7 @@ fun NoteEditorScreen(
     var bodyFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
     var horizontalEditNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
+    var horizontalEditStayOnPinnedPage by remember(uiState.noteId) { mutableStateOf(false) }
     var pendingBodyImeRewrite by remember(uiState.noteId) { mutableStateOf<PendingImeRewrite?>(null) }
     var pendingBodyImeRewriteSegmentKey by remember(uiState.noteId) { mutableStateOf<String?>(null) }
     var bodyImeResyncNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
@@ -1025,6 +1029,7 @@ fun NoteEditorScreen(
                     oldLocalSelection = previousValue.selection,
                     newLocalSelection = effectiveIncoming.selection,
                     typingStyle = typingStyle,
+                    isHorizontalPageEdit = isHorizontalPageEdit,
                 )
                 val midSegment = liveSegment.copy(
                     rawStart = midResult.rawStart,
@@ -1041,6 +1046,7 @@ fun NoteEditorScreen(
                     newLocalSelection = resolvedValue.selection,
                     typingStyle = typingStyle,
                     rangeReplacements = listContinuation.rangeReplacements,
+                    isHorizontalPageEdit = isHorizontalPageEdit,
                 )
             } else {
                 InlineDocumentEngine.applySegmentTextEdit(
@@ -1052,6 +1058,7 @@ fun NoteEditorScreen(
                     oldLocalSelection = previousValue.selection,
                     newLocalSelection = resolvedValue.selection,
                     typingStyle = typingStyle,
+                    isHorizontalPageEdit = isHorizontalPageEdit,
                 )
             }
 
@@ -1061,6 +1068,7 @@ fun NoteEditorScreen(
             localAttachments = editResult.attachments
             globalBodySelection = editResult.globalSelection
             if (isHorizontalPageEdit) {
+                horizontalEditStayOnPinnedPage = editResult.stayOnPinnedAttachmentPage
                 horizontalEditNonce++
             }
             onContentChange(editResult.content, editResult.spans, editResult.globalSelection, editResult.attachments)
@@ -1115,7 +1123,23 @@ fun NoteEditorScreen(
 
     fun handleHorizontalPageBackspaceAtStart(page: NotePage) {
         val currentFullText = bodyTextFieldValue.text
-        val deleteIndex = page.startIndex - 1
+        // If this page starts with a blank line directly after a pinned previous-page attachment
+        // (created by pressing Enter from the empty line below that attachment), remove that blank
+        // line cleanly and pull focus back to the empty single line below the attachment.
+        val pinnedAttAtStart = if (
+            page.startIndex in currentFullText.indices &&
+            currentFullText[page.startIndex] == '\n'
+        ) {
+            InlineDocumentEngine.canonicalSortAttachments(localAttachments, currentFullText.length)
+                .lastOrNull {
+                    it.preferPreviousPage &&
+                        InlineDocumentEngine.resolvedAnchorOffset(it, currentFullText.length) == page.startIndex
+                }
+        } else {
+            null
+        }
+
+        val deleteIndex = if (pinnedAttAtStart != null) page.startIndex else page.startIndex - 1
         if (deleteIndex < 0 || deleteIndex >= currentFullText.length) return
         val updatedFull = currentFullText.removeRange(deleteIndex, deleteIndex + 1)
         val nextSel = TextRange(deleteIndex.coerceIn(0, updatedFull.length))
@@ -1123,8 +1147,8 @@ fun NoteEditorScreen(
             oldText = currentFullText,
             newText = updatedFull,
             oldSpans = localSpans,
-            oldSelectionStart = page.startIndex.coerceIn(0, currentFullText.length),
-            oldSelectionEnd = page.startIndex.coerceIn(0, currentFullText.length),
+            oldSelectionStart = (deleteIndex + 1).coerceIn(0, currentFullText.length),
+            oldSelectionEnd = (deleteIndex + 1).coerceIn(0, currentFullText.length),
             newSelectionStart = nextSel.start,
             newSelectionEnd = nextSel.end,
             typingStyle = typingStyle,
@@ -1138,6 +1162,12 @@ fun NoteEditorScreen(
         localSpans = nextSpans
         localAttachments = nextAttachments
         globalBodySelection = nextSel
+        if (pinnedAttAtStart != null) {
+            activeSegmentKey = InlineDocumentEngine.segmentKeyAfter(pinnedAttAtStart.id)
+            horizontalEditStayOnPinnedPage = true
+        } else {
+            horizontalEditStayOnPinnedPage = false
+        }
         horizontalEditNonce++
         onContentChange(updatedFull, nextSpans, nextSel, nextAttachments)
         typingStyle = RichTextSpanEngine.resolveStyleAt(
@@ -1186,14 +1216,18 @@ fun NoteEditorScreen(
             } else {
                 targetSeg.displayText.length
             }
-            val isNonLastPage = pageIdx < currentHorizontalPages.lastIndex
+            val isPageFull = pageIdx < currentHorizontalPages.lastIndex || currentHorizontalPageAtCapacity
             val atPageEnd = targetSeg.stableKey == pageSegments.last().stableKey &&
                 localCursor == targetSeg.displayText.length
+            val isAfterFilledOverflowLine =
+                page.trailingAttachmentOverflowLineStart != null &&
+                    targetSeg.rawStart == page.trailingAttachmentOverflowLineStart &&
+                    localCursor > 0
             return PendingAttachmentInsertTarget(
                 segmentKey = targetSeg.stableKey,
                 localCursorOffset = localCursor,
                 horizontalPageIndex = pageIdx,
-                preferPreviousPage = isNonLastPage && atPageEnd,
+                preferPreviousPage = isPageFull && atPageEnd && !isAfterFilledOverflowLine,
             )
         }
 
@@ -2501,6 +2535,7 @@ fun NoteEditorScreen(
                                     pendingScrollToSegmentKey = pendingScrollToSegmentKey,
                                     pendingScrollToSegmentNonce = pendingScrollToSegmentNonce,
                                     horizontalEditNonce = horizontalEditNonce,
+                                    horizontalEditStayOnPinnedPage = horizontalEditStayOnPinnedPage,
                                     isBodyFocused = isBodyFocused,
                                     hideCursorHandles = hideCursorHandles,
                                     editedLabel = editedLabel,
@@ -2525,9 +2560,10 @@ fun NoteEditorScreen(
                                     onTitleChange = onTitleChange,
                                     onTitleNext = ::handleTitleNext,
                                     onOverflowIntoBody = ::handleOverflowIntoBody,
-                                    onHorizontalPageStateChanged = { pageIdx, pageList ->
+                                    onHorizontalPageStateChanged = { pageIdx, pageList, isAtCapacity ->
                                         currentHorizontalPageIndex = pageIdx
                                         currentHorizontalPages = pageList
+                                        currentHorizontalPageAtCapacity = isAtCapacity
                                     },
                                     onPageSegmentEdit = { pageIdx, liveSeg, prevVal, incVal ->
                                         handleInlineSegmentEdit(
@@ -3945,6 +3981,7 @@ private fun VerticalNotePageContent(
             if (showBodyField) {
                 val hasAttachments = attachments.isNotEmpty()
                 val lastSegmentIndex = blocks.count { it is InlineDocumentBlock.TextBlock } - 1
+                val singleLineMinHeight = with(density) { (fontSizeSp * 1.5f).sp.toDp() }.coerceAtLeast(24.dp)
                 blocks.forEach { block ->
                     when (block) {
                         is InlineDocumentBlock.TextBlock -> {
@@ -3953,7 +3990,7 @@ private fun VerticalNotePageContent(
                             val isLastSeg = seg.segmentIndex == lastSegmentIndex
                             val segMinHeight = when {
                                 !hasAttachments -> if (hasChecklist) 40.dp else 320.dp
-                                isLastSeg -> if (hasChecklist) 48.dp else 140.dp
+                                isLastSeg -> singleLineMinHeight
                                 isFirstSeg -> if (seg.displayText.isEmpty()) 18.dp else 28.dp
                                 else -> 32.dp // Tappable gap between adjacent attachments
                             }
@@ -4122,6 +4159,7 @@ private fun HorizontalNotePagerContent(
     pendingScrollToSegmentKey: String?,
     pendingScrollToSegmentNonce: Int,
     horizontalEditNonce: Int,
+    horizontalEditStayOnPinnedPage: Boolean,
     isBodyFocused: Boolean,
     hideCursorHandles: Boolean,
     editedLabel: String,
@@ -4146,7 +4184,7 @@ private fun HorizontalNotePagerContent(
     onTitleChange: (String) -> Unit,
     onTitleNext: () -> Unit,
     onOverflowIntoBody: (String) -> Unit,
-    onHorizontalPageStateChanged: (Int, List<NotePage>) -> Unit,
+    onHorizontalPageStateChanged: (Int, List<NotePage>, Boolean) -> Unit,
     onPageSegmentEdit: (Int, InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
     onPageBackspaceAtStart: (NotePage) -> Unit,
     onSegmentFocusChanged: (Int, String, Boolean, TextRange, InlineTextSegment) -> Unit,
@@ -4250,12 +4288,40 @@ private fun HorizontalNotePagerContent(
                 }
             }
         }
-        val pages = remember(bodyText, measuredBodyLines, firstPageBodyMaxHeightPx, subsequentPageBodyMaxHeightPx) {
+        val pinnedAttachmentOffsets = remember(attachments, bodyText.length) {
+            attachments.asSequence()
+                .filter { it.preferPreviousPage }
+                .map { InlineDocumentEngine.resolvedAnchorOffset(it, bodyText.length) }
+                .toSet()
+        }
+        val pinnedTrailingLineOffsets = remember(attachments, bodyText.length) {
+            attachments.asSequence()
+                .filter { it.preferPreviousPage && it.hasTrailingLineOnPage }
+                .map { InlineDocumentEngine.resolvedAnchorOffset(it, bodyText.length) }
+                .toSet()
+        }
+        val preserveLeadingBlankAtOffset = if (isBodyFocused && globalBodySelection.collapsed) {
+            globalBodySelection.end
+        } else {
+            null
+        }
+        val pages = remember(
+            bodyText,
+            measuredBodyLines,
+            firstPageBodyMaxHeightPx,
+            subsequentPageBodyMaxHeightPx,
+            pinnedAttachmentOffsets,
+            pinnedTrailingLineOffsets,
+            preserveLeadingBlankAtOffset,
+        ) {
             NotePaginator.paginateByLineMetrics(
                 content = bodyText,
                 lines = measuredBodyLines,
                 firstPageMaxHeightPx = firstPageBodyMaxHeightPx,
                 subsequentPageMaxHeightPx = subsequentPageBodyMaxHeightPx,
+                pinnedAttachmentOffsets = pinnedAttachmentOffsets,
+                pinnedTrailingLineOffsets = pinnedTrailingLineOffsets,
+                preserveLeadingBlankAtOffset = preserveLeadingBlankAtOffset,
             )
         }
         val pageAttachmentBuckets = remember(pages, attachments, bodyText.length) {
@@ -4271,11 +4337,44 @@ private fun HorizontalNotePagerContent(
             pageCount = { pages.size },
         )
 
+        val singleLineHeightPx = with(density) { (fontSizeSp * 1.5f).sp.toPx() }.coerceAtLeast(1f)
+        val isCurrentPageAtCapacity = remember(
+            pages,
+            pagerState.currentPage,
+            measuredBodyLines,
+            firstPageBodyMaxHeightPx,
+            subsequentPageBodyMaxHeightPx,
+            singleLineHeightPx,
+        ) {
+            val idx = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+            if (idx < pages.lastIndex) {
+                true
+            } else {
+                val page = pages.getOrNull(idx) ?: return@remember false
+                if (page.trailingAttachmentOverflowLineStart != null) return@remember true
+                val pageLines = measuredBodyLines.filter { line ->
+                    line.start >= page.startIndex && line.start <= page.endIndex
+                }
+                if (pageLines.isEmpty()) {
+                    false
+                } else {
+                    val usedHeightPx = pageLines.last().bottomPx - pageLines.first().topPx
+                    val maxHeightPx = if (page.isFirstPage) {
+                        firstPageBodyMaxHeightPx
+                    } else {
+                        subsequentPageBodyMaxHeightPx
+                    }
+                    usedHeightPx + singleLineHeightPx > maxHeightPx + 0.5f
+                }
+            }
+        }
+
         // Report active page & page slices up to NoteEditorScreen so `+` inserts on the visible page
-        LaunchedEffect(pagerState.currentPage, pages) {
+        LaunchedEffect(pagerState.currentPage, pages, isCurrentPageAtCapacity) {
             onHorizontalPageStateChanged(
                 pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
                 pages,
+                isCurrentPageAtCapacity,
             )
         }
 
@@ -4293,6 +4392,7 @@ private fun HorizontalNotePagerContent(
         val latestBuckets by rememberUpdatedState(pageAttachmentBuckets)
         val latestGlobalSelection by rememberUpdatedState(globalBodySelection)
         val latestExternalSelection by rememberUpdatedState(uiState.externalSelection)
+        val latestStayOnPinnedPage by rememberUpdatedState(horizontalEditStayOnPinnedPage)
 
         // Clamp page index gracefully if note becomes shorter
         LaunchedEffect(pages.size) {
@@ -4325,9 +4425,21 @@ private fun HorizontalNotePagerContent(
         LaunchedEffect(horizontalEditNonce) {
             if (horizontalEditNonce <= 0) return@LaunchedEffect
             val currentPages = latestPages
-            val targetPage = NotePaginator.pageIndexForContentOffset(
-                pages = currentPages,
-                offset = latestGlobalSelection.end,
+            val pinnedPageForEdit = if (
+                latestStayOnPinnedPage &&
+                latestActiveSegmentKey.startsWith("seg_after_")
+            ) {
+                val attId = latestActiveSegmentKey.removePrefix("seg_after_")
+                latestBuckets.indexOfFirst { bucket -> bucket.any { it.id == attId } }
+                    .takeIf { it >= 0 }
+            } else {
+                null
+            }
+            val targetPage = (
+                pinnedPageForEdit ?: NotePaginator.pageIndexForContentOffset(
+                    pages = currentPages,
+                    offset = latestGlobalSelection.end,
+                )
             ).coerceIn(0, (currentPages.size - 1).coerceAtLeast(0))
             if (targetPage != pagerState.currentPage) {
                 pagerState.scrollToPage(targetPage)
@@ -4343,6 +4455,7 @@ private fun HorizontalNotePagerContent(
                 val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
                     blocks = targetBlocks,
                     globalOffset = latestGlobalSelection.end,
+                    preferredSegmentKey = if (pinnedPageForEdit != null) latestActiveSegmentKey else null,
                 )
                 val targetRequester = focusRequesterFor(targetPage, targetSeg.stableKey)
                 val focusedNow = runCatching { targetRequester.requestFocus() }.isSuccess
@@ -4789,6 +4902,7 @@ private fun HorizontalNotePagerContent(
                         if (showPageBodyField) {
                             val pageHasAttachments = pageAttachments.isNotEmpty()
                             val lastSegIdx = pageSegments.lastIndex
+                            val singleLineMinHeight = with(density) { (fontSizeSp * 1.5f).sp.toDp() }.coerceAtLeast(24.dp)
                             pageBlocks.forEach { block ->
                                 when (block) {
                                     is InlineDocumentBlock.TextBlock -> {
@@ -4797,7 +4911,7 @@ private fun HorizontalNotePagerContent(
                                         val isLastSeg = seg.segmentIndex == lastSegIdx
                                         val segMinHeight = when {
                                             !pageHasAttachments -> if (pageHasChecklist) 40.dp else 220.dp
-                                            isLastSeg -> if (pageHasChecklist) 44.dp else 96.dp
+                                            isLastSeg -> singleLineMinHeight
                                             isFirstSeg -> if (seg.displayText.isEmpty()) 16.dp else 24.dp
                                             else -> 28.dp // Tappable gap between adjacent attachments on page
                                         }

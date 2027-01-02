@@ -8,6 +8,7 @@ data class NotePage(
     val endIndex: Int,
     val text: String,
     val isFirstPage: Boolean,
+    val trailingAttachmentOverflowLineStart: Int? = null,
 )
 
 data class MeasuredVisualLine(
@@ -34,6 +35,9 @@ object NotePaginator {
         lines: List<MeasuredVisualLine>,
         firstPageMaxHeightPx: Float,
         subsequentPageMaxHeightPx: Float,
+        pinnedAttachmentOffsets: Set<Int> = emptySet(),
+        pinnedTrailingLineOffsets: Set<Int> = emptySet(),
+        preserveLeadingBlankAtOffset: Int? = null,
     ): List<NotePage> {
         if (content.isEmpty() || lines.isEmpty()) {
             return listOf(
@@ -56,11 +60,15 @@ object NotePaginator {
             val isFirst = pages.isEmpty()
 
             // Skip inter-page leading blank lines on pages 2..N (unless it is the final empty line
-            // created by pressing Enter past a full page) so pages start cleanly at the top margin.
+            // created by pressing Enter past a full page, or the actively focused blank line just
+            // created by pressing Enter at a page boundary) so pages start cleanly at the top margin.
             if (!isFirst) {
                 while (lineIndex < lines.lastIndex) {
                     val s = lines[lineIndex].start.coerceIn(0, content.length)
                     val e = lines[lineIndex].end.coerceIn(s, content.length)
+                    if (preserveLeadingBlankAtOffset != null && preserveLeadingBlankAtOffset in s until e) {
+                        break
+                    }
                     if (s < e && content.substring(s, e).all { it == '\n' || it == ' ' }) {
                         lineIndex++
                     } else {
@@ -81,6 +89,29 @@ object NotePaginator {
                     probe++
                 } else {
                     break
+                }
+            }
+
+            // Allow a single trailing visual line directly beneath a pinned end-of-page attachment
+            // (and keep an empty trailing slot at content.length after inserting an attachment at
+            // the end of a full last page) so typing on that line stays on the current page while
+            // anything after that line overflows cleanly to the next page.
+            var trailingAttachmentOverflowLineStart: Int? = null
+            if (lastFittingLine + 1 < lines.size) {
+                val nextLine = lines[lastFittingLine + 1]
+                val nextStart = nextLine.start.coerceIn(0, content.length)
+                val nextEnd = nextLine.end.coerceIn(nextStart, content.length)
+                val isFinalEmptyPinnedSlot =
+                    lastFittingLine + 1 == lines.lastIndex &&
+                        nextStart == content.length &&
+                        nextEnd == content.length &&
+                        nextStart in pinnedAttachmentOffsets
+                val isPinnedTrailingLine = nextStart in pinnedTrailingLineOffsets
+                if (isPinnedTrailingLine || isFinalEmptyPinnedSlot) {
+                    lastFittingLine += 1
+                    if (isPinnedTrailingLine) {
+                        trailingAttachmentOverflowLineStart = nextStart
+                    }
                 }
             }
 
@@ -105,6 +136,7 @@ object NotePaginator {
                     endIndex = visibleEnd,
                     text = content.substring(pageStart, visibleEnd),
                     isFirstPage = isFirst,
+                    trailingAttachmentOverflowLineStart = trailingAttachmentOverflowLineStart,
                 ),
             )
 

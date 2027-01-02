@@ -37,6 +37,13 @@ data class NoteAttachment(
      * `false` places it at the top of page `i + 1`.
      */
     val preferPreviousPage: Boolean = false,
+    /**
+     * In Horizontal paged mode, `true` when the user has written text on the single trailing line
+     * directly below an end-of-page pinned attachment ([preferPreviousPage] == true), so that
+     * single visual line stays on the attachment's page while any subsequent line overflows to
+     * the next page.
+     */
+    val hasTrailingLineOnPage: Boolean = false,
 )
 
 object NoteAttachmentCodec {

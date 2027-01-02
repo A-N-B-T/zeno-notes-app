@@ -49,6 +49,7 @@ data class InlineEditResult(
     val localSelection: TextRange,
     val rawStart: Int,
     val rawEnd: Int,
+    val stayOnPinnedAttachmentPage: Boolean = false,
 )
 
 data class InlineInsertAttachmentResult(
@@ -268,6 +269,7 @@ object InlineDocumentEngine {
         newLocalSelection: TextRange,
         typingStyle: RichTextStyle,
         rangeReplacements: List<Triple<Int, Int, Int>>? = null,
+        isHorizontalPageEdit: Boolean = false,
     ): InlineEditResult {
         val sortedAll = canonicalSortAttachments(allAttachments, fullContent.length)
         val (beforeIds, afterIds) = splitAttachmentIdsAroundSegmentKey(
@@ -337,17 +339,59 @@ object InlineDocumentEngine {
         }
 
         // Determine raw replacement text for this segment
-        val needsTrailingBoundaryNewline = when {
-            hasAttachmentBelowInFullDoc -> newDisplayText.isNotEmpty()
-            // If inserting into an empty slot right before existing non-newline text on the next
-            // page (e.g., typing below an attachment anchored at the bottom of a non-last page),
-            // terminate the new text with `\n` so it doesn't glue onto the next page's first word.
-            hasAttachmentAboveInFullDoc &&
+        val prevAttachment = if (hasAttachmentAboveInFullDoc) {
+            workingAttachments.lastOrNull { it.id in beforeIds }
+        } else {
+            null
+        }
+        val nextAttachment = if (hasAttachmentBelowInFullDoc) {
+            workingAttachments.firstOrNull { it.id in afterIds }
+        } else {
+            null
+        }
+        val hasDirectAttachmentAtRawEnd = nextAttachment != null &&
+            (segment.hasTrailingSeparator || nextAttachment.anchorOffset == safeRawEnd)
+
+        // Pressing Enter on an empty slot directly below a pinned end-of-page attachment right
+        // before existing next-page text creates a single blank line at the top of the next page
+        // with the cursor placed on that new blank line (not glued onto the next page's first word).
+        val isPureNewlineFromEmptyInterPageSlot =
+            isHorizontalPageEdit &&
+                hasAttachmentAboveInFullDoc &&
+                !hasDirectAttachmentAtRawEnd &&
+                segment.rawStart == segment.rawEnd &&
+                newDisplayText == "\n" &&
+                safeRawEnd < workingContent.length &&
+                workingContent[safeRawEnd] != '\n'
+
+        // Clearing a pinned end-of-page attachment's trailing single line back to empty also
+        // removes the single inter-page boundary `\n` that was added when text was first typed.
+        val consumeClearedInterPageNewline =
+            isHorizontalPageEdit &&
+                prevAttachment != null &&
+                prevAttachment.preferPreviousPage &&
+                prevAttachment.hasTrailingLineOnPage &&
+                !hasDirectAttachmentAtRawEnd &&
+                newDisplayText.isEmpty() &&
+                safeRawEnd < workingContent.length &&
+                workingContent[safeRawEnd] == '\n' &&
+                safeRawStart > 0 &&
+                workingContent[safeRawStart - 1] == '\n'
+        val effectiveRawEnd = if (consumeClearedInterPageNewline) safeRawEnd + 1 else safeRawEnd
+
+        val needsInterPageBoundaryNewline =
+            !hasDirectAttachmentAtRawEnd &&
+                !isPureNewlineFromEmptyInterPageSlot &&
+                hasAttachmentAboveInFullDoc &&
                 segment.rawStart == segment.rawEnd &&
                 newDisplayText.isNotEmpty() &&
                 !newDisplayText.endsWith('\n') &&
-                safeRawEnd < workingContent.length &&
-                workingContent[safeRawEnd] != '\n' -> true
+                effectiveRawEnd < workingContent.length &&
+                workingContent[effectiveRawEnd] != '\n'
+
+        val needsTrailingBoundaryNewline = when {
+            hasDirectAttachmentAtRawEnd -> newDisplayText.isNotEmpty()
+            needsInterPageBoundaryNewline -> true
             else -> false
         }
         val newRawSlice = if (needsTrailingBoundaryNewline) {
@@ -357,13 +401,13 @@ object InlineDocumentEngine {
         }
 
         val updatedContent = buildString(
-            workingContent.length - (safeRawEnd - safeRawStart) + newRawSlice.length,
+            workingContent.length - (effectiveRawEnd - safeRawStart) + newRawSlice.length,
         ) {
             append(workingContent, 0, safeRawStart)
             append(newRawSlice)
-            append(workingContent, safeRawEnd, workingContent.length)
+            append(workingContent, effectiveRawEnd, workingContent.length)
         }
-        val delta = newRawSlice.length - (safeRawEnd - safeRawStart)
+        val delta = newRawSlice.length - (effectiveRawEnd - safeRawStart)
 
         // Segment-local span update: keeps formatting strictly inside displayText (never coloring
         // the invisible structural separator `\n`) while shifting trailing spans by exact `delta`.
@@ -395,30 +439,66 @@ object InlineDocumentEngine {
         val rebasedSegSpans = newSegSpans.map {
             it.copy(start = it.start + safeRawStart, end = it.end + safeRawStart)
         }
-        val spansAfter = RichTextSpanEngine.sliceSpans(workingSpans, safeRawEnd, workingContent.length).map {
-            it.copy(start = it.start + safeRawEnd + delta, end = it.end + safeRawEnd + delta)
+        val spansAfter = RichTextSpanEngine.sliceSpans(workingSpans, effectiveRawEnd, workingContent.length).map {
+            it.copy(start = it.start + effectiveRawEnd + delta, end = it.end + effectiveRawEnd + delta)
         }
         val updatedSpans = RichTextSpanEngine.normalize(
             spansBefore + rebasedSegSpans + spansAfter,
             updatedContent.length,
         )
 
+        val prevAttId = prevAttachment?.id
+        val nextTrailingLineFlag = when {
+            prevAttachment == null || !prevAttachment.preferPreviousPage -> null
+            newDisplayText.isEmpty() -> false
+            !isHorizontalPageEdit -> null
+            isPureNewlineFromEmptyInterPageSlot -> false
+            newDisplayText.any { it != '\n' } -> true
+            else -> prevAttachment.hasTrailingLineOnPage
+        }
+
         val updatedAttachments = workingAttachments.map { att ->
-            if (att.id in afterIds) {
-                att.copy(anchorOffset = (att.anchorOffset + delta).coerceIn(0, updatedContent.length))
+            val shiftedOffset = if (att.id in afterIds) {
+                (att.anchorOffset + delta).coerceIn(0, updatedContent.length)
             } else {
-                att.copy(anchorOffset = att.anchorOffset.coerceIn(0, updatedContent.length))
+                att.anchorOffset.coerceIn(0, updatedContent.length)
             }
+            val updatedTrailingFlag = if (att.id == prevAttId && nextTrailingLineFlag != null) {
+                nextTrailingLineFlag
+            } else {
+                att.hasTrailingLineOnPage
+            }
+            att.copy(
+                anchorOffset = shiftedOffset,
+                hasTrailingLineOnPage = updatedTrailingFlag,
+            )
         }
 
         val clampedLocalSel = TextRange(
             newLocalSelection.start.coerceIn(0, newDisplayText.length),
             newLocalSelection.end.coerceIn(0, newDisplayText.length),
         )
-        val updatedGlobalSel = TextRange(
-            (safeRawStart + clampedLocalSel.start).coerceIn(0, updatedContent.length),
-            (safeRawStart + clampedLocalSel.end).coerceIn(0, updatedContent.length),
-        )
+        val updatedGlobalSel = if (isPureNewlineFromEmptyInterPageSlot) {
+            TextRange(safeRawStart.coerceIn(0, updatedContent.length))
+        } else {
+            TextRange(
+                (safeRawStart + clampedLocalSel.start).coerceIn(0, updatedContent.length),
+                (safeRawStart + clampedLocalSel.end).coerceIn(0, updatedContent.length),
+            )
+        }
+
+        // Keep liveSlice.rawEnd strictly before any newly added inter-page `\n` so rapid keystrokes
+        // before recomposition never overwrite the separator and glue text onto the next page.
+        val resultRawEnd = if (needsInterPageBoundaryNewline) {
+            safeRawStart + newDisplayText.length
+        } else {
+            safeRawStart + newRawSlice.length
+        }
+        val stayOnPinnedPage = isHorizontalPageEdit &&
+            prevAttachment != null &&
+            prevAttachment.preferPreviousPage &&
+            newDisplayText.isEmpty() &&
+            !isPureNewlineFromEmptyInterPageSlot
 
         return InlineEditResult(
             content = updatedContent,
@@ -427,7 +507,8 @@ object InlineDocumentEngine {
             globalSelection = updatedGlobalSel,
             localSelection = clampedLocalSel,
             rawStart = safeRawStart,
-            rawEnd = safeRawStart + newRawSlice.length,
+            rawEnd = resultRawEnd,
+            stayOnPinnedAttachmentPage = stayOnPinnedPage,
         )
     }
 
@@ -519,10 +600,18 @@ object InlineDocumentEngine {
             }
         }
 
+        val nextAttachment = if (hasAttachmentBelowInFullDoc) {
+            workingAttachments.firstOrNull { it.id in afterIds }
+        } else {
+            null
+        }
+        val hasDirectAttachmentAtRawEnd = nextAttachment != null &&
+            (targetSegment.hasTrailingSeparator || nextAttachment.anchorOffset == safeRawEnd)
+
         // If inserting at the very end of a non-last Horizontal page where the inter-page `\n`
         // already sits immediately at `safeRawEnd`, reuse that single `\n` instead of doubling it!
         val reuseTrailingInterPageNewline =
-            !hasAttachmentBelowInFullDoc &&
+            !hasDirectAttachmentAtRawEnd &&
                 afterDisplay.isEmpty() &&
                 beforeRaw.endsWith('\n') &&
                 !beforeDisplay.endsWith('\n') &&
@@ -530,7 +619,7 @@ object InlineDocumentEngine {
                 workingContent[safeRawEnd] == '\n'
         val effectiveRawEnd = if (reuseTrailingInterPageNewline) safeRawEnd + 1 else safeRawEnd
 
-        val afterRaw = if (hasAttachmentBelowInFullDoc && afterDisplay.isNotEmpty()) {
+        val afterRaw = if (hasDirectAttachmentAtRawEnd && afterDisplay.isNotEmpty()) {
             "$afterDisplay\n"
         } else {
             afterDisplay
@@ -584,10 +673,19 @@ object InlineDocumentEngine {
             .filter { it.id in afterIds }
             .map { it.copy(anchorOffset = (it.anchorOffset + totalDelta).coerceIn(0, updatedContent.length)) }
 
+        val inheritTrailingLineFromPrev =
+            preferPreviousPage &&
+                beforeDisplay.isEmpty() &&
+                afterDisplay.isNotEmpty() &&
+                beforeAttachments.lastOrNull()?.let {
+                    it.preferPreviousPage && it.hasTrailingLineOnPage && it.anchorOffset == attachmentOffset
+                } == true
+
         val inserted = newAttachment.copy(
             anchorOffset = attachmentOffset,
             anchorOrder = beforeAttachments.size,
             preferPreviousPage = preferPreviousPage,
+            hasTrailingLineOnPage = inheritTrailingLineFromPrev,
         )
         val finalAttachments = (beforeAttachments + inserted + afterAttachments).mapIndexed { idx, att ->
             att.copy(anchorOrder = idx)
@@ -649,8 +747,16 @@ object InlineDocumentEngine {
 
         val updatedContent = if (trimTrailingNewline) fullContent.dropLast(1) else fullContent
         val updatedSpans = RichTextSpanEngine.normalize(fullSpans, updatedContent.length)
-        val clampedRemaining = remaining.map {
-            it.copy(anchorOffset = it.anchorOffset.coerceIn(0, updatedContent.length))
+        val transferTrailingFlagIdx = if (target.hasTrailingLineOnPage) {
+            remaining.indexOfLast { it.preferPreviousPage && it.anchorOffset == resolvedOffset }
+        } else {
+            -1
+        }
+        val clampedRemaining = remaining.mapIndexed { idx, att ->
+            att.copy(
+                anchorOffset = att.anchorOffset.coerceIn(0, updatedContent.length),
+                hasTrailingLineOnPage = if (idx == transferTrailingFlagIdx) true else att.hasTrailingLineOnPage,
+            )
         }
         val safeCursor = resolvedOffset.coerceIn(0, updatedContent.length)
 
