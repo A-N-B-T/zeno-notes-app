@@ -196,17 +196,15 @@ internal fun resolveChecklistReorderMode(
 ): Boolean = isReorderMode && checklistItemCount > 0
 
 /**
- * In Light Mode, keep the outer editor frame strictly on the neutral base `colorScheme.surface`
- * whenever the note uses its default background (no per-note custom color or custom photo),
- * regardless of the active Color theme / accent color. Per-note custom colors and photos
- * retain their existing ambient backdrop, and Dark Mode is unaffected.
+ * In both Light Mode and Dark Mode, keep the outer editor frame strictly on the neutral base
+ * `colorScheme.surface` whenever the note uses its default background (no per-note custom color
+ * or custom photo), regardless of the active Color theme / accent color. Per-note custom colors
+ * and photos retain their existing ambient backdrop.
  */
-internal fun shouldDrawLightModeAmbientTint(
-    isDark: Boolean,
+internal fun shouldDrawEditorAmbientTint(
     colorKey: String?,
     backgroundUri: String?,
 ): Boolean {
-    if (isDark) return false
     val hasPerNoteColor = parseCustomNoteColorArgb(colorKey) != null ||
         NotePaperTone.fromKey(colorKey) != NotePaperTone.DEFAULT
     val hasCustomPhoto = !backgroundUri.isNullOrBlank()
@@ -594,8 +592,7 @@ fun NoteEditorScreen(
     val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
     val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
 
-    val showLightModeAmbientTint = shouldDrawLightModeAmbientTint(
-        isDark = isDark,
+    val showEditorAmbientTint = shouldDrawEditorAmbientTint(
         colorKey = uiState.colorKey,
         backgroundUri = uiState.backgroundUri,
     )
@@ -613,7 +610,7 @@ fun NoteEditorScreen(
         // Layer 1: Subtle softly blurred ambient backdrop behind the rounded note card frame
         AmbientEditorBackdrop(
             isDark = isDark,
-            showLightAmbientTint = showLightModeAmbientTint,
+            showAmbientTint = showEditorAmbientTint,
             ambientTint = animatedAmbientTint,
             primaryAccent = colorScheme.primary,
             surfaceBase = colorScheme.surface,
@@ -1009,7 +1006,7 @@ private fun EditorNoteCardContainer(
 @Composable
 private fun AmbientEditorBackdrop(
     isDark: Boolean,
-    showLightAmbientTint: Boolean,
+    showAmbientTint: Boolean,
     ambientTint: Color,
     primaryAccent: Color,
     surfaceBase: Color,
@@ -1017,84 +1014,85 @@ private fun AmbientEditorBackdrop(
     imageAlpha: Float,
     modifier: Modifier = Modifier,
 ) {
-    val lightAmbientAlpha by animateFloatAsState(
-        targetValue = if (showLightAmbientTint) 1f else 0f,
+    val ambientAlpha by animateFloatAsState(
+        targetValue = if (showAmbientTint) 1f else 0f,
         animationSpec = tween(durationMillis = 260),
-        label = "editorLightAmbientAlpha",
+        label = "editorAmbientAlpha",
     )
 
     Box(modifier = modifier) {
-        // Subtle ambient tone bloom around the rounded note card frame (even without a custom photo)
+        // Subtle ambient tone bloom around the rounded note card frame (only when the note has
+        // a per-note custom color or custom photo; default notes stay strictly on neutral `surface`).
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (isDark) {
-                val topGlowAlpha = 0.24f
-                val bottomGlowAlpha = 0.18f
+            if (ambientAlpha > 0.005f) {
+                if (isDark) {
+                    val topGlowAlpha = 0.24f * ambientAlpha
+                    val bottomGlowAlpha = 0.18f * ambientAlpha
 
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ambientTint.copy(alpha = topGlowAlpha),
-                            primaryAccent.copy(alpha = topGlowAlpha * 0.45f),
-                            Color.Transparent,
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                ambientTint.copy(alpha = topGlowAlpha),
+                                primaryAccent.copy(alpha = topGlowAlpha * 0.45f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.22f, size.height * 0.14f),
+                            radius = size.maxDimension * 0.65f,
                         ),
-                        center = Offset(size.width * 0.22f, size.height * 0.14f),
-                        radius = size.maxDimension * 0.65f,
-                    ),
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryAccent.copy(alpha = bottomGlowAlpha),
-                            ambientTint.copy(alpha = bottomGlowAlpha * 0.5f),
-                            Color.Transparent,
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryAccent.copy(alpha = bottomGlowAlpha),
+                                ambientTint.copy(alpha = bottomGlowAlpha * 0.5f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.84f, size.height * 0.88f),
+                            radius = size.maxDimension * 0.68f,
                         ),
-                        center = Offset(size.width * 0.84f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.68f,
-                    ),
-                )
-            } else if (lightAmbientAlpha > 0.005f) {
-                // In light mode, only tint the outer frame when the note has a per-note custom
-                // background color or photo; default notes stay strictly on neutral `colorScheme.surface`.
-                val lightBloomTone = if (ambientTint.luminance() > 0.86f) {
-                    primaryAccent
+                    )
                 } else {
-                    ambientTint
-                }
+                    val lightBloomTone = if (ambientTint.luminance() > 0.86f) {
+                        primaryAccent
+                    } else {
+                        ambientTint
+                    }
 
-                // Soft atmospheric edge vignette so the bright paper card lifts cleanly off the canvas
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to primaryAccent.copy(alpha = 0.16f * lightAmbientAlpha),
-                            0.45f to Color.Transparent,
-                            1.00f to primaryAccent.copy(alpha = 0.18f * lightAmbientAlpha),
+                    // Soft atmospheric edge vignette so the bright paper card lifts cleanly off the canvas
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to primaryAccent.copy(alpha = 0.16f * ambientAlpha),
+                                0.45f to Color.Transparent,
+                                1.00f to primaryAccent.copy(alpha = 0.18f * ambientAlpha),
+                            ),
                         ),
-                    ),
-                )
-                // Top-left warm ambient glow
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            lightBloomTone.copy(alpha = 0.42f * lightAmbientAlpha),
-                            primaryAccent.copy(alpha = 0.22f * lightAmbientAlpha),
-                            Color.Transparent,
+                    )
+                    // Top-left warm ambient glow
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                lightBloomTone.copy(alpha = 0.42f * ambientAlpha),
+                                primaryAccent.copy(alpha = 0.22f * ambientAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.18f, size.height * 0.10f),
+                            radius = size.maxDimension * 0.68f,
                         ),
-                        center = Offset(size.width * 0.18f, size.height * 0.10f),
-                        radius = size.maxDimension * 0.68f,
-                    ),
-                )
-                // Bottom-right warm ambient glow
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryAccent.copy(alpha = 0.38f * lightAmbientAlpha),
-                            lightBloomTone.copy(alpha = 0.20f * lightAmbientAlpha),
-                            Color.Transparent,
+                    )
+                    // Bottom-right warm ambient glow
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                primaryAccent.copy(alpha = 0.38f * ambientAlpha),
+                                lightBloomTone.copy(alpha = 0.20f * ambientAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.86f, size.height * 0.90f),
+                            radius = size.maxDimension * 0.72f,
                         ),
-                        center = Offset(size.width * 0.86f, size.height * 0.90f),
-                        radius = size.maxDimension * 0.72f,
-                    ),
-                )
+                    )
+                }
             }
         }
 
