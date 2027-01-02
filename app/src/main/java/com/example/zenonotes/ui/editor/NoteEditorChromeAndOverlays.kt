@@ -55,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
@@ -833,6 +834,35 @@ internal fun EditorOverlaysHost(
                 }
             }
         }
+    }
+
+    // Layer 4c2: Press-and-hold attachment context menu (Copy / Send / Delete)
+    LazyMountedOverlay(visible = overlay.attachmentMenuRequest != null) { visibleState ->
+        var lastRequest by remember { mutableStateOf(overlay.attachmentMenuRequest) }
+        if (overlay.attachmentMenuRequest != null) {
+            lastRequest = overlay.attachmentMenuRequest
+        }
+        val activeRequest = lastRequest
+        AttachmentContextMenuOverlay(
+            expanded = overlay.attachmentMenuRequest != null,
+            visibleState = visibleState,
+            attachment = activeRequest?.attachment,
+            anchorInRoot = activeRequest?.anchorInRoot ?: Offset.Zero,
+            rootLeftPx = overlay.rootLeftPx,
+            rootTopPx = overlay.rootTopPx,
+            isDark = isDark,
+            onDismiss = controller::dismissAttachmentMenu,
+            onCopy = {
+                activeRequest?.let { controller.handleCopyAttachment(it.attachment) }
+            },
+            onSend = {
+                activeRequest?.let { controller.handleSendAttachment(it.attachment) }
+            },
+            onDelete = {
+                activeRequest?.let { controller.handleDeleteAttachmentFromMenu(it) }
+            },
+            modifier = Modifier.zIndex(36f),
+        )
     }
 
     // Layer 4d: Bottom-anchored Samsung Notes–style Swatches / Spectrum custom color picker modal

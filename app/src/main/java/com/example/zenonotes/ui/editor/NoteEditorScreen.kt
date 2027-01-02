@@ -147,7 +147,9 @@ import com.example.zenonotes.data.local.RichTextSpan
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
+import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
 import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
@@ -192,6 +194,24 @@ internal fun resolveChecklistReorderMode(
     isReorderMode: Boolean,
     checklistItemCount: Int,
 ): Boolean = isReorderMode && checklistItemCount > 0
+
+/**
+ * In Light Mode, keep the outer editor frame strictly on the neutral base `colorScheme.surface`
+ * whenever the note uses its default background (no per-note custom color or custom photo),
+ * regardless of the active Color theme / accent color. Per-note custom colors and photos
+ * retain their existing ambient backdrop, and Dark Mode is unaffected.
+ */
+internal fun shouldDrawLightModeAmbientTint(
+    isDark: Boolean,
+    colorKey: String?,
+    backgroundUri: String?,
+): Boolean {
+    if (isDark) return false
+    val hasPerNoteColor = parseCustomNoteColorArgb(colorKey) != null ||
+        NotePaperTone.fromKey(colorKey) != NotePaperTone.DEFAULT
+    val hasCustomPhoto = !backgroundUri.isNullOrBlank()
+    return hasPerNoteColor || hasCustomPhoto
+}
 
 internal const val EDITOR_CARD_CORNER_RADIUS_DP = 24f
 
@@ -574,15 +594,26 @@ fun NoteEditorScreen(
     val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
     val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
 
+    val showLightModeAmbientTint = shouldDrawLightModeAmbientTint(
+        isDark = isDark,
+        colorKey = uiState.colorKey,
+        backgroundUri = uiState.backgroundUri,
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface)
-            .onGloballyPositioned { overlay.rootLeftPx = it.positionInRoot().x },
+            .onGloballyPositioned { coords ->
+                val rootPos = coords.positionInRoot()
+                overlay.rootLeftPx = rootPos.x
+                overlay.rootTopPx = rootPos.y
+            },
     ) {
         // Layer 1: Subtle softly blurred ambient backdrop behind the rounded note card frame
         AmbientEditorBackdrop(
             isDark = isDark,
+            showLightAmbientTint = showLightModeAmbientTint,
             ambientTint = animatedAmbientTint,
             primaryAccent = colorScheme.primary,
             surfaceBase = colorScheme.surface,
@@ -978,6 +1009,7 @@ private fun EditorNoteCardContainer(
 @Composable
 private fun AmbientEditorBackdrop(
     isDark: Boolean,
+    showLightAmbientTint: Boolean,
     ambientTint: Color,
     primaryAccent: Color,
     surfaceBase: Color,
@@ -985,6 +1017,12 @@ private fun AmbientEditorBackdrop(
     imageAlpha: Float,
     modifier: Modifier = Modifier,
 ) {
+    val lightAmbientAlpha by animateFloatAsState(
+        targetValue = if (showLightAmbientTint) 1f else 0f,
+        animationSpec = tween(durationMillis = 260),
+        label = "editorLightAmbientAlpha",
+    )
+
     Box(modifier = modifier) {
         // Subtle ambient tone bloom around the rounded note card frame (even without a custom photo)
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1014,10 +1052,9 @@ private fun AmbientEditorBackdrop(
                         radius = size.maxDimension * 0.68f,
                     ),
                 )
-            } else {
-                // In light mode, DEFAULT's ambientTint (#FAF9F4) is near-white and blends invisibly
-                // into the paper canvas, so anchor the bloom with a warm sunlit accent halo that
-                // gives the floating note card the same atmospheric depth as dark mode.
+            } else if (lightAmbientAlpha > 0.005f) {
+                // In light mode, only tint the outer frame when the note has a per-note custom
+                // background color or photo; default notes stay strictly on neutral `colorScheme.surface`.
                 val lightBloomTone = if (ambientTint.luminance() > 0.86f) {
                     primaryAccent
                 } else {
@@ -1028,9 +1065,9 @@ private fun AmbientEditorBackdrop(
                 drawRect(
                     brush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.00f to primaryAccent.copy(alpha = 0.16f),
+                            0.00f to primaryAccent.copy(alpha = 0.16f * lightAmbientAlpha),
                             0.45f to Color.Transparent,
-                            1.00f to primaryAccent.copy(alpha = 0.18f),
+                            1.00f to primaryAccent.copy(alpha = 0.18f * lightAmbientAlpha),
                         ),
                     ),
                 )
@@ -1038,8 +1075,8 @@ private fun AmbientEditorBackdrop(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            lightBloomTone.copy(alpha = 0.42f),
-                            primaryAccent.copy(alpha = 0.22f),
+                            lightBloomTone.copy(alpha = 0.42f * lightAmbientAlpha),
+                            primaryAccent.copy(alpha = 0.22f * lightAmbientAlpha),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.18f, size.height * 0.10f),
@@ -1050,8 +1087,8 @@ private fun AmbientEditorBackdrop(
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            primaryAccent.copy(alpha = 0.38f),
-                            lightBloomTone.copy(alpha = 0.20f),
+                            primaryAccent.copy(alpha = 0.38f * lightAmbientAlpha),
+                            lightBloomTone.copy(alpha = 0.20f * lightAmbientAlpha),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.86f, size.height * 0.90f),
@@ -1901,7 +1938,7 @@ private fun VerticalNotePageContent(
                                     InlineAttachmentCard(
                                         attachment = block.attachment,
                                         isDark = isDark,
-                                        onRemove = { controller.handleRemoveAttachment(block.attachment) },
+                                        onOpenMenu = controller::openAttachmentMenu,
                                     )
                                 }
                             }
@@ -1962,7 +1999,7 @@ private fun VerticalNotePageContent(
                 NoteAttachmentsSection(
                     attachments = attachments,
                     isDark = isDark,
-                    onRemoveAttachment = controller::handleRemoveAttachment,
+                    onOpenAttachmentMenu = controller::openAttachmentMenu,
                 )
             }
 
@@ -2817,7 +2854,7 @@ private fun HorizontalNotePagerContent(
                                                 InlineAttachmentCard(
                                                     attachment = block.attachment,
                                                     isDark = isDark,
-                                                    onRemove = { controller.handleRemoveAttachment(block.attachment) },
+                                                    onOpenMenu = controller::openAttachmentMenu,
                                                 )
                                             }
                                         }
@@ -2872,7 +2909,7 @@ private fun HorizontalNotePagerContent(
                             NoteAttachmentsSection(
                                 attachments = pageAttachments,
                                 isDark = isDark,
-                                onRemoveAttachment = controller::handleRemoveAttachment,
+                                onOpenAttachmentMenu = controller::openAttachmentMenu,
                             )
                         }
 

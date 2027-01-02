@@ -1,6 +1,10 @@
 package com.example.zenonotes.ui.util
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -21,19 +25,61 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
+ * Actions offered in the press-and-hold popup menu for inline attachments.
+ */
+enum class AttachmentMenuAction {
+    COPY,
+    SEND,
+    DELETE,
+}
+
+/**
  * Handles local persistence for inline note attachments: picked photos, camera captures,
  * exported sketch PNGs, and copied audio files with duration/display-name metadata.
  */
 object NoteAttachmentManager {
     private const val ATTACHMENTS_DIR = "note_attachments"
     private const val CAMERA_CACHE_DIR = "camera_captures"
+    private const val SHARED_CACHE_DIR = "shared_attachments"
     private const val MAX_IMAGE_DIMENSION = 1600
+    private const val MAX_SHARED_CACHE_FILES = 20
+
+    private val PLAIN_IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
+
+    fun supportsCopy(type: AttachmentType): Boolean =
+        type == AttachmentType.IMAGE || type == AttachmentType.SKETCH
+
+    fun menuActionsFor(type: AttachmentType): List<AttachmentMenuAction> = when (type) {
+        AttachmentType.IMAGE, AttachmentType.SKETCH -> listOf(
+            AttachmentMenuAction.COPY,
+            AttachmentMenuAction.SEND,
+            AttachmentMenuAction.DELETE,
+        )
+        AttachmentType.AUDIO -> listOf(
+            AttachmentMenuAction.SEND,
+            AttachmentMenuAction.DELETE,
+        )
+    }
+
+    fun shareMimeTypeFor(type: AttachmentType): String = when (type) {
+        AttachmentType.IMAGE, AttachmentType.SKETCH -> "image/*"
+        AttachmentType.AUDIO -> "audio/*"
+    }
+
+    internal fun isPlainImageFileName(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', missingDelimiterValue = "")
+            .lowercase(Locale.US)
+        return ext in PLAIN_IMAGE_EXTENSIONS
+    }
 
     private fun attachmentsDir(context: Context): File =
         File(context.filesDir, ATTACHMENTS_DIR).apply { mkdirs() }
 
     private fun cameraCacheDir(context: Context): File =
         File(context.cacheDir, CAMERA_CACHE_DIR).apply { mkdirs() }
+
+    private fun sharedCacheDir(context: Context): File =
+        File(context.cacheDir, SHARED_CACHE_DIR).apply { mkdirs() }
 
     private fun sanitizeId(noteId: String): String =
         noteId.ifBlank { "draft" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -180,6 +226,177 @@ object NoteAttachmentManager {
                 file.delete()
             }
         }
+    }
+
+    /**
+     * Copies an image or sketch attachment to the Android system clipboard using a safe
+     * FileProvider `content://` URI so MIME types resolve accurately via [ClipData.newUri].
+     * If the source is not already a plain image file covered by FileProvider, exports a
+     * temporary PNG into app cache first.
+     */
+    suspend fun copyImageAttachmentToClipboard(
+        context: Context,
+        attachment: NoteAttachment,
+    ): Result<Unit> = runCatching {
+        require(supportsCopy(attachment.type)) {
+            "Copy is only supported for image and sketch attachments."
+        }
+        val contentUri = resolveShareableContentUri(
+            context = context,
+            attachment = attachment,
+            requirePlainImageFile = true,
+        ) ?: error("Unable to prepare image for clipboard.")
+
+        withContext(Dispatchers.Main.immediate) {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: error("Clipboard service unavailable.")
+            // Grant temporary read permission to SystemUI so Android 13+ clipboard overlay can
+            // render the copied image/sketch preview without a SecurityException.
+            runCatching {
+                context.grantUriPermission(
+                    "com.android.systemui",
+                    contentUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            val label = attachment.displayName.ifBlank {
+                if (attachment.type == AttachmentType.SKETCH) "Sketch" else "Image"
+            }
+            val clip = ClipData.newUri(context.contentResolver, label, contentUri)
+            clipboard.setPrimaryClip(clip)
+        }
+    }
+
+    /**
+     * Builds a chooser Intent (`Intent.ACTION_SEND`) for an image, sketch, or audio attachment
+     * backed by a safe FileProvider `content://` URI with read permission flags.
+     */
+    suspend fun buildAttachmentShareIntent(
+        context: Context,
+        attachment: NoteAttachment,
+    ): Result<Intent> = runCatching {
+        val contentUri = resolveShareableContentUri(
+            context = context,
+            attachment = attachment,
+            requirePlainImageFile = attachment.type != AttachmentType.AUDIO,
+        ) ?: error("Attachment file unavailable.")
+
+        val mimeType = shareMimeTypeFor(attachment.type)
+        val label = attachment.displayName.ifBlank {
+            when (attachment.type) {
+                AttachmentType.SKETCH -> "Sketch"
+                AttachmentType.IMAGE -> "Image"
+                AttachmentType.AUDIO -> "Audio"
+            }
+        }
+        val chooserTitle = when (attachment.type) {
+            AttachmentType.SKETCH -> "Send sketch"
+            AttachmentType.IMAGE -> "Send image"
+            AttachmentType.AUDIO -> "Send audio"
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            clipData = ClipData.newUri(context.contentResolver, label, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        Intent.createChooser(sendIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
+    private suspend fun resolveShareableContentUri(
+        context: Context,
+        attachment: NoteAttachment,
+        requirePlainImageFile: Boolean,
+    ): Uri? = withContext(Dispatchers.IO) {
+        val rawPath = attachment.filePath.trim()
+        if (rawPath.isEmpty()) return@withContext null
+        val authority = "${context.packageName}.fileprovider"
+
+        val localFile = File(rawPath)
+        if (localFile.exists() && localFile.isFile) {
+            if (!requirePlainImageFile || isPlainImageFileName(localFile.name)) {
+                val directUri = runCatching {
+                    FileProvider.getUriForFile(context, authority, localFile)
+                }.getOrNull()
+                if (directUri != null) return@withContext directUri
+            }
+            val exportedFile = exportAttachmentToSharedCache(context, attachment, localFile, null)
+                ?: return@withContext null
+            return@withContext runCatching {
+                FileProvider.getUriForFile(context, authority, exportedFile)
+            }.getOrNull()
+        }
+
+        val parsedUri = runCatching { Uri.parse(rawPath) }.getOrNull() ?: return@withContext null
+        val exportedFile = exportAttachmentToSharedCache(context, attachment, null, parsedUri)
+            ?: return@withContext null
+        runCatching {
+            FileProvider.getUriForFile(context, authority, exportedFile)
+        }.getOrNull()
+    }
+
+    private fun exportAttachmentToSharedCache(
+        context: Context,
+        attachment: NoteAttachment,
+        sourceFile: File?,
+        sourceUri: Uri?,
+    ): File? {
+        val cacheDir = sharedCacheDir(context)
+        val safeId = sanitizeId(attachment.id)
+        return when (attachment.type) {
+            AttachmentType.IMAGE, AttachmentType.SKETCH -> {
+                val bitmap = when {
+                    sourceFile != null -> BitmapFactory.decodeFile(sourceFile.absolutePath)
+                        ?: decodeScaledBitmap(context, Uri.fromFile(sourceFile), MAX_IMAGE_DIMENSION)
+                    sourceUri != null -> decodeScaledBitmap(context, sourceUri, MAX_IMAGE_DIMENSION)
+                    else -> null
+                } ?: return null
+                val outFile = File(cacheDir, "export_${safeId}_${System.currentTimeMillis()}.png")
+                runCatching {
+                    FileOutputStream(outFile).use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+                }.also {
+                    bitmap.recycle()
+                }.onSuccess {
+                    pruneSharedCache(cacheDir)
+                }.map { outFile }.getOrNull()
+            }
+            AttachmentType.AUDIO -> {
+                val rawExt = (sourceFile?.extension ?: attachment.filePath.substringAfterLast('.', ""))
+                    .lowercase(Locale.US)
+                    .replace(Regex("[^a-z0-9]"), "")
+                    .ifBlank { "m4a" }
+                    .take(5)
+                val outFile = File(cacheDir, "export_${safeId}_${System.currentTimeMillis()}.$rawExt")
+                runCatching {
+                    when {
+                        sourceFile != null -> sourceFile.inputStream().use { input ->
+                            FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                        }
+                        sourceUri != null -> context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                            FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                        } ?: error("Unable to open audio stream.")
+                        else -> error("No audio source.")
+                    }
+                    pruneSharedCache(cacheDir)
+                    outFile
+                }.getOrNull()
+            }
+        }
+    }
+
+    private fun pruneSharedCache(cacheDir: File) {
+        val files = cacheDir.listFiles()?.filter { it.isFile } ?: return
+        if (files.size <= MAX_SHARED_CACHE_FILES) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - MAX_SHARED_CACHE_FILES)
+            .forEach { runCatching { it.delete() } }
     }
 
     fun formatDuration(durationMs: Long): String {

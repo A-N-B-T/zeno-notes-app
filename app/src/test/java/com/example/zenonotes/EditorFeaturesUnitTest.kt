@@ -11,10 +11,12 @@ import androidx.compose.ui.unit.sp
 import com.example.zenonotes.ui.editor.BottomLiftedRoundedRectShape
 import com.example.zenonotes.ui.editor.EDITOR_HANDLE_SCALE
 import com.example.zenonotes.ui.editor.HandleScaledDensity
+import com.example.zenonotes.ui.editor.computeAnchoredPopupPlacement
 import com.example.zenonotes.ui.editor.resolveChecklistReorderMode
 import com.example.zenonotes.ui.editor.resolveEditorCardVisibleBottomPx
 import com.example.zenonotes.ui.editor.shouldShowChecklistReorderAction
 import com.example.zenonotes.ui.editor.shouldKeepLazyOverlayMounted
+import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
@@ -30,10 +32,12 @@ import com.example.zenonotes.ui.components.toggleSettingsMenuSection
 import com.example.zenonotes.ui.editor.shouldShowEditorPageIndicator
 import com.example.zenonotes.ui.shouldHoldEditorMountedAfterVisualExit
 import com.example.zenonotes.ui.util.ActiveListKind
+import com.example.zenonotes.ui.util.AttachmentMenuAction
 import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindSection
 import com.example.zenonotes.ui.util.ImeRewriteReconciliation
 import com.example.zenonotes.ui.util.MeasuredVisualLine
+import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
@@ -1216,6 +1220,94 @@ class EditorFeaturesUnitTest {
                 currentState = false,
             ),
         )
+    }
+
+    @Test
+    fun attachmentContextMenuActionsAndMimeTypesMatchAttachmentKinds() {
+        // Images & sketches offer Copy, Send, and Delete
+        assertEquals(
+            listOf(AttachmentMenuAction.COPY, AttachmentMenuAction.SEND, AttachmentMenuAction.DELETE),
+            NoteAttachmentManager.menuActionsFor(AttachmentType.IMAGE),
+        )
+        assertEquals(
+            listOf(AttachmentMenuAction.COPY, AttachmentMenuAction.SEND, AttachmentMenuAction.DELETE),
+            NoteAttachmentManager.menuActionsFor(AttachmentType.SKETCH),
+        )
+        assertTrue(NoteAttachmentManager.supportsCopy(AttachmentType.IMAGE))
+        assertTrue(NoteAttachmentManager.supportsCopy(AttachmentType.SKETCH))
+        assertEquals("image/*", NoteAttachmentManager.shareMimeTypeFor(AttachmentType.IMAGE))
+        assertEquals("image/*", NoteAttachmentManager.shareMimeTypeFor(AttachmentType.SKETCH))
+
+        // Audio offers ONLY Send and Delete (no Copy)
+        val audioActions = NoteAttachmentManager.menuActionsFor(AttachmentType.AUDIO)
+        assertEquals(
+            listOf(AttachmentMenuAction.SEND, AttachmentMenuAction.DELETE),
+            audioActions,
+        )
+        assertFalse(AttachmentMenuAction.COPY in audioActions)
+        assertFalse(NoteAttachmentManager.supportsCopy(AttachmentType.AUDIO))
+        assertEquals("audio/*", NoteAttachmentManager.shareMimeTypeFor(AttachmentType.AUDIO))
+
+        // Plain image filename detection
+        assertTrue(NoteAttachmentManager.isPlainImageFileName("sketch_123.png"))
+        assertTrue(NoteAttachmentManager.isPlainImageFileName("photo.JPG"))
+        assertTrue(NoteAttachmentManager.isPlainImageFileName("pic.jpeg"))
+        assertTrue(NoteAttachmentManager.isPlainImageFileName("sticker.webp"))
+        assertFalse(NoteAttachmentManager.isPlainImageFileName("voice.m4a"))
+        assertFalse(NoteAttachmentManager.isPlainImageFileName("sketch_raw"))
+    }
+
+    @Test
+    fun anchoredAttachmentPopupClampsSafelyWithinViewportBounds() {
+        // Normal mid-screen anchor -> opens above finger, centered horizontally
+        val mid = computeAnchoredPopupPlacement(
+            anchorX = 500f,
+            anchorY = 900f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            popupWidthPx = 400f,
+            popupHeightPx = 320f,
+            horizontalMarginPx = 32f,
+            topSafePx = 120f,
+            bottomSafePx = 220f,
+            verticalGapPx = 24f,
+        )
+        assertEquals(300, mid.leftPx)
+        assertEquals(556, mid.topPx)
+        assertEquals(1f, mid.originY, 0.001f)
+
+        // Near top-left corner -> flips below anchor and clamps inside horizontal margin
+        val topLeft = computeAnchoredPopupPlacement(
+            anchorX = 40f,
+            anchorY = 150f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            popupWidthPx = 400f,
+            popupHeightPx = 320f,
+            horizontalMarginPx = 32f,
+            topSafePx = 120f,
+            bottomSafePx = 220f,
+            verticalGapPx = 24f,
+        )
+        assertEquals(32, topLeft.leftPx)
+        assertEquals(174, topLeft.topPx)
+        assertEquals(0f, topLeft.originY, 0.001f)
+
+        // Near bottom-right corner -> clamps strictly inside right edge & above bottom safe zone
+        val bottomRight = computeAnchoredPopupPlacement(
+            anchorX = 1060f,
+            anchorY = 2300f,
+            containerWidthPx = 1080f,
+            containerHeightPx = 2400f,
+            popupWidthPx = 400f,
+            popupHeightPx = 320f,
+            horizontalMarginPx = 32f,
+            topSafePx = 120f,
+            bottomSafePx = 220f,
+            verticalGapPx = 24f,
+        )
+        assertEquals(648, bottomRight.leftPx)
+        assertTrue(bottomRight.topPx + 320 <= 2400 - 220)
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

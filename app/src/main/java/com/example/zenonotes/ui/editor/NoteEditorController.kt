@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -46,6 +47,7 @@ import com.example.zenonotes.ui.util.InlineDocumentBlock
 import com.example.zenonotes.ui.util.InlineDocumentEngine
 import com.example.zenonotes.ui.util.InlineTextSegment
 import com.example.zenonotes.ui.util.ListEditResult
+import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
@@ -62,6 +64,12 @@ internal enum class ToolbarColorTarget {
     HIGHLIGHT,
     NOTE_BACKGROUND,
 }
+
+internal data class AttachmentMenuRequest(
+    val attachment: NoteAttachment,
+    val anchorInRoot: Offset,
+    val onBeforeDelete: (() -> Unit)? = null,
+)
 
 internal data class PendingAttachmentInsertTarget(
     val segmentKey: String,
@@ -165,8 +173,10 @@ internal class NoteEditorOverlayState {
     var showSketchPad by mutableStateOf(false)
     var activeToolbarColorPicker by mutableStateOf<ToolbarColorTarget?>(null)
     var customColorModalTarget by mutableStateOf<ToolbarColorTarget?>(null)
+    var attachmentMenuRequest by mutableStateOf<AttachmentMenuRequest?>(null)
     var pendingCameraFile by mutableStateOf<File?>(null)
     var rootLeftPx by mutableFloatStateOf(0f)
+    var rootTopPx by mutableFloatStateOf(0f)
     var fontSizeAnchorCenterXPx by mutableFloatStateOf(0f)
     var alignmentAnchorCenterXPx by mutableFloatStateOf(0f)
     var isFindBarOpen by mutableStateOf(false)
@@ -174,7 +184,10 @@ internal class NoteEditorOverlayState {
     var activeMatchIndex by mutableIntStateOf(0)
 
     val hideCursorHandles: Boolean
-        get() = showOverflowMenu || customColorModalTarget != null || showSketchPad
+        get() = showOverflowMenu ||
+            customColorModalTarget != null ||
+            showSketchPad ||
+            attachmentMenuRequest != null
 
     fun resetForNewNote() {
         showOverflowMenu = false
@@ -184,6 +197,7 @@ internal class NoteEditorOverlayState {
         showSketchPad = false
         activeToolbarColorPicker = null
         customColorModalTarget = null
+        attachmentMenuRequest = null
         isFindBarOpen = false
         findQuery = ""
         activeMatchIndex = 0
@@ -438,6 +452,7 @@ internal class NoteEditorController(
         keepColorPicker: Boolean = false,
     ) {
         overlay.showOverflowMenu = false
+        overlay.attachmentMenuRequest = null
         if (!keepInsert) overlay.showInsertMenu = false
         if (!keepFontSize) overlay.showFontSizeMenu = false
         if (!keepAlignment) overlay.showAlignmentMenu = false
@@ -446,6 +461,59 @@ internal class NoteEditorController(
             if (overlay.customColorModalTarget != null) {
                 closeCustomColorModal()
             }
+        }
+    }
+
+    fun openAttachmentMenu(
+        attachment: NoteAttachment,
+        anchorInRoot: Offset,
+        onBeforeDelete: (() -> Unit)? = null,
+    ) {
+        closeAllToolbarPopovers()
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        overlay.attachmentMenuRequest = AttachmentMenuRequest(
+            attachment = attachment,
+            anchorInRoot = anchorInRoot,
+            onBeforeDelete = onBeforeDelete,
+        )
+    }
+
+    fun dismissAttachmentMenu() {
+        overlay.attachmentMenuRequest = null
+    }
+
+    fun handleDeleteAttachmentFromMenu(request: AttachmentMenuRequest) {
+        overlay.attachmentMenuRequest = null
+        request.onBeforeDelete?.invoke()
+        handleRemoveAttachment(request.attachment)
+    }
+
+    fun handleCopyAttachment(attachment: NoteAttachment) {
+        overlay.attachmentMenuRequest = null
+        if (!NoteAttachmentManager.supportsCopy(attachment.type)) return
+        scope.launch {
+            NoteAttachmentManager.copyImageAttachmentToClipboard(context, attachment)
+                .onSuccess {
+                    showEditorToast("Copied")
+                }
+                .onFailure {
+                    showEditorToast("Could not copy image")
+                }
+        }
+    }
+
+    fun handleSendAttachment(attachment: NoteAttachment) {
+        overlay.attachmentMenuRequest = null
+        scope.launch {
+            NoteAttachmentManager.buildAttachmentShareIntent(context, attachment)
+                .onSuccess { chooserIntent ->
+                    runCatching { context.startActivity(chooserIntent) }
+                        .onFailure { showEditorToast("Unable to open share sheet") }
+                }
+                .onFailure {
+                    showEditorToast("Unable to share attachment")
+                }
         }
     }
 
@@ -974,7 +1042,7 @@ internal class NoteEditorController(
         )
         if (!callbacks.isAttachmentReferencedInHistory(attachment.filePath)) {
             scope.launch {
-                com.example.zenonotes.ui.util.NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
+                NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
             }
         }
     }
@@ -1465,6 +1533,7 @@ internal class NoteEditorController(
         overlay.showFontSizeMenu = false
         overlay.showAlignmentMenu = false
         overlay.activeToolbarColorPicker = null
+        overlay.attachmentMenuRequest = null
         overlay.showOverflowMenu = nextExpanded
     }
 
@@ -1476,6 +1545,7 @@ internal class NoteEditorController(
         when {
             overlay.showSketchPad -> overlay.showSketchPad = false
             overlay.customColorModalTarget != null -> closeCustomColorModal()
+            overlay.attachmentMenuRequest != null -> overlay.attachmentMenuRequest = null
             overlay.showInsertMenu -> overlay.showInsertMenu = false
             overlay.showFontSizeMenu -> overlay.showFontSizeMenu = false
             overlay.showAlignmentMenu -> overlay.showAlignmentMenu = false

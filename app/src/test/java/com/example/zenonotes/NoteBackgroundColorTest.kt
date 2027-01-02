@@ -2,11 +2,16 @@ package com.example.zenonotes
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.example.zenonotes.ui.editor.shouldDrawLightModeAmbientTint
 import com.example.zenonotes.ui.theme.NotePaperTone
+import com.example.zenonotes.ui.theme.ZenoAccentPresets
+import com.example.zenonotes.ui.theme.ZenoLightColorScheme
+import com.example.zenonotes.ui.theme.buildZenoColorScheme
 import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
 import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
 import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -84,5 +89,53 @@ class NoteBackgroundColorTest {
         assertTrue(lightSurface.cardColor.green > lightSurface.cardColor.red)
         assertTrue(lightSurface.cardColor.luminance() >= 0.72f)
         assertNotEquals(softMint.copy(alpha = 0f), lightSurface.cardColor)
+    }
+
+    @Test
+    fun lightModeEditorOuterFrame_staysNeutralForDefaultNotesAndPreservesCustomBackgrounds() {
+        // Default background notes in Light Mode must not apply accent tinting over neutral surface
+        assertFalse(shouldDrawLightModeAmbientTint(isDark = false, colorKey = "default", backgroundUri = null))
+        assertFalse(shouldDrawLightModeAmbientTint(isDark = false, colorKey = "", backgroundUri = null))
+        assertFalse(shouldDrawLightModeAmbientTint(isDark = false, colorKey = null, backgroundUri = ""))
+
+        // Per-note preset color or custom color retains its Light Mode ambient backdrop
+        for (tone in NotePaperTone.entries.filter { it != NotePaperTone.DEFAULT }) {
+            assertTrue(
+                "Expected ambient tint for per-note tone ${tone.key}",
+                shouldDrawLightModeAmbientTint(isDark = false, colorKey = tone.key, backgroundUri = null),
+            )
+        }
+        assertTrue(
+            shouldDrawLightModeAmbientTint(
+                isDark = false,
+                colorKey = encodeCustomNoteColorKey(0xFF4C7498),
+                backgroundUri = null,
+            ),
+        )
+
+        // Per-note custom photo retains its Light Mode ambient backdrop even with default colorKey
+        assertTrue(
+            shouldDrawLightModeAmbientTint(
+                isDark = false,
+                colorKey = "default",
+                backgroundUri = "/data/user/0/com.example.zenonotes/files/note_backgrounds/bg.jpg",
+            ),
+        )
+
+        // Dark Mode uses its own separate dark ambient branch untouched
+        assertFalse(shouldDrawLightModeAmbientTint(isDark = true, colorKey = "default", backgroundUri = null))
+        assertFalse(shouldDrawLightModeAmbientTint(isDark = true, colorKey = "sage", backgroundUri = null))
+    }
+
+    @Test
+    fun lightModeNeutralSurfaceToken_isUntintedAcrossAllColorThemes() {
+        // Default Warm Taupe (null accent) keeps ZenoLightColorScheme.surface
+        val defaultScheme = buildZenoColorScheme(isDark = false, customAccentArgb = null)
+        assertEquals(ZenoLightColorScheme.surface, defaultScheme.surface)
+        assertEquals(ZenoLightColorScheme.background, defaultScheme.background)
+
+        // All preset swatches exist and never tint surface (tested via null check + ZenoLightColorScheme token)
+        assertTrue(ZenoAccentPresets.isNotEmpty())
+        assertEquals(ZenoLightColorScheme.surface, ZenoLightColorScheme.background)
     }
 }

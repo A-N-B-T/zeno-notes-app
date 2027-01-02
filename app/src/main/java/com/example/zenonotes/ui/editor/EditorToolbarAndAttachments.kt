@@ -18,6 +18,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,15 +29,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,12 +53,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentDecrease
 import androidx.compose.material.icons.automirrored.rounded.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -64,6 +74,7 @@ import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -74,9 +85,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,11 +106,18 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
@@ -118,6 +138,7 @@ import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.ui.components.RainbowColorWheelSwatch
 import com.example.zenonotes.ui.theme.ZenoMotion
+import com.example.zenonotes.ui.util.AttachmentMenuAction
 import com.example.zenonotes.ui.util.NoteAttachmentManager
 import kotlinx.coroutines.delay
 import java.io.File
@@ -1796,16 +1817,340 @@ fun CompactFontBackgroundPopover(
 }
 
 /**
+ * Computes clamped `(leftPx, topPx)` and normalized `TransformOrigin` for a floating context popup
+ * anchored near [anchorX], [anchorY] so it sits comfortably near the attachment without ever
+ * clipping behind system bars or screen edges.
+ */
+internal data class AnchoredPopupPlacement(
+    val leftPx: Int,
+    val topPx: Int,
+    val originX: Float,
+    val originY: Float,
+)
+
+internal fun computeAnchoredPopupPlacement(
+    anchorX: Float,
+    anchorY: Float,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    popupWidthPx: Float,
+    popupHeightPx: Float,
+    horizontalMarginPx: Float,
+    topSafePx: Float,
+    bottomSafePx: Float,
+    verticalGapPx: Float,
+): AnchoredPopupPlacement {
+    val maxLeft = (containerWidthPx - popupWidthPx - horizontalMarginPx).coerceAtLeast(horizontalMarginPx)
+    val clampedLeft = (anchorX - popupWidthPx / 2f).coerceIn(horizontalMarginPx, maxLeft)
+
+    val maxTop = (containerHeightPx - bottomSafePx - popupHeightPx).coerceAtLeast(topSafePx)
+    val preferredAboveTop = anchorY - popupHeightPx - verticalGapPx
+    val preferredBelowTop = anchorY + verticalGapPx
+    val rawTop = when {
+        preferredAboveTop >= topSafePx -> preferredAboveTop
+        preferredBelowTop <= maxTop -> preferredBelowTop
+        else -> preferredAboveTop
+    }
+    val clampedTop = rawTop.coerceIn(topSafePx, maxTop)
+
+    val originX = if (popupWidthPx > 0f) {
+        ((anchorX - clampedLeft) / popupWidthPx).coerceIn(0.15f, 0.85f)
+    } else {
+        0.5f
+    }
+    val originY = if (clampedTop + popupHeightPx <= anchorY) 1f else 0f
+    return AnchoredPopupPlacement(
+        leftPx = clampedLeft.roundToInt(),
+        topPx = clampedTop.roundToInt(),
+        originX = originX,
+        originY = originY,
+    )
+}
+
+/**
+ * Press-and-hold popup menu anchored near an inline image, sketch, or audio attachment.
+ * - Images & sketches: Copy, Send, Delete
+ * - Audio: Send, Delete (no Copy)
+ */
+@Composable
+internal fun AttachmentContextMenuOverlay(
+    expanded: Boolean,
+    attachment: NoteAttachment?,
+    anchorInRoot: Offset,
+    rootLeftPx: Float,
+    rootTopPx: Float,
+    isDark: Boolean,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+    onSend: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    visibleState: MutableTransitionState<Boolean>? = null,
+) {
+    val targetAttachment = attachment ?: return
+    val colorScheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val menuBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val menuShadow = if (isDark) Color.Black.copy(alpha = 0.60f) else Color(0xFF23201D).copy(alpha = 0.18f)
+    val dangerRed = if (isDark) Color(0xFFE06C68) else colorScheme.error
+    val dividerColor = colorScheme.outlineVariant.copy(alpha = 0.35f)
+    val menuShape = RoundedCornerShape(18.dp)
+    val popupWidth = 196.dp
+    val actions = remember(targetAttachment.type) {
+        NoteAttachmentManager.menuActionsFor(targetAttachment.type)
+    }
+    val estimatedHeightDp = remember(actions.size) {
+        if (actions.size >= 3) 160.dp else 112.dp
+    }
+    var measuredHeightPx by remember(targetAttachment.id, actions.size) { mutableIntStateOf(0) }
+
+    val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val bottomInsetPx = WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density).toFloat()
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val scrimEnter = fadeIn(ZenoMotion.glideTween(220))
+        val scrimExit = fadeOut(ZenoMotion.glideExitTween(180))
+        val scrimContent: @Composable AnimatedVisibilityScope.() -> Unit = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (isDark) 0.18f else 0.06f))
+                    .clickable(
+                        enabled = expanded,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    ),
+            )
+        }
+        if (visibleState != null) {
+            AnimatedVisibility(visibleState = visibleState, enter = scrimEnter, exit = scrimExit, content = scrimContent)
+        } else {
+            AnimatedVisibility(visible = expanded, enter = scrimEnter, exit = scrimExit, content = scrimContent)
+        }
+
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val containerHeightPx = with(density) { maxHeight.toPx() }
+        val popupWidthPx = with(density) { popupWidth.toPx() }
+        val popupHeightPx = if (measuredHeightPx > 0) {
+            measuredHeightPx.toFloat()
+        } else {
+            with(density) { estimatedHeightDp.toPx() }
+        }
+        val horizontalMarginPx = with(density) { 16.dp.toPx() }
+        val topSafePx = statusTopPx + with(density) { 14.dp.toPx() }
+        val bottomSafePx = bottomInsetPx + with(density) { 78.dp.toPx() }
+        val verticalGapPx = with(density) { 12.dp.toPx() }
+        val localAnchorX = if (anchorInRoot != Offset.Zero) {
+            anchorInRoot.x - rootLeftPx
+        } else {
+            containerWidthPx * 0.5f
+        }
+        val localAnchorY = if (anchorInRoot != Offset.Zero) {
+            anchorInRoot.y - rootTopPx
+        } else {
+            containerHeightPx * 0.45f
+        }
+        val placement = computeAnchoredPopupPlacement(
+            anchorX = localAnchorX,
+            anchorY = localAnchorY,
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
+            popupWidthPx = popupWidthPx,
+            popupHeightPx = popupHeightPx,
+            horizontalMarginPx = horizontalMarginPx,
+            topSafePx = topSafePx,
+            bottomSafePx = bottomSafePx,
+            verticalGapPx = verticalGapPx,
+        )
+
+        val enterAnim = fadeIn(ZenoMotion.glideTween(240)) +
+            scaleIn(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(placement.originX, placement.originY),
+            )
+        val exitAnim = fadeOut(ZenoMotion.glideExitTween(180)) +
+            scaleOut(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetScale = 0.92f,
+                transformOrigin = TransformOrigin(placement.originX, placement.originY),
+            )
+        val popupMod = Modifier
+            .align(Alignment.TopStart)
+            .offset { IntOffset(placement.leftPx, placement.topPx) }
+        val popupBody: @Composable AnimatedVisibilityScope.() -> Unit = {
+            Surface(
+                modifier = Modifier
+                    .width(popupWidth)
+                    .onSizeChanged { measuredHeightPx = it.height }
+                    .shadow(
+                        elevation = 18.dp,
+                        shape = menuShape,
+                        ambientColor = menuShadow,
+                        spotColor = menuShadow,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .semantics { contentDescription = "Attachment actions menu" },
+                shape = menuShape,
+                color = menuBg,
+                border = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.50f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                ) {
+                    if (AttachmentMenuAction.COPY in actions) {
+                        AttachmentPopupMenuRow(
+                            icon = Icons.Outlined.ContentCopy,
+                            label = "Copy",
+                            tint = colorScheme.onSurfaceVariant,
+                            textColor = colorScheme.onSurface,
+                            onClick = onCopy,
+                        )
+                    }
+                    if (AttachmentMenuAction.SEND in actions) {
+                        AttachmentPopupMenuRow(
+                            icon = Icons.AutoMirrored.Outlined.Send,
+                            label = "Send",
+                            tint = colorScheme.onSurfaceVariant,
+                            textColor = colorScheme.onSurface,
+                            onClick = onSend,
+                        )
+                    }
+                    if (AttachmentMenuAction.DELETE in actions) {
+                        HorizontalDivider(
+                            color = dividerColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                        AttachmentPopupMenuRow(
+                            icon = Icons.Outlined.DeleteOutline,
+                            label = "Delete",
+                            tint = dangerRed,
+                            textColor = dangerRed,
+                            onClick = onDelete,
+                        )
+                    }
+                }
+            }
+        }
+        if (visibleState != null) {
+            AnimatedVisibility(visibleState = visibleState, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
+        } else {
+            AnimatedVisibility(visible = expanded, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
+        }
+    }
+}
+
+@Composable
+private fun AttachmentPopupMenuRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    textColor: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(19.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = textColor,
+        )
+    }
+}
+
+/**
+ * Observes a stationary long-press on an attachment card in [PointerEventPass.Initial] without
+ * interfering with vertical note scrolling, horizontal paging, short taps, Play/Pause clicks,
+ * or audio seekbar scrubbing. Once long-press fires, emits subtle haptic feedback and consumes
+ * remaining events until pointer release so child clickables never trigger on finger lift.
+ */
+@Composable
+private fun Modifier.attachmentLongPressDetector(
+    key: Any,
+    cardCoordsProvider: () -> LayoutCoordinates?,
+    onLongPress: (anchorInRoot: Offset) -> Unit,
+): Modifier {
+    val haptic = LocalHapticFeedback.current
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
+    val latestCoordsProvider by rememberUpdatedState(cardCoordsProvider)
+    return this.pointerInput(key) {
+        val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+        val touchSlop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val downPos = down.position
+            val pointerId = down.id
+
+            var movedOrCancelled = false
+            var liftedEarly = false
+            withTimeoutOrNull(longPressTimeoutMs) {
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    if (event.changes.count { it.pressed } > 1) {
+                        movedOrCancelled = true
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (change.changedToUpIgnoreConsumed()) {
+                        liftedEarly = true
+                        break
+                    }
+                    if ((change.position - downPos).getDistance() > touchSlop) {
+                        movedOrCancelled = true
+                        break
+                    }
+                }
+            }
+
+            if (movedOrCancelled || liftedEarly) return@awaitEachGesture
+
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            val coords = latestCoordsProvider()?.takeIf { it.isAttached }
+            val anchorInRoot = coords?.localToRoot(downPos) ?: Offset.Zero
+            latestOnLongPress(anchorInRoot)
+
+            // Consume pointer updates through release so child controls don't trigger on lift
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                change.consume()
+                if (change.changedToUpIgnoreConsumed()) break
+            }
+        }
+    }
+}
+
+/**
  * Renders a single inline image, sketch, or audio attachment block inside the Note Editor.
  * Consumes taps on the card body itself so interacting with an image or audio card never
  * accidentally jumps focus away to the empty canvas handler, while tapping below the card
- * moves the cursor directly to the text block underneath.
+ * moves the cursor directly to the text block underneath. Press-and-hold opens the attachment
+ * action popup menu (Copy/Send/Delete for images & sketches; Send/Delete for audio).
  */
 @Composable
 fun InlineAttachmentCard(
     attachment: NoteAttachment,
     isDark: Boolean,
-    onRemove: () -> Unit,
+    onOpenMenu: (attachment: NoteAttachment, anchorInRoot: Offset, onBeforeDelete: (() -> Unit)?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (attachment.type) {
@@ -1813,7 +2158,9 @@ fun InlineAttachmentCard(
             InlineVisualAttachmentBlock(
                 attachment = attachment,
                 isDark = isDark,
-                onRemove = onRemove,
+                onLongPress = { anchorInRoot ->
+                    onOpenMenu(attachment, anchorInRoot, null)
+                },
                 modifier = modifier,
             )
         }
@@ -1821,7 +2168,9 @@ fun InlineAttachmentCard(
             InlineAudioAttachmentBlock(
                 attachment = attachment,
                 isDark = isDark,
-                onRemove = onRemove,
+                onLongPress = { anchorInRoot, stopPlayback ->
+                    onOpenMenu(attachment, anchorInRoot, stopPlayback)
+                },
                 modifier = modifier,
             )
         }
@@ -1835,7 +2184,7 @@ fun InlineAttachmentCard(
 fun NoteAttachmentsSection(
     attachments: List<NoteAttachment>,
     isDark: Boolean,
-    onRemoveAttachment: (NoteAttachment) -> Unit,
+    onOpenAttachmentMenu: (attachment: NoteAttachment, anchorInRoot: Offset, onBeforeDelete: (() -> Unit)?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (attachments.isEmpty()) return
@@ -1848,7 +2197,7 @@ fun NoteAttachmentsSection(
             InlineAttachmentCard(
                 attachment = attachment,
                 isDark = isDark,
-                onRemove = { onRemoveAttachment(attachment) },
+                onOpenMenu = onOpenAttachmentMenu,
             )
         }
     }
@@ -1858,7 +2207,7 @@ fun NoteAttachmentsSection(
 private fun InlineVisualAttachmentBlock(
     attachment: NoteAttachment,
     isDark: Boolean,
-    onRemove: () -> Unit,
+    onLongPress: (anchorInRoot: Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1883,15 +2232,23 @@ private fun InlineVisualAttachmentBlock(
         colorScheme.surfaceContainerLow
     }
 
+    var cardCoords by remember(attachment.id) { mutableStateOf<LayoutCoordinates?>(null) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { cardCoords = it }
             .clip(shape)
             .background(containerBg)
             .border(
                 width = 0.75.dp,
                 color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f),
                 shape = shape,
+            )
+            .attachmentLongPressDetector(
+                key = attachment.id,
+                cardCoordsProvider = { cardCoords },
+                onLongPress = onLongPress,
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1931,27 +2288,6 @@ private fun InlineVisualAttachmentBlock(
                 )
             }
         }
-
-        // Circular `×` remove button in the top-right corner
-        Surface(
-            onClick = onRemove,
-            shape = CircleShape,
-            color = Color(0xB8161514),
-            contentColor = Color(0xFFFAF9F4),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(10.dp)
-                .size(30.dp)
-                .semantics { contentDescription = "Remove ${attachment.displayName.ifBlank { "attachment" }}" },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 }
 
@@ -1959,7 +2295,7 @@ private fun InlineVisualAttachmentBlock(
 private fun InlineAudioAttachmentBlock(
     attachment: NoteAttachment,
     isDark: Boolean,
-    onRemove: () -> Unit,
+    onLongPress: (anchorInRoot: Offset, stopPlayback: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1970,15 +2306,20 @@ private fun InlineAudioAttachmentBlock(
     var positionMs by remember(attachment.id) { mutableLongStateOf(0L) }
     var totalDurationMs by remember(attachment.id) { mutableLongStateOf(attachment.durationMs.coerceAtLeast(0L)) }
     var player by remember(attachment.id) { mutableStateOf<MediaPlayer?>(null) }
+    var cardCoords by remember(attachment.id) { mutableStateOf<LayoutCoordinates?>(null) }
+
+    fun stopAndReleasePlayer() {
+        runCatching {
+            player?.stop()
+            player?.release()
+        }
+        player = null
+        isPlaying = false
+    }
 
     DisposableEffect(attachment.id) {
         onDispose {
-            runCatching {
-                player?.stop()
-                player?.release()
-            }
-            player = null
-            isPlaying = false
+            stopAndReleasePlayer()
         }
     }
 
@@ -2037,6 +2378,14 @@ private fun InlineAudioAttachmentBlock(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .onGloballyPositioned { cardCoords = it }
+            .attachmentLongPressDetector(
+                key = attachment.id,
+                cardCoordsProvider = { cardCoords },
+                onLongPress = { anchorInRoot ->
+                    onLongPress(anchorInRoot, ::stopAndReleasePlayer)
+                },
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -2050,7 +2399,7 @@ private fun InlineAudioAttachmentBlock(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 40.dp, top = 12.dp, bottom = 10.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -2134,34 +2483,6 @@ private fun InlineAudioAttachmentBlock(
                         )
                     }
                 }
-            }
-
-            // Circular `×` remove button in top-right corner
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.surfaceContainer)
-                    .clickable {
-                        runCatching {
-                            player?.stop()
-                            player?.release()
-                        }
-                        player = null
-                        isPlaying = false
-                        onRemove()
-                    }
-                    .semantics { contentDescription = "Remove audio attachment" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
-                )
             }
         }
     }
