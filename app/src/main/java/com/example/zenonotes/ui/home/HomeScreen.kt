@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -75,7 +76,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -87,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -125,6 +127,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -761,6 +764,7 @@ fun HomeScreen(
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
     val navInsets = WindowInsets.navigationBars
+    val smoothImeController = LocalSmoothImeController.current
     var isSearchFocused by remember { mutableStateOf(false) }
     var homeOwnsIme by remember { mutableStateOf(false) }
     val latestIsEditorVisible by rememberUpdatedState(isEditorVisible)
@@ -775,6 +779,139 @@ fun HomeScreen(
                 imeInsets.getBottom(density) > 0
         }
     }
+    val hasActiveSearchQuery = localSearchQuery.isNotEmpty()
+    val isHomeDrivingIme = !isEditorVisible && (homeOwnsIme || isSearchFocused)
+    val isReorderingNotes = !uiState.isSelectionMode && isDragActive && !isSettlingDrop
+    val isTopBarHidden = shouldHideHomeTopBar(
+        isSelectionMode = uiState.isSelectionMode,
+        hasActiveSearchQuery = hasActiveSearchQuery,
+        isSearchFocused = isSearchFocused,
+        isImeOpen = isImeOpen,
+        isImeHiding = !isEditorVisible && smoothImeController?.isImeHiding == true,
+        isDragActive = isDragActive,
+        isSettlingDrop = isSettlingDrop,
+    )
+    // Close the settings bubble menu cleanly if the user enters Search Mode or starts reordering
+    LaunchedEffect(isTopBarHidden) {
+        if (isTopBarHidden && menuExpanded) {
+            menuExpanded = false
+        }
+    }
+    // Pinned search hide animator:
+    // - On API 30+ with a soft keyboard and empty query, live WindowInsets.ime drives the top bar
+    //   and feed lift 1:1 in exact lockstep with the rising/falling keyboard.
+    // - When a search query is non-empty (browsing results after keyboard close), or on hardware/
+    //   floating keyboards & API < 30, this Animatable smoothly holds and glides with butter easing.
+    val pinnedSearchHideAnim = remember { Animatable(if (hasActiveSearchQuery && !uiState.isSelectionMode) 1f else 0f) }
+    val latestIsImeOpenForHeader by rememberUpdatedState(isImeOpen)
+    val latestIsSearchFocusedForHeader by rememberUpdatedState(isSearchFocused)
+    val latestHasActiveSearchQuery by rememberUpdatedState(hasActiveSearchQuery)
+    val latestIsSelectionModeForHeader by rememberUpdatedState(uiState.isSelectionMode)
+    LaunchedEffect(hasActiveSearchQuery, uiState.isSelectionMode, isSearchFocused, isImeOpen, isEditorVisible) {
+        if (isEditorVisible) return@LaunchedEffect
+        if (uiState.isSelectionMode) {
+            if (pinnedSearchHideAnim.value > 0f) {
+                pinnedSearchHideAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = HOME_TOP_BAR_HIDE_DURATION_MS,
+                        easing = HOME_TOP_BAR_BUTTER_EASING,
+                    ),
+                )
+            }
+            return@LaunchedEffect
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val target = if (hasActiveSearchQuery || isSearchFocused || isImeOpen) 1f else 0f
+            pinnedSearchHideAnim.animateTo(
+                targetValue = target,
+                animationSpec = tween(
+                    durationMillis = if (target > 0.5f) HOME_TOP_BAR_HIDE_DURATION_MS else HOME_TOP_BAR_SHOW_DURATION_MS,
+                    easing = HOME_TOP_BAR_BUTTER_EASING,
+                ),
+            )
+            return@LaunchedEffect
+        }
+        when {
+            hasActiveSearchQuery -> {
+                if (isImeOpen) {
+                    // Keyboard is already at/approaching 1.0f; snap silently under it so closing
+                    // the keyboard keeps Search results cleanly tucked with zero visual seam.
+                    pinnedSearchHideAnim.snapTo(1f)
+                } else {
+                    pinnedSearchHideAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = HOME_TOP_BAR_HIDE_DURATION_MS,
+                            easing = HOME_TOP_BAR_BUTTER_EASING,
+                        ),
+                    )
+                }
+            }
+            isImeOpen -> {
+                // Soft keyboard insets drive 1:1 sync directly while query is empty.
+                if (pinnedSearchHideAnim.value != 0f) {
+                    pinnedSearchHideAnim.snapTo(0f)
+                }
+            }
+            isSearchFocused -> {
+                // Hardware/floating keyboard fallback after grace window
+                delay(240L)
+                if (
+                    !latestIsSelectionModeForHeader &&
+                    !latestHasActiveSearchQuery &&
+                    latestIsSearchFocusedForHeader &&
+                    !latestIsImeOpenForHeader &&
+                    smoothImeController?.isImeAnimating != true
+                ) {
+                    pinnedSearchHideAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = HOME_TOP_BAR_HIDE_DURATION_MS,
+                            easing = HOME_TOP_BAR_BUTTER_EASING,
+                        ),
+                    )
+                }
+            }
+            else -> {
+                if (pinnedSearchHideAnim.value > 0f) {
+                    pinnedSearchHideAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = HOME_TOP_BAR_SHOW_DURATION_MS,
+                            easing = HOME_TOP_BAR_BUTTER_EASING,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    // Separate buttery reorder top-bar hide state (never delegated -> zero HomeScreen recomposition).
+    val reorderTopBarHideState: State<Float> = animateFloatAsState(
+        targetValue = if (isReorderingNotes) 1f else 0f,
+        animationSpec = if (isReorderingNotes) {
+            tween(durationMillis = HOME_TOP_BAR_HIDE_DURATION_MS, easing = HOME_TOP_BAR_BUTTER_EASING)
+        } else {
+            tween(durationMillis = HOME_TOP_BAR_SHOW_DURATION_MS, easing = HOME_TOP_BAR_BUTTER_EASING)
+        },
+        label = "reorderTopBarHideProgress",
+    )
+
+    fun readLiveHomeImeProgress(drawDensity: Density): Float {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !isHomeDrivingIme || uiState.isSelectionMode) {
+            return 0f
+        }
+        return computeImeDockLiftProgress(
+            currentImeBottomPx = imeInsets.getBottom(drawDensity),
+            navBottomPx = navInsets.getBottom(drawDensity),
+            targetImeBottomPx = smoothImeController?.imeTargetHeightPx ?: 0,
+            isImeResizingWhileOpen = smoothImeController?.isImeResizingWhileOpen == true,
+        )
+    }
+
+    val searchFeedShiftMaxPx = with(density) { HOME_TOP_BAR_SEARCH_FEED_SHIFT_DP.toPx() }
+    val searchFeedShiftExtraHeightPx = with(density) { HOME_TOP_BAR_SEARCH_FEED_SHIFT_DP.roundToPx() }
     LaunchedEffect(isSearchFocused, isEditorVisible, isImeOpen) {
         when {
             isEditorVisible -> homeOwnsIme = false
@@ -812,10 +949,18 @@ fun HomeScreen(
     var measuredHeaderContentBottomPx by remember { mutableFloatStateOf(0f) }
     var measuredBottomDockTopPx by remember { mutableFloatStateOf(0f) }
     val fallbackHeaderSafeBottomPx = with(density) { (statusTopPadding + 74.dp).toPx() }
-    val headerSafeBottomPx = if (measuredHeaderContentBottomPx > 0f) {
+    val statusOnlyHeaderSafeBottomPx = with(density) { (statusTopPadding + 14.dp).toPx() }
+    val restingHeaderSafeBottomPx = if (measuredHeaderContentBottomPx > 0f) {
         measuredHeaderContentBottomPx + with(density) { 14.dp.toPx() }
     } else {
         fallbackHeaderSafeBottomPx
+    }
+    // While actively reordering notes the top bar glides away, opening the full space right
+    // below the status bar for smooth card movement and upward auto-scrolling.
+    val headerSafeBottomPx = if (isDragActive && !isSettlingDrop) {
+        statusOnlyHeaderSafeBottomPx
+    } else {
+        restingHeaderSafeBottomPx
     }
     val fallbackBottomDockSafePx = with(density) { (navBottomPadding + 88.dp).toPx() }
     val bottomDockSafePx = if (containerHeightPx > 0f && measuredBottomDockTopPx > 0f) {
@@ -1412,9 +1557,39 @@ fun HomeScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = statusTopPadding + headerContentHeight + 12.dp,
-                    bottom = navBottomPadding + bottomDockClearance,
+                    bottom = navBottomPadding + bottomDockClearance + HOME_TOP_BAR_SEARCH_FEED_SHIFT_DP,
                 )
 
+                // Constant extended-height wrapper (+HOME_TOP_BAR_SEARCH_FEED_SHIFT_DP) paired with
+                // pure GPU translationY so entering/exiting Search Mode glides notes smoothly into
+                // the vacated header space at 120fps with ZERO LazyGrid re-measure or bottom clipping.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .layout { measurable, constraints ->
+                            val extendedHeight = if (constraints.hasBoundedHeight) {
+                                constraints.maxHeight + searchFeedShiftExtraHeightPx
+                            } else {
+                                constraints.maxHeight
+                            }
+                            val placeable = measurable.measure(
+                                constraints.copy(
+                                    minHeight = extendedHeight.coerceAtLeast(constraints.minHeight),
+                                    maxHeight = extendedHeight,
+                                ),
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            val feedShiftProgress = resolveSearchFeedShiftProgress(
+                                liveImeLiftProgress = readLiveHomeImeProgress(this),
+                                pinnedSearchHideProgress = pinnedSearchHideAnim.value,
+                            )
+                            translationY = -searchFeedShiftMaxPx * feedShiftProgress
+                        },
+                ) {
                 CompositionLocalProvider(
                     LocalNoteCardTextMeasurer provides sharedNoteCardTextMeasurer,
                     LocalNotePreviewTrimCache provides sharedPreviewTrimCache,
@@ -1893,6 +2068,7 @@ fun HomeScreen(
                     }
                 }
                 }
+                }
             }
         }
 
@@ -1940,58 +2116,43 @@ fun HomeScreen(
             }
         }
 
-        // Translucent top fading background + floating header (always above active drag overlay)
-        Box(
+        // Isolated floating top chrome overlay (always above active drag overlay):
+        // Smoothly glides Zeno, note count, view toggle, and burger menu upward & out of sight
+        // 1:1 with the rising/falling keyboard during Search Mode and with buttery easing during
+        // note reordering — pure GPU draw-phase transforms with zero recomposition.
+        HomeTopChromeOverlay(
+            isSelectionMode = uiState.isSelectionMode,
+            isTopBarHidden = isTopBarHidden,
+            readHideProgress = { drawDensity ->
+                resolveHomeTopBarHideProgress(
+                    liveImeLiftProgress = readLiveHomeImeProgress(drawDensity),
+                    pinnedSearchHideProgress = pinnedSearchHideAnim.value,
+                    reorderHideProgress = reorderTopBarHideState.value,
+                )
+            },
+            noteCount = uiState.totalNoteCount,
+            viewMode = uiState.preferences.viewMode,
+            authUser = uiState.authUser,
+            isAuthReady = uiState.isAuthReady,
+            selectedCount = uiState.selectedNoteIds.size,
+            allSelected = uiState.allVisibleNotes.isNotEmpty() &&
+                uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds },
+            onSelectAll = onSelectAll,
+            onClearSelection = onClearSelection,
+            onCycleViewMode = onCycleViewMode,
+            onOpenMenu = { menuExpanded = !menuExpanded },
+            onHeaderContentBottomMeasured = { coords ->
+                val container = layoutTracker.containerCoords
+                if (container != null && container.isAttached && coords.isAttached) {
+                    val topLeft = container.localPositionOf(coords, Offset.Zero)
+                    measuredHeaderContentBottomPx = topLeft.y + coords.size.height
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .zIndex(16f)
-                .blockScrollEdgeTouches()
-                .background(ScrollEdgeFade.topBrush(colorScheme.surface))
-                .statusBarsPadding()
-                .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 38.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        val container = layoutTracker.containerCoords
-                        if (container != null && container.isAttached && coords.isAttached) {
-                            val topLeft = container.localPositionOf(coords, Offset.Zero)
-                            measuredHeaderContentBottomPx = topLeft.y + coords.size.height
-                        }
-                    },
-            ) {
-                AnimatedContent(
-                    targetState = uiState.isSelectionMode,
-                    transitionSpec = {
-                        (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
-                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 })
-                    },
-                    label = "topBarTransition",
-                ) { selectionMode ->
-                    if (selectionMode) {
-                        val allSelected = uiState.allVisibleNotes.isNotEmpty() &&
-                            uiState.allVisibleNotes.all { it.id in uiState.selectedNoteIds }
-                        SelectionTopBar(
-                            selectedCount = uiState.selectedNoteIds.size,
-                            allSelected = allSelected,
-                            onSelectAll = onSelectAll,
-                            onCancel = onClearSelection,
-                        )
-                    } else {
-                        HomeTopBar(
-                            noteCount = uiState.totalNoteCount,
-                            viewMode = uiState.preferences.viewMode,
-                            authUser = uiState.authUser,
-                            isAuthReady = uiState.isAuthReady,
-                            onCycleViewMode = onCycleViewMode,
-                            onOpenMenu = { menuExpanded = !menuExpanded },
-                        )
-                    }
-                }
-            }
-        }
+                .zIndex(16f),
+        )
 
         // Translucent bottom fading background + floating bottom dock locked 1:1 to raw WindowInsets.ime,
         // always above active drag overlay (matching the top header bar) so dragged cards clamp cleanly
@@ -2189,16 +2350,177 @@ fun HomeScreen(
     }
 }
 
+internal const val HOME_TOP_BAR_HIDE_DURATION_MS = 350
+internal const val HOME_TOP_BAR_SHOW_DURATION_MS = 380
+internal val HOME_TOP_BAR_BUTTER_EASING = CubicBezierEasing(0.32f, 0.0f, 0.16f, 1.0f)
+internal val HOME_TOP_BAR_SEARCH_FEED_SHIFT_DP = 62.dp
+
+internal data class HomeTopBarAnimationMetrics(
+    val titleTranslationYFraction: Float,
+    val titleScale: Float,
+    val titleAlpha: Float,
+    val actionsTranslationYFraction: Float,
+    val actionsScale: Float,
+    val actionsAlpha: Float,
+    val fullScrimAlpha: Float,
+    val compactScrimAlpha: Float,
+)
+
+internal fun shouldHideHomeTopBar(
+    isSelectionMode: Boolean,
+    hasActiveSearchQuery: Boolean,
+    isSearchFocused: Boolean,
+    isImeOpen: Boolean,
+    isImeHiding: Boolean,
+    isDragActive: Boolean,
+    isSettlingDrop: Boolean,
+): Boolean {
+    if (isSelectionMode) return false
+    val isSearchModeActive = hasActiveSearchQuery ||
+        ((isSearchFocused || isImeOpen) && !isImeHiding)
+    val isReorderingNotes = isDragActive && !isSettlingDrop
+    return isSearchModeActive || isReorderingNotes
+}
+
+internal fun resolveHomeTopBarHideProgress(
+    liveImeLiftProgress: Float,
+    pinnedSearchHideProgress: Float,
+    reorderHideProgress: Float,
+): Float = maxOf(
+    maxOf(liveImeLiftProgress, pinnedSearchHideProgress),
+    reorderHideProgress,
+).coerceIn(0f, 1f)
+
+internal fun resolveSearchFeedShiftProgress(
+    liveImeLiftProgress: Float,
+    pinnedSearchHideProgress: Float,
+): Float = maxOf(liveImeLiftProgress, pinnedSearchHideProgress).coerceIn(0f, 1f)
+
+internal fun computeHomeTopBarAnimationMetrics(hideProgress: Float): HomeTopBarAnimationMetrics {
+    val p = hideProgress.coerceIn(0f, 1f)
+    val titleAlpha = (1f - p / 0.94f).coerceIn(0f, 1f)
+    val actionsAlpha = (1f - p / 0.84f).coerceIn(0f, 1f)
+    val titleScale = 1f - 0.05f * p
+    val actionsScale = 1f - 0.08f * p
+    return HomeTopBarAnimationMetrics(
+        titleTranslationYFraction = -p,
+        titleScale = titleScale,
+        titleAlpha = titleAlpha,
+        actionsTranslationYFraction = -p * 1.08f,
+        actionsScale = actionsScale,
+        actionsAlpha = actionsAlpha,
+        fullScrimAlpha = (1f - p).coerceIn(0f, 1f),
+        compactScrimAlpha = p,
+    )
+}
+
+@Composable
+private fun HomeTopChromeOverlay(
+    isSelectionMode: Boolean,
+    isTopBarHidden: Boolean,
+    readHideProgress: (Density) -> Float,
+    noteCount: Int,
+    viewMode: NoteViewMode,
+    authUser: AuthUser?,
+    isAuthReady: Boolean,
+    selectedCount: Int,
+    allSelected: Boolean,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onCycleViewMode: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onHeaderContentBottomMeasured: (LayoutCoordinates) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Box(modifier = modifier) {
+        // Compact status-bar-only edge fade while header is tucked away, keeping system status
+        // bar icons clean and readable while freeing the full header zone for notes.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = computeHomeTopBarAnimationMetrics(readHideProgress(this)).compactScrimAlpha
+                }
+                .background(ScrollEdgeFade.topBrush(colorScheme.surface))
+                .statusBarsPadding()
+                .height(28.dp),
+        )
+
+        // Full header translucent scrim that crossfades smoothly away with the top bar.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .matchParentSize()
+                .graphicsLayer {
+                    alpha = computeHomeTopBarAnimationMetrics(readHideProgress(this)).fullScrimAlpha
+                }
+                .background(ScrollEdgeFade.topBrush(colorScheme.surface)),
+        )
+
+        // Interactive header container — releases touch interception immediately while hidden so
+        // scrolling, tapping, and dragging flow effortlessly across the vacated top area.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (!isTopBarHidden) Modifier.blockScrollEdgeTouches() else Modifier)
+                .statusBarsPadding()
+                .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 38.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned(onHeaderContentBottomMeasured),
+            ) {
+                AnimatedContent(
+                    targetState = isSelectionMode,
+                    transitionSpec = {
+                        ((fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { -it / 4 }) togetherWith
+                            (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { -it / 4 }))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "topBarTransition",
+                ) { selectionMode ->
+                    if (selectionMode) {
+                        SelectionTopBar(
+                            selectedCount = selectedCount,
+                            allSelected = allSelected,
+                            onSelectAll = onSelectAll,
+                            onCancel = onClearSelection,
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    } else {
+                        HomeTopBar(
+                            noteCount = noteCount,
+                            viewMode = viewMode,
+                            authUser = authUser,
+                            isAuthReady = isAuthReady,
+                            readHideProgress = readHideProgress,
+                            interactionsEnabled = !isTopBarHidden,
+                            onCycleViewMode = onCycleViewMode,
+                            onOpenMenu = onOpenMenu,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HomeTopBar(
     noteCount: Int,
     viewMode: NoteViewMode,
     authUser: AuthUser?,
     isAuthReady: Boolean,
+    readHideProgress: (Density) -> Float,
+    interactionsEnabled: Boolean,
     onCycleViewMode: () -> Unit,
     onOpenMenu: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val maxSlideUpPx = with(LocalDensity.current) { 28.dp.toPx() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -2207,6 +2529,14 @@ private fun HomeTopBar(
         Row(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.graphicsLayer {
+                val m = computeHomeTopBarAnimationMetrics(readHideProgress(this))
+                translationY = maxSlideUpPx * m.titleTranslationYFraction
+                scaleX = m.titleScale
+                scaleY = m.titleScale
+                alpha = m.titleAlpha
+                transformOrigin = TransformOrigin(0f, 0.25f)
+            },
         ) {
             Text(
                 text = "Zeno",
@@ -2222,8 +2552,16 @@ private fun HomeTopBar(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.graphicsLayer {
+                val m = computeHomeTopBarAnimationMetrics(readHideProgress(this))
+                translationY = maxSlideUpPx * m.actionsTranslationYFraction
+                scaleX = m.actionsScale
+                scaleY = m.actionsScale
+                alpha = m.actionsAlpha
+                transformOrigin = TransformOrigin(1f, 0.5f)
+            },
         ) {
             val viewIcon = when (viewMode) {
                 NoteViewMode.ADAPTIVE -> Icons.Outlined.Dashboard
@@ -2232,6 +2570,7 @@ private fun HomeTopBar(
             }
             Surface(
                 onClick = onCycleViewMode,
+                enabled = interactionsEnabled,
                 shape = CircleShape,
                 color = Color.Transparent,
                 modifier = Modifier
@@ -2253,37 +2592,46 @@ private fun HomeTopBar(
                 }
             }
 
-            CircleIconButton(
+            Surface(
                 onClick = onOpenMenu,
-                contentDescription = if (authUser != null) {
-                    "Open account and settings menu (${authUser.resolvedName})"
-                } else {
-                    "Open settings menu"
-                },
+                enabled = interactionsEnabled,
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics {
+                        contentDescription = if (authUser != null) {
+                            "Open account and settings menu (${authUser.resolvedName})"
+                        } else {
+                            "Open settings menu"
+                        }
+                    },
             ) {
-                AnimatedContent(
-                    targetState = Pair(authUser, isAuthReady),
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                    label = "accountAvatarButton",
-                ) { (user, authReady) ->
-                    when {
-                        user != null -> {
-                            UserAvatarCircle(
-                                user = user,
-                                size = 40.dp,
-                                borderWidth = 1.5.dp,
-                            )
-                        }
-                        authReady -> {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = null,
-                                tint = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                        else -> {
-                            Spacer(modifier = Modifier.size(20.dp))
+                Box(contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = Pair(authUser, isAuthReady),
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        label = "accountAvatarButton",
+                    ) { (user, authReady) ->
+                        when {
+                            user != null -> {
+                                UserAvatarCircle(
+                                    user = user,
+                                    size = 36.dp,
+                                    borderWidth = 1.5.dp,
+                                )
+                            }
+                            authReady -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Menu,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            else -> {
+                                Spacer(modifier = Modifier.size(24.dp))
+                            }
                         }
                     }
                 }
@@ -2298,6 +2646,7 @@ private fun SelectionTopBar(
     allSelected: Boolean,
     onSelectAll: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
@@ -2317,7 +2666,7 @@ private fun SelectionTopBar(
     )
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(44.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2888,35 +3237,6 @@ private fun SectionHeader(
             style = MaterialTheme.typography.labelMedium,
             color = colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun CircleIconButton(
-    onClick: () -> Unit,
-    contentDescription: String,
-    content: @Composable () -> Unit,
-) {
-    val isDark = LocalIsDarkTheme.current
-    val colorScheme = MaterialTheme.colorScheme
-    val buttonShadow = if (isDark) Color.Black.copy(alpha = 0.44f) else Color(0xFF23201D).copy(alpha = 0.14f)
-    Surface(
-        onClick = onClick,
-        modifier = Modifier
-            .size(40.dp)
-            .shadow(
-                elevation = 5.dp,
-                shape = CircleShape,
-                ambientColor = buttonShadow,
-                spotColor = buttonShadow,
-            )
-            .semantics { this.contentDescription = contentDescription },
-        shape = CircleShape,
-        color = colorScheme.surfaceContainer,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            content()
-        }
     }
 }
 

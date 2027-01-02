@@ -56,6 +56,8 @@ class SmoothImeController(
         private set
     var isImeAnimating: Boolean by mutableStateOf(false)
         private set
+    var isImeHiding: Boolean by mutableStateOf(false)
+        private set
     var isImeResizingWhileOpen: Boolean by mutableStateOf(false)
         private set
 
@@ -96,6 +98,7 @@ class SmoothImeController(
         cancelActiveHide()
         activeImeAnimationCount = 0
         isImeAnimating = false
+        isImeHiding = false
         isImeResizingWhileOpen = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             unregisterImeBackCallbackApi33()
@@ -154,6 +157,7 @@ class SmoothImeController(
                             }
                         }
                         isImeAnimating = true
+                        isImeHiding = !visibleNow || isCustomHideRunning
 
                         if (visibleNow && !isCustomHideRunning && !isResizeWhileOpen) {
                             learnedShowDurationMs = resolveShowDurationMs(
@@ -185,6 +189,7 @@ class SmoothImeController(
                         isImeCurrentlyVisible = visibleNow
                         if (activeImeAnimationCount == 0 && !isCustomHideRunning) {
                             isImeAnimating = false
+                            isImeHiding = false
                             isImeResizingWhileOpen = false
                         }
                         if (visibleNow) {
@@ -294,6 +299,7 @@ class SmoothImeController(
         }
 
         isCustomHideRunning = true
+        isImeHiding = true
         if (onFinished != null) {
             pendingHideFinishedCallbacks.add(onFinished)
         }
@@ -323,6 +329,7 @@ class SmoothImeController(
                         }
                         isImeResizingWhileOpen = false
                         isImeAnimating = true
+                        isImeHiding = true
                         if (startBottom <= endBottom || !animController.isReady) {
                             if (animController.isReady) {
                                 animController.finish(false)
@@ -407,6 +414,7 @@ class SmoothImeController(
         activeHideSignal = null
         activeHideController = null
         isCustomHideRunning = false
+        isImeHiding = false
     }
 
     private fun completeCustomHide(invokeCallbacks: Boolean) {
@@ -421,6 +429,7 @@ class SmoothImeController(
         activeHideController = null
         isCustomHideRunning = false
         isImeAnimating = activeImeAnimationCount > 0
+        isImeHiding = false
         isImeResizingWhileOpen = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val rootInsets = activity.window?.decorView?.rootWindowInsets
