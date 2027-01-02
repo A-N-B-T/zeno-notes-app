@@ -6,7 +6,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,7 +18,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -65,6 +63,7 @@ import androidx.core.content.ContextCompat
 import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.preferences.EditorPageViewMode
+import com.example.zenonotes.ui.components.AnimatedIconSwap
 import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
@@ -404,12 +403,8 @@ internal fun EditorTopBar(
                             },
                             containerColor = reorderContainerColor,
                         ) {
-                            AnimatedContent(
+                            AnimatedIconSwap(
                                 targetState = effectiveChecklistReorderMode,
-                                transitionSpec = {
-                                    (fadeIn(tween(170)) + scaleIn(tween(170), initialScale = 0.82f)) togetherWith
-                                        (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.82f))
-                                },
                                 label = "reorderToggleIcon",
                             ) { active ->
                                 Icon(
@@ -438,12 +433,17 @@ internal fun EditorTopBar(
                         colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
                     },
                 ) {
-                    Icon(
-                        imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = null,
-                        tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp),
-                    )
+                    AnimatedIconSwap(
+                        targetState = uiState.isPinned,
+                        label = "editorPinIcon",
+                    ) { pinned ->
+                        Icon(
+                            imageVector = if (pinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = null,
+                            tint = if (pinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
 
                 EditorCircleAction(

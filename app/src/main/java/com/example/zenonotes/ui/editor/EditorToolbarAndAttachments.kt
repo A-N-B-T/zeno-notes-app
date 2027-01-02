@@ -136,6 +136,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.example.zenonotes.data.local.AttachmentType
 import com.example.zenonotes.data.local.NoteAttachment
+import com.example.zenonotes.ui.components.AnimatedIconSwap
 import com.example.zenonotes.ui.components.RainbowColorWheelSwatch
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.AttachmentMenuAction
@@ -610,12 +611,17 @@ private fun ToolbarListAndAlignmentGroup(
             .semantics { contentDescription = "Text alignment" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = alignIcon,
-            contentDescription = null,
-            tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurface,
-            modifier = Modifier.size(19.dp),
-        )
+        AnimatedIconSwap(
+            targetState = alignIcon,
+            label = "toolbarAlignIcon",
+        ) { icon ->
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurface,
+                modifier = Modifier.size(19.dp),
+            )
+        }
         Icon(
             imageVector = Icons.Rounded.ArrowDropDown,
             contentDescription = null,
@@ -1741,24 +1747,28 @@ fun CompactFontBackgroundPopover(
                         .semantics { contentDescription = "No highlight" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (isNoneActive) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "No highlight selected",
-                            tint = colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    } else {
-                        val slashColor = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val pad = 7.dp.toPx()
-                            drawLine(
-                                color = slashColor,
-                                start = Offset(pad, size.height - pad),
-                                end = Offset(size.width - pad, pad),
-                                strokeWidth = 1.6.dp.toPx(),
-                                cap = StrokeCap.Round,
+                    AnimatedIconSwap(
+                        targetState = isNoneActive,
+                        label = "noHighlightSwatchIcon",
+                    ) { noneActive ->
+                        if (noneActive) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "No highlight selected",
+                                tint = colorScheme.onSurface,
+                                modifier = Modifier.size(16.dp),
                             )
+                        } else {
+                            val slashColor = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                drawLine(
+                                    color = slashColor,
+                                    start = Offset(0f, size.height),
+                                    end = Offset(size.width, 0f),
+                                    strokeWidth = 1.6.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                )
+                            }
                         }
                     }
                 }
@@ -2413,11 +2423,16 @@ private fun InlineAudioAttachmentBlock(
                         .semantics { contentDescription = if (isPlaying) "Pause audio" else "Play audio" },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        AnimatedIconSwap(
+                            targetState = isPlaying,
+                            label = "audioPlayPauseIcon",
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
 

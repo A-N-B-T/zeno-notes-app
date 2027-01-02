@@ -1,9 +1,6 @@
 package com.example.zenonotes.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +21,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyLayoutScrollScope as S
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +42,6 @@ import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -54,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import com.example.zenonotes.ui.components.AnimatedIconSwap
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import kotlinx.coroutines.delay
@@ -831,15 +829,6 @@ internal fun HomeScrollJumpButton(
         )
     }
 
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (direction == ScrollJumpDirection.UP) 0f else 180f,
-        animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "homeScrollJumpArrowRotation",
-    )
-
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(
@@ -914,16 +903,21 @@ internal fun HomeScrollJumpButton(
                 },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer {
-                                rotationZ = arrowRotation
+                    AnimatedIconSwap(
+                        targetState = direction,
+                        label = "homeScrollJumpArrowIcon",
+                    ) { dir ->
+                        Icon(
+                            imageVector = if (dir == ScrollJumpDirection.UP) {
+                                Icons.Rounded.ArrowUpward
+                            } else {
+                                Icons.Rounded.ArrowDownward
                             },
-                    )
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

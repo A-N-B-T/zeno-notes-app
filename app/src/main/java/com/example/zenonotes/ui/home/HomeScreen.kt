@@ -146,6 +146,7 @@ import com.example.zenonotes.data.local.NoteEntity
 import com.example.zenonotes.data.preferences.NoteSortMode
 import com.example.zenonotes.data.preferences.NoteViewMode
 import com.example.zenonotes.data.preferences.ThemeMode
+import com.example.zenonotes.ui.components.AnimatedIconSwap
 import com.example.zenonotes.ui.components.LocalNoteCardDerivedCache
 import com.example.zenonotes.ui.components.LocalNoteCardTextMeasurer
 import com.example.zenonotes.ui.components.LocalNotePreviewTrimCache
@@ -2224,12 +2225,8 @@ private fun HomeTopBar(
                     .semantics { contentDescription = "Switch view mode (${viewMode.label})" },
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    AnimatedContent(
+                    AnimatedIconSwap(
                         targetState = viewIcon,
-                        transitionSpec = {
-                            (fadeIn(ZenoMotion.glideTween(260)) + scaleIn(ZenoMotion.glideTween(260), initialScale = 0.82f)) togetherWith
-                                (fadeOut(ZenoMotion.glideExitTween(180)) + scaleOut(ZenoMotion.glideExitTween(180), targetScale = 0.82f))
-                        },
                         label = "viewModeIcon",
                     ) { icon ->
                         Icon(

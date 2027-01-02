@@ -706,19 +706,29 @@ private fun SyncAccordionContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (syncState.isSyncing) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(17.dp),
-                    strokeWidth = 2.dp,
-                    color = colorScheme.primary,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Sync,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+            Box(
+                modifier = Modifier.size(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedIconSwap(
+                    targetState = syncState.isSyncing,
+                    label = "syncNowIcon",
+                ) { syncing ->
+                    if (syncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(17.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Sync,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
 
             Column(
@@ -852,20 +862,30 @@ private fun SortAccordionContent(
 
                 // Show direction/order icon ONLY for the currently active sort option
                 if (isSelected) {
-                    Icon(
-                        imageVector = when {
-                            mode == NoteSortMode.MANUAL -> Icons.Rounded.DragIndicator
-                            sortAscending -> Icons.Rounded.ArrowUpward
-                            else -> Icons.Rounded.ArrowDownward
-                        },
-                        contentDescription = when {
-                            mode == NoteSortMode.MANUAL -> "Custom order"
-                            sortAscending -> "Ascending"
-                            else -> "Descending"
-                        },
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
+                    if (mode == NoteSortMode.MANUAL) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "Custom order",
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        AnimatedIconSwap(
+                            targetState = sortAscending,
+                            label = "sortDirectionIcon_${mode.key}",
+                        ) { ascending ->
+                            Icon(
+                                imageVector = if (ascending) {
+                                    Icons.Rounded.ArrowUpward
+                                } else {
+                                    Icons.Rounded.ArrowDownward
+                                },
+                                contentDescription = if (ascending) "Ascending" else "Descending",
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
