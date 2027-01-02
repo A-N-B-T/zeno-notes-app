@@ -15,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyLayoutScrollScope as GridLazyLayoutScrollScope
@@ -34,18 +35,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
@@ -801,19 +808,27 @@ internal fun HomeScrollJumpButton(
     val borderColor = if (isDark) {
         colorScheme.outlineVariant.copy(alpha = 0.56f)
     } else {
-        colorScheme.outline.copy(alpha = 0.38f)
+        colorScheme.outline.copy(alpha = 0.36f)
     }
     val iconTint = colorScheme.onSurface.copy(alpha = if (isDark) 0.88f else 0.82f)
-    val shadowElevation = if (isDark) 10.dp else 8.dp
-    val ambientShadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.52f)
-    } else {
-        colorScheme.onSurface.copy(alpha = 0.60f)
+    val darkButtonShadow = Color.Black.copy(alpha = 0.52f)
+    val lightShadowBleed = 22.dp
+    val shadowBleedPx = if (isDark) 0 else with(LocalDensity.current) { lightShadowBleed.roundToPx() }
+    val lightAmbientShadow = remember {
+        Shadow(
+            radius = 10.dp,
+            color = Color(0xFF23201D),
+            offset = DpOffset(0.dp, 3.dp),
+            alpha = 0.13f,
+        )
     }
-    val spotShadowColor = if (isDark) {
-        Color.Black.copy(alpha = 0.52f)
-    } else {
-        colorScheme.onSurface.copy(alpha = 0.92f)
+    val lightContactShadow = remember {
+        Shadow(
+            radius = 2.5.dp,
+            color = Color(0xFF23201D),
+            offset = DpOffset(0.dp, 1.dp),
+            alpha = 0.06f,
+        )
     }
 
     val arrowRotation by animateFloatAsState(
@@ -834,7 +849,7 @@ internal fun HomeScrollJumpButton(
             initialScale = 0.84f,
         ) + slideInVertically(
             animationSpec = tween(durationMillis = 240, easing = ZenoMotion.GlideEasing),
-            initialOffsetY = { it / 3 },
+            initialOffsetY = { (it - shadowBleedPx * 2).coerceAtLeast(0) / 3 },
         ),
         exit = fadeOut(
             animationSpec = tween(durationMillis = 220, easing = ZenoMotion.GlideExitEasing),
@@ -843,43 +858,73 @@ internal fun HomeScrollJumpButton(
             targetScale = 0.84f,
         ) + slideOutVertically(
             animationSpec = tween(durationMillis = 220, easing = ZenoMotion.GlideExitEasing),
-            targetOffsetY = { it / 3 },
+            targetOffsetY = { (it - shadowBleedPx * 2).coerceAtLeast(0) / 3 },
         ),
-        modifier = modifier,
+        modifier = if (isDark) {
+            modifier
+        } else {
+            // Keep the shadow bleed inside AnimatedVisibility's alpha graphicsLayer while
+            // preserving the exact 42.dp layout footprint and position above the search bar.
+            modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                if (placeable.width == 0 || placeable.height == 0) {
+                    layout(0, 0) {}
+                } else {
+                    val width = (placeable.width - shadowBleedPx * 2).coerceAtLeast(0)
+                    val height = (placeable.height - shadowBleedPx * 2).coerceAtLeast(0)
+                    layout(width, height) {
+                        placeable.place(-shadowBleedPx, -shadowBleedPx)
+                    }
+                }
+            }
+        },
     ) {
-        Surface(
-            onClick = onClick,
-            shape = CircleShape,
-            color = containerColor,
-            contentColor = iconTint,
-            border = BorderStroke(borderWidth, borderColor),
-            modifier = Modifier
+        val surfaceModifier = if (isDark) {
+            Modifier
                 .size(42.dp)
                 .shadow(
-                    elevation = shadowElevation,
+                    elevation = 10.dp,
                     shape = CircleShape,
-                    ambientColor = ambientShadowColor,
-                    spotColor = spotShadowColor,
+                    ambientColor = darkButtonShadow,
+                    spotColor = darkButtonShadow,
                 )
-                .semantics {
+        } else {
+            // Use Canvas dropShadow in Light Mode so the circular shadow is perfectly round
+            // (no HWUI polygonal cutout artifacts) and fades smoothly 1:1 with alpha < 1f.
+            Modifier
+                .size(42.dp)
+                .dropShadow(shape = CircleShape, shadow = lightAmbientShadow)
+                .dropShadow(shape = CircleShape, shadow = lightContactShadow)
+        }
+
+        Box(modifier = if (isDark) Modifier else Modifier.padding(lightShadowBleed)) {
+            Surface(
+                onClick = onClick,
+                shape = CircleShape,
+                color = containerColor,
+                contentColor = iconTint,
+                shadowElevation = 0.dp,
+                border = BorderStroke(borderWidth, borderColor),
+                modifier = surfaceModifier.semantics {
                     contentDescription = if (direction == ScrollJumpDirection.UP) {
                         "Scroll to top"
                     } else {
                         "Scroll to bottom"
                     }
                 },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .graphicsLayer {
-                            rotationZ = arrowRotation
-                        },
-                )
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .graphicsLayer {
+                                rotationZ = arrowRotation
+                            },
+                    )
+                }
             }
         }
     }
