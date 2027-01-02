@@ -21,6 +21,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -41,7 +42,8 @@ import kotlin.math.roundToInt
 class SmoothImeController(
     private val activity: Activity,
 ) {
-    private var learnedShowDurationMs: Long = DEFAULT_SHOW_DURATION_MS
+    var learnedShowDurationMs: Long = DEFAULT_SHOW_DURATION_MS
+        private set
     private var learnedShowInterpolator: Interpolator = defaultShowInterpolator()
 
     private var activeHideAnimator: ValueAnimator? = null
@@ -50,7 +52,16 @@ class SmoothImeController(
     private val pendingHideFinishedCallbacks = mutableListOf<() -> Unit>()
     var isCustomHideRunning: Boolean by mutableStateOf(false)
         private set
+    var imeTargetHeightPx: Int by mutableIntStateOf(0)
+        private set
+    var isImeAnimating: Boolean by mutableStateOf(false)
+        private set
+    var isImeResizingWhileOpen: Boolean by mutableStateOf(false)
+        private set
+
     private var isImeCurrentlyVisible: Boolean = false
+    private var wasImeVisibleBeforePrepare: Boolean = false
+    private var activeImeAnimationCount: Int = 0
 
     private var backCallbackRegistered: Boolean = false
     private var backCallback: Any? = null
@@ -67,8 +78,14 @@ class SmoothImeController(
     fun refreshImeVisibility() {
         if (!attached) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            isImeCurrentlyVisible =
-                activity.window?.decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            val rootInsets = activity.window?.decorView?.rootWindowInsets
+            isImeCurrentlyVisible = rootInsets?.isVisible(WindowInsets.Type.ime()) == true
+            if (isImeCurrentlyVisible) {
+                val bottom = rootInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+                if (bottom > 0) {
+                    imeTargetHeightPx = bottom
+                }
+            }
             syncBackCallbackRegistration()
         }
     }
@@ -77,6 +94,9 @@ class SmoothImeController(
         if (!attached) return
         attached = false
         cancelActiveHide()
+        activeImeAnimationCount = 0
+        isImeAnimating = false
+        isImeResizingWhileOpen = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             unregisterImeBackCallbackApi33()
         }
@@ -89,20 +109,53 @@ class SmoothImeController(
     private fun attachApi30() {
         val decorView = activity.window?.decorView ?: return
 
-        isImeCurrentlyVisible =
-            decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        val initialInsets = decorView.rootWindowInsets
+        isImeCurrentlyVisible = initialInsets?.isVisible(WindowInsets.Type.ime()) == true
+        if (isImeCurrentlyVisible) {
+            val bottom = initialInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: 0
+            if (bottom > 0) {
+                imeTargetHeightPx = bottom
+            }
+        }
         syncBackCallbackRegistration()
 
         decorView.setWindowInsetsAnimationCallback(
             object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onPrepare(animation: WindowInsetsAnimation) {
+                    if (animation.typeMask and WindowInsets.Type.ime() != 0) {
+                        wasImeVisibleBeforePrepare =
+                            decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                    }
+                    super.onPrepare(animation)
+                }
+
                 override fun onStart(
                     animation: WindowInsetsAnimation,
                     bounds: WindowInsetsAnimation.Bounds,
                 ): WindowInsetsAnimation.Bounds {
                     if (animation.typeMask and WindowInsets.Type.ime() != 0) {
-                        val visibleNow =
-                            decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
-                        if (visibleNow && !isCustomHideRunning) {
+                        activeImeAnimationCount++
+                        val rootInsets = decorView.rootWindowInsets
+                        val visibleNow = rootInsets?.isVisible(WindowInsets.Type.ime()) == true
+                        val navBottom = rootInsets?.getInsets(WindowInsets.Type.navigationBars())?.bottom ?: 0
+                        val upperBottom = bounds.upperBound.bottom
+                        val lowerBottom = bounds.lowerBound.bottom
+
+                        val isResizeWhileOpen = visibleNow &&
+                            wasImeVisibleBeforePrepare &&
+                            lowerBottom > navBottom
+                        isImeResizingWhileOpen = isResizeWhileOpen
+
+                        if (upperBottom > 0) {
+                            imeTargetHeightPx = if (visibleNow && !isResizeWhileOpen) {
+                                upperBottom
+                            } else {
+                                maxOf(upperBottom, imeTargetHeightPx)
+                            }
+                        }
+                        isImeAnimating = true
+
+                        if (visibleNow && !isCustomHideRunning && !isResizeWhileOpen) {
                             learnedShowDurationMs = resolveShowDurationMs(
                                 rawDurationMs = animation.durationMillis,
                                 fallbackMs = learnedShowDurationMs,
@@ -110,7 +163,7 @@ class SmoothImeController(
                             animation.interpolator?.let { learnedShowInterpolator = it }
                             Log.d(
                                 TAG,
-                                "Learned IME show: duration=${learnedShowDurationMs}ms, interpolator=$learnedShowInterpolator",
+                                "Learned IME show: duration=${learnedShowDurationMs}ms, targetHeight=${imeTargetHeightPx}px, interpolator=$learnedShowInterpolator",
                             )
                         }
                         isImeCurrentlyVisible = visibleNow
@@ -126,8 +179,20 @@ class SmoothImeController(
 
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     if (animation.typeMask and WindowInsets.Type.ime() != 0) {
-                        isImeCurrentlyVisible =
-                            decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                        activeImeAnimationCount = (activeImeAnimationCount - 1).coerceAtLeast(0)
+                        val rootInsets = decorView.rootWindowInsets
+                        val visibleNow = rootInsets?.isVisible(WindowInsets.Type.ime()) == true
+                        isImeCurrentlyVisible = visibleNow
+                        if (activeImeAnimationCount == 0 && !isCustomHideRunning) {
+                            isImeAnimating = false
+                            isImeResizingWhileOpen = false
+                        }
+                        if (visibleNow) {
+                            val settledBottom = rootInsets.getInsets(WindowInsets.Type.ime()).bottom
+                            if (settledBottom > 0) {
+                                imeTargetHeightPx = settledBottom
+                            }
+                        }
                         syncBackCallbackRegistration()
                     }
                     super.onEnd(animation)
@@ -252,6 +317,12 @@ class SmoothImeController(
                         activeHideController = animController
                         val startBottom = animController.currentInsets.bottom
                         val endBottom = animController.hiddenStateInsets.bottom
+                        val fullShownBottom = maxOf(animController.shownStateInsets.bottom, startBottom)
+                        if (fullShownBottom > 0) {
+                            imeTargetHeightPx = fullShownBottom
+                        }
+                        isImeResizingWhileOpen = false
+                        isImeAnimating = true
                         if (startBottom <= endBottom || !animController.isReady) {
                             if (animController.isReady) {
                                 animController.finish(false)
@@ -349,9 +420,17 @@ class SmoothImeController(
         activeHideSignal = null
         activeHideController = null
         isCustomHideRunning = false
+        isImeAnimating = activeImeAnimationCount > 0
+        isImeResizingWhileOpen = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            isImeCurrentlyVisible =
-                activity.window?.decorView?.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            val rootInsets = activity.window?.decorView?.rootWindowInsets
+            isImeCurrentlyVisible = rootInsets?.isVisible(WindowInsets.Type.ime()) == true
+            if (isImeCurrentlyVisible && rootInsets != null) {
+                val settledBottom = rootInsets.getInsets(WindowInsets.Type.ime()).bottom
+                if (settledBottom > 0) {
+                    imeTargetHeightPx = settledBottom
+                }
+            }
         } else {
             isImeCurrentlyVisible = false
         }

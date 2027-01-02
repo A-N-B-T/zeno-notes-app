@@ -1,5 +1,6 @@
 package com.example.zenonotes.ui.home
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -21,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -100,14 +102,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -116,8 +123,8 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -134,6 +141,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -163,6 +172,7 @@ import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
 import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.NoteFormatters
+import com.example.zenonotes.ui.util.SmoothImeController
 import com.example.zenonotes.ui.viewmodel.HomeUiState
 import java.util.Calendar
 import kotlinx.coroutines.Job
@@ -1997,7 +2007,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ScrollEdgeFade.bottomBrush(colorScheme.surface))
-                    .padding(start = 16.dp, end = 16.dp, top = 44.dp, bottom = 18.dp),
+                    .padding(top = 44.dp, bottom = 18.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -2013,8 +2023,9 @@ fun HomeScreen(
                     AnimatedContent(
                         targetState = uiState.isSelectionMode,
                         transitionSpec = {
-                            (fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
-                                (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 })
+                            ((fadeIn(ZenoMotion.glideTween(300)) + slideInVertically(ZenoMotion.glideTween(300)) { it / 4 }) togetherWith
+                                (fadeOut(ZenoMotion.glideExitTween(220)) + slideOutVertically(ZenoMotion.glideExitTween(220)) { it / 4 }))
+                                .using(SizeTransform(clip = false))
                         },
                         label = "bottomDockTransition",
                     ) { selectionMode ->
@@ -2033,6 +2044,9 @@ fun HomeScreen(
                                 searchTextFieldState = searchTextFieldState,
                                 isDark = isDark,
                                 isSearchFocused = isSearchFocused,
+                                isHomeDrivingIme = !isEditorVisible && (homeOwnsIme || isSearchFocused),
+                                isImeOpen = isImeOpen,
+                                isEditorVisible = isEditorVisible,
                                 showCursor = isImeOpen,
                                 onSearchFocusChanged = { focused ->
                                     isSearchFocused = focused
@@ -2378,11 +2392,86 @@ private fun SelectionTopBar(
     }
 }
 
+internal data class SearchDockFrameMetrics(
+    val searchStartX: Int,
+    val searchWidthPx: Int,
+    val createButtonStartX: Int,
+    val createButtonAlpha: Float,
+    val createButtonScale: Float,
+    val placeCreateButton: Boolean,
+)
+
+internal fun computeImeDockLiftProgress(
+    currentImeBottomPx: Int,
+    navBottomPx: Int,
+    targetImeBottomPx: Int,
+    isImeResizingWhileOpen: Boolean,
+): Float {
+    if (isImeResizingWhileOpen && currentImeBottomPx > navBottomPx) {
+        return 1f
+    }
+    if (currentImeBottomPx <= 0) return 0f
+
+    val effectiveTargetPx = maxOf(targetImeBottomPx, currentImeBottomPx)
+    if (effectiveTargetPx <= 0) return 0f
+
+    val travelSpanPx = effectiveTargetPx - navBottomPx
+    return if (travelSpanPx > 0) {
+        ((currentImeBottomPx - navBottomPx).toFloat() / travelSpanPx.toFloat()).coerceIn(0f, 1f)
+    } else {
+        (currentImeBottomPx.toFloat() / effectiveTargetPx.toFloat()).coerceIn(0f, 1f)
+    }
+}
+
+internal fun computeSearchDockFrameMetrics(
+    totalWidthPx: Int,
+    horizontalInsetPx: Int,
+    gapPx: Int,
+    buttonSizePx: Int,
+    offscreenClearancePx: Int,
+    expansionProgress: Float,
+): SearchDockFrameMetrics {
+    val p = expansionProgress.coerceIn(0f, 1f)
+    val expandedSearchWidth = (totalWidthPx - horizontalInsetPx * 2).coerceAtLeast(0)
+    val expandTravel = (buttonSizePx + gapPx).coerceAtMost(expandedSearchWidth)
+    val restingSearchWidth = (expandedSearchWidth - expandTravel).coerceAtLeast(0)
+    val searchWidth = (restingSearchWidth + expandTravel * p)
+        .roundToInt()
+        .coerceIn(restingSearchWidth, expandedSearchWidth)
+
+    val restingButtonX = horizontalInsetPx + restingSearchWidth + gapPx
+    // Linear term matches the expanding Search bar's leading-edge speed at p=0 for a physical
+    // push feel; quadratic clearance term smoothly glides the button (and its elevation shadow)
+    // completely past the screen edge by p=1.0.
+    val totalPushTravel = (buttonSizePx + horizontalInsetPx + offscreenClearancePx).toFloat()
+    val extraClearance = (totalPushTravel - expandTravel.toFloat()).coerceAtLeast(0f)
+    val buttonTravel = expandTravel * p + extraClearance * p * p
+    val buttonStartX = (restingButtonX + buttonTravel).roundToInt()
+
+    // Keep the button vivid & solid while sliding right ahead of the expanding Search bar,
+    // fading only once ~70%+ of the circle has exited the bezel so its elevation shadow
+    // dissolves invisibly with zero clip or premature ghosting.
+    val buttonAlpha = 1f - ((p - 0.72f) / 0.24f).coerceIn(0f, 1f)
+    val buttonScale = 1f - 0.04f * p * p
+
+    return SearchDockFrameMetrics(
+        searchStartX = horizontalInsetPx,
+        searchWidthPx = searchWidth,
+        createButtonStartX = buttonStartX,
+        createButtonAlpha = buttonAlpha,
+        createButtonScale = buttonScale,
+        placeCreateButton = p < 0.995f && buttonAlpha > 0.005f,
+    )
+}
+
 @Composable
 private fun FloatingSearchAndCreateDock(
     searchTextFieldState: TextFieldState,
     isDark: Boolean,
     isSearchFocused: Boolean,
+    isHomeDrivingIme: Boolean,
+    isImeOpen: Boolean,
+    isEditorVisible: Boolean,
     showCursor: Boolean,
     onSearchFocusChanged: (Boolean) -> Unit,
     onClearSearch: () -> Unit,
@@ -2391,173 +2480,291 @@ private fun FloatingSearchAndCreateDock(
     val colorScheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val smoothImeController = LocalSmoothImeController.current
+    val imeInsets = WindowInsets.ime
+    val navInsets = WindowInsets.navigationBars
+    val searchFocusRequester = remember { FocusRequester() }
+    val searchInteractionSource = remember { MutableInteractionSource() }
     val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val searchBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
+    val focusBorderColor = colorScheme.primary
+    val focusBorderMaxAlpha = if (isDark) 0.50f else 0.45f
     val hasSearchText = searchTextFieldState.text.isNotEmpty()
-    val createButtonProgressState = animateFloatAsState(
-        targetValue = if (isSearchFocused) 0f else 1f,
-        animationSpec = if (isSearchFocused) {
-            tween(durationMillis = 200, easing = ZenoMotion.GlideExitEasing)
-        } else {
-            tween(durationMillis = 240, easing = ZenoMotion.GlideEasing)
-        },
-        label = "newNoteButtonProgress",
-    )
-    val hasCreateButtonProgress by remember {
-        derivedStateOf { createButtonProgressState.value > 0.001f }
-    }
-    val showCreateButton = !isSearchFocused || hasCreateButtonProgress
-    val dockGapPx = with(LocalDensity.current) { 12.dp.roundToPx() }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp)
-                .zIndex(1f)
-                .shadow(
-                    elevation = 14.dp,
-                    shape = CircleShape,
-                    ambientColor = dockShadow,
-                    spotColor = dockShadow,
-                ),
-            shape = CircleShape,
-            color = searchBg,
-            border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                val baseSearchSelectionColors = LocalTextSelectionColors.current
-                val hideSearchCursorTeardrop = searchTextFieldState.selection.collapsed
-                val searchSelectionColors = remember(baseSearchSelectionColors, hideSearchCursorTeardrop) {
-                    if (hideSearchCursorTeardrop) {
-                        TextSelectionColors(
-                            handleColor = Color.Transparent,
-                            backgroundColor = baseSearchSelectionColors.backgroundColor,
-                        )
-                    } else {
-                        baseSearchSelectionColors
-                    }
+    // Fallback animator strictly for hardware/floating keyboards (no bottom IME inset) and API < 30.
+    // On API 30+ with a soft keyboard, live WindowInsets.ime drives expansion 1:1 with zero lag.
+    val fallbackExpansion = remember { Animatable(0f) }
+    val latestIsImeOpen by rememberUpdatedState(isImeOpen)
+    val latestIsSearchFocused by rememberUpdatedState(isSearchFocused)
+    LaunchedEffect(isSearchFocused, isImeOpen, isEditorVisible) {
+        if (isEditorVisible) {
+            fallbackExpansion.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val durationMs = (smoothImeController?.learnedShowDurationMs
+            ?: SmoothImeController.DEFAULT_SHOW_DURATION_MS).toInt()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            val target = if (isSearchFocused || isImeOpen) 1f else 0f
+            fallbackExpansion.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+            )
+            return@LaunchedEffect
+        }
+        when {
+            isImeOpen -> {
+                if (fallbackExpansion.value != 0f) {
+                    fallbackExpansion.snapTo(0f)
                 }
-                CompositionLocalProvider(LocalTextSelectionColors provides searchSelectionColors) {
-                    BasicTextField(
-                        state = searchTextFieldState,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
-                        cursorBrush = SolidColor(if (showCursor) colorScheme.primary else Color.Transparent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        onKeyboardAction = {
-                            if (smoothImeController != null) {
-                                smoothImeController.hideImeSmoothly {
-                                    focusManager.clearFocus(force = true)
-                                }
-                            } else {
-                                focusManager.clearFocus()
-                            }
-                        },
-                        decorator = { innerTextField ->
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (!hasSearchText) {
-                                    Text(
-                                        text = "Search notes",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colorScheme.outline,
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .onFocusChanged { onSearchFocusChanged(it.isFocused) }
-                            .semantics { contentDescription = "Search notes" },
+            }
+            isSearchFocused -> {
+                delay(240L)
+                if (latestIsSearchFocused && !latestIsImeOpen && smoothImeController?.isImeAnimating != true) {
+                    fallbackExpansion.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
                     )
                 }
-                if (hasSearchText) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onClearSearch),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
+            }
+            else -> {
+                if (fallbackExpansion.value > 0f) {
+                    fallbackExpansion.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = durationMs, easing = FastOutSlowInEasing),
+                    )
                 }
             }
         }
+    }
 
-        // Circular icon-only "New Note" button — smoothly fades & collapses horizontally while Search is focused
-        if (showCreateButton) {
-            Box(
+    fun readExpansionProgress(density: Density): Float {
+        if (isEditorVisible) return 0f
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return fallbackExpansion.value.coerceIn(0f, 1f)
+        }
+        val liveImeProgress = if (isHomeDrivingIme) {
+            computeImeDockLiftProgress(
+                currentImeBottomPx = imeInsets.getBottom(density),
+                navBottomPx = navInsets.getBottom(density),
+                targetImeBottomPx = smoothImeController?.imeTargetHeightPx ?: 0,
+                isImeResizingWhileOpen = smoothImeController?.isImeResizingWhileOpen == true,
+            )
+        } else {
+            0f
+        }
+        return maxOf(liveImeProgress, fallbackExpansion.value).coerceIn(0f, 1f)
+    }
+
+    Layout(
+        modifier = Modifier.fillMaxWidth(),
+        content = {
+            // Child 0: Expanding Search pill — widens 1:1 with the rising keyboard
+            Surface(
                 modifier = Modifier
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val progress = createButtonProgressState.value.coerceIn(0f, 1f)
-                        val fullSlotWidth = dockGapPx + placeable.width
-                        val collapsedWidth = (fullSlotWidth * progress)
-                            .roundToInt()
-                            .coerceIn(0, constraints.maxWidth)
-                        layout(width = collapsedWidth, height = placeable.height) {
-                            if (progress > 0.01f) {
-                                placeable.place(x = collapsedWidth - placeable.width, y = 0)
-                            }
+                    .zIndex(1f)
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = CircleShape,
+                        ambientColor = dockShadow,
+                        spotColor = dockShadow,
+                    )
+                    .clickable(
+                        interactionSource = searchInteractionSource,
+                        indication = null,
+                        onClick = { searchFocusRequester.requestFocus() },
+                    )
+                    .drawWithContent {
+                        drawContent()
+                        val p = readExpansionProgress(this)
+                        if (p > 0.005f) {
+                            val strokeWidthPx = 1.15.dp.toPx()
+                            val inset = strokeWidthPx / 2f
+                            val radius = (size.height - strokeWidthPx) / 2f
+                            drawRoundRect(
+                                color = focusBorderColor.copy(alpha = focusBorderMaxAlpha * p),
+                                topLeft = Offset(inset, inset),
+                                size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
+                                cornerRadius = CornerRadius(radius, radius),
+                                style = Stroke(width = strokeWidthPx),
+                            )
+                        }
+                    },
+                shape = CircleShape,
+                color = searchBg,
+                border = BorderStroke(0.5.dp, colorScheme.outlineVariant.copy(alpha = 0.4f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier.size(20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = 1f - readExpansionProgress(this)
+                                },
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = readExpansionProgress(this)
+                                },
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    val baseSearchSelectionColors = LocalTextSelectionColors.current
+                    val hideSearchCursorTeardrop = searchTextFieldState.selection.collapsed
+                    val searchSelectionColors = remember(baseSearchSelectionColors, hideSearchCursorTeardrop) {
+                        if (hideSearchCursorTeardrop) {
+                            TextSelectionColors(
+                                handleColor = Color.Transparent,
+                                backgroundColor = baseSearchSelectionColors.backgroundColor,
+                            )
+                        } else {
+                            baseSearchSelectionColors
                         }
                     }
-                    .graphicsLayer {
-                        val progress = createButtonProgressState.value.coerceIn(0f, 1f)
-                        alpha = ((progress - 0.2f) / 0.8f).coerceIn(0f, 1f)
-                        val scale = 0.82f + 0.18f * progress
-                        scaleX = scale
-                        scaleY = scale
-                        transformOrigin = TransformOrigin(1f, 0.5f)
-                    },
-            ) {
-                Surface(
-                    onClick = onCreateNote,
-                    enabled = !isSearchFocused,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .shadow(
-                            elevation = 14.dp,
-                            shape = CircleShape,
-                            ambientColor = dockShadow,
-                            spotColor = dockShadow,
-                        )
-                        .semantics { contentDescription = "New note" },
-                    shape = CircleShape,
-                    color = colorScheme.primary,
-                    contentColor = colorScheme.onPrimary,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_compose_note),
-                            contentDescription = "New note",
-                            modifier = Modifier.size(23.dp),
+                    CompositionLocalProvider(LocalTextSelectionColors provides searchSelectionColors) {
+                        BasicTextField(
+                            state = searchTextFieldState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colorScheme.onSurface),
+                            cursorBrush = SolidColor(if (showCursor) colorScheme.primary else Color.Transparent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            onKeyboardAction = {
+                                if (smoothImeController != null) {
+                                    smoothImeController.hideImeSmoothly {
+                                        focusManager.clearFocus(force = true)
+                                    }
+                                } else {
+                                    focusManager.clearFocus()
+                                }
+                            },
+                            decorator = { innerTextField ->
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (!hasSearchText) {
+                                        Text(
+                                            text = "Search notes",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colorScheme.outline,
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(searchFocusRequester)
+                                .onFocusChanged { onSearchFocusChanged(it.isFocused) }
+                                .semantics { contentDescription = "Search notes" },
                         )
                     }
+                    if (hasSearchText) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onClearSearch),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Child 1: Circular icon-only "New Note" button — physically pushed off the end edge
+            // of the screen in 1:1 sync with the expanding Search bar & rising keyboard
+            Surface(
+                onClick = onCreateNote,
+                enabled = !isSearchFocused && !isImeOpen,
+                modifier = Modifier
+                    .size(52.dp)
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = CircleShape,
+                        ambientColor = dockShadow,
+                        spotColor = dockShadow,
+                    )
+                    .semantics { contentDescription = "New note" },
+                shape = CircleShape,
+                color = colorScheme.primary,
+                contentColor = colorScheme.onPrimary,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_compose_note),
+                        contentDescription = "New note",
+                        modifier = Modifier.size(23.dp),
+                    )
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val totalWidthPx = constraints.maxWidth
+        val dockHeightPx = 52.dp.roundToPx()
+        val horizontalInsetPx = 16.dp.roundToPx()
+        val gapPx = 12.dp.roundToPx()
+        val buttonSizePx = 52.dp.roundToPx()
+        val offscreenClearancePx = 6.dp.roundToPx()
+
+        val progress = readExpansionProgress(this)
+        val metrics = computeSearchDockFrameMetrics(
+            totalWidthPx = totalWidthPx,
+            horizontalInsetPx = horizontalInsetPx,
+            gapPx = gapPx,
+            buttonSizePx = buttonSizePx,
+            offscreenClearancePx = offscreenClearancePx,
+            expansionProgress = progress,
+        )
+
+        val searchPlaceable = measurables[0].measure(
+            Constraints.fixed(
+                width = metrics.searchWidthPx.coerceAtLeast(0),
+                height = dockHeightPx,
+            ),
+        )
+        val buttonPlaceable = measurables[1].measure(
+            Constraints.fixed(
+                width = buttonSizePx,
+                height = buttonSizePx,
+            ),
+        )
+
+        layout(width = totalWidthPx, height = dockHeightPx) {
+            searchPlaceable.placeRelative(
+                x = metrics.searchStartX,
+                y = 0,
+            )
+            if (metrics.placeCreateButton) {
+                buttonPlaceable.placeRelativeWithLayer(
+                    x = metrics.createButtonStartX,
+                    y = 0,
+                ) {
+                    alpha = metrics.createButtonAlpha
+                    scaleX = metrics.createButtonScale
+                    scaleY = metrics.createButtonScale
+                    transformOrigin = TransformOrigin.Center
                 }
             }
         }
@@ -2584,6 +2791,7 @@ private fun SelectionBottomBar(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .height(54.dp)
             .shadow(
                 elevation = 10.dp,
