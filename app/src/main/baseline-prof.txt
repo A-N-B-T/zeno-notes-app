@@ -1,0 +1,46 @@
+# Zeno Notes Baseline Profile (HRF)
+# Pre-compiles cold startup, Home grid, NoteEditorScreen first-open, and 120Hz keyboard-rise paths
+# via ART speed-profile so release installs stay smooth from the very first cold launch.
+
+# Application startup, DI, persistence, and ViewModels
+HSPLcom/example/zenonotes/ZenoApplication;->**(**)**
+HSPLcom/example/zenonotes/MainActivity**;->**(**)**
+HSPLcom/example/zenonotes/di/**;->**(**)**
+HSPLcom/example/zenonotes/data/local/**;->**(**)**
+HSPLcom/example/zenonotes/data/preferences/**;->**(**)**
+HSPLcom/example/zenonotes/data/repository/**;->**(**)**
+HSPLcom/example/zenonotes/data/auth/**;->**(**)**
+HSPLcom/example/zenonotes/ui/viewmodel/**;->**(**)**
+
+# Root app shell, theme, motion, and Home screen
+HSPLcom/example/zenonotes/ui/ZenoApp**;->**(**)**
+HSPLcom/example/zenonotes/ui/theme/**;->**(**)**
+HSPLcom/example/zenonotes/ui/home/**;->**(**)**
+HSPLcom/example/zenonotes/ui/components/NoteCard**;->**(**)**
+HSPLcom/example/zenonotes/ui/components/ScrollEdgeFade**;->**(**)**
+
+# Note Editor, Toolbar, Checklists, and 1:1 IME/keyboard animation utilities
+HSPLcom/example/zenonotes/ui/editor/NoteEditorScreen**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteEditorController**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteEditorSessionState**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteEditorOverlayState**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteEditorCallbacks**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteEditorChromeAndOverlays**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/EditorToolbarAndAttachments**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/EditorPrewarmer**;->**(**)**
+HSPLcom/example/zenonotes/ui/editor/NoteChecklistSection**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/SmoothImeController**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/InlineDocumentEngine**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/EditorListHelper**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/NoteFormatters**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/NoteBackgroundManager**;->**(**)**
+HSPLcom/example/zenonotes/ui/util/NotePaginator**;->**(**)**
+
+# Compose Foundation text input, IME, WindowInsets, and GPU graphics layer hot paths
+HSPLandroidx/compose/foundation/text/BasicTextField**;->**(**)**
+HSPLandroidx/compose/foundation/text/CoreTextField**;->**(**)**
+HSPLandroidx/compose/foundation/text/input/**;->**(**)**
+HSPLandroidx/compose/foundation/layout/WindowInsets**;->**(**)**
+HSPLandroidx/compose/foundation/layout/InsetsListener**;->**(**)**
+HSPLandroidx/compose/ui/platform/AndroidComposeView**;->**(**)**
+HSPLandroidx/compose/ui/graphics/layer/**;->**(**)**

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,10 +43,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.di.AppContainer
 import com.example.zenonotes.ui.components.ZenoToastDefaultBottomOffset
 import com.example.zenonotes.ui.components.ZenoToastHost
 import com.example.zenonotes.ui.components.ZenoToastHostState
+import com.example.zenonotes.ui.editor.EditorPrewarmer
 import com.example.zenonotes.ui.editor.NoteEditorScreen
 import com.example.zenonotes.ui.home.HomeScreen
 import com.example.zenonotes.ui.theme.ZenoMotion
@@ -80,6 +83,8 @@ internal fun shouldHoldEditorMountedAfterVisualExit(
     imeHideHoldTimedOut: Boolean,
 ): Boolean = !isEditorVisible && isVisualExitComplete && isImeHideAnimating && !imeHideHoldTimedOut
 
+private const val EDITOR_OPEN_SYNC_PAUSE_MS = 650L
+
 @Composable
 fun ZenoApp(
     appContainer: AppContainer,
@@ -94,7 +99,6 @@ fun ZenoApp(
     )
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
-    val editorState by editorViewModel.uiState.collectAsStateWithLifecycle()
 
     val isUiReady = homeState.isInitialDataReady || allowRenderFallback
     ReportDrawnWhen { isUiReady }
@@ -112,9 +116,14 @@ fun ZenoApp(
     }
 
     LaunchedEffect(homeViewModel) {
-        // Trigger automatic Firestore sync strictly after the first real Home frame has drawn
+        // Trigger automatic Firestore sync & editor asset pre-warming strictly after Home's first frame
         withFrameNanos { }
         homeViewModel.onFirstFrameRendered()
+        launch(Dispatchers.Default) {
+            EditorPrewarmer.warmOnBackground()
+        }
+        withFrameNanos { }
+        EditorPrewarmer.warmMainThreadIcons()
     }
 
     val context = LocalContext.current
@@ -130,6 +139,18 @@ fun ZenoApp(
     var animateNextEditorMount by remember { mutableStateOf(!isEditorVisible) }
     if (isEditorVisible && !isEditorMounted) {
         isEditorMounted = true
+    }
+    LaunchedEffect(isEditorVisible) {
+        if (isEditorVisible) {
+            homeViewModel.setEditorTransitionBusy(true)
+            delay(EDITOR_OPEN_SYNC_PAUSE_MS)
+            homeViewModel.setEditorTransitionBusy(false)
+        } else {
+            homeViewModel.setEditorTransitionBusy(false)
+        }
+    }
+    DisposableEffect(homeViewModel) {
+        onDispose { homeViewModel.setEditorTransitionBusy(false) }
     }
     var activeUndoToastId by remember { mutableStateOf<Long?>(null) }
 
@@ -234,6 +255,7 @@ fun ZenoApp(
                     Modifier
                 },
                 onNoteClick = { noteId ->
+                    homeViewModel.setEditorTransitionBusy(true)
                     if (!isImeHideAnimating) {
                         focusManager.clearFocus(force = true)
                     }
@@ -245,6 +267,7 @@ fun ZenoApp(
                     isEditorVisible = true
                 },
                 onCreateNote = {
+                    homeViewModel.setEditorTransitionBusy(true)
                     if (!isImeHideAnimating) {
                         focusManager.clearFocus(force = true)
                     }
@@ -404,37 +427,12 @@ fun ZenoApp(
                             }
                         },
                 ) {
-                    NoteEditorScreen(
-                        uiState = editorState,
+                    NoteEditorOverlayHost(
+                        editorViewModel = editorViewModel,
                         pageViewMode = homeState.preferences.pageViewMode,
                         recentCustomColors = homeState.preferences.recentCustomColors,
                         onAddRecentCustomColor = homeViewModel::addRecentCustomColor,
-                        onTitleChange = editorViewModel::onTitleChange,
-                        onContentChange = editorViewModel::onContentChange,
-                        onApplyInlineAttachmentChange = editorViewModel::onApplyInlineAttachmentChange,
-                        isAttachmentReferencedInHistory = editorViewModel::isAttachmentReferencedInHistory,
-                        onSpansChange = editorViewModel::onSpansChange,
-                        onAddChecklistItem = editorViewModel::onAddChecklistItem,
-                        onSplitChecklistItem = editorViewModel::onSplitChecklistItem,
-                        onMergeChecklistItemWithPrevious = editorViewModel::onMergeChecklistItemWithPrevious,
-                        onEnableChecklistFromBody = editorViewModel::onEnableChecklistFromBody,
-                        onDisableChecklistToBody = editorViewModel::onDisableChecklistToBody,
-                        onChecklistItemContentChange = editorViewModel::onChecklistItemContentChange,
-                        onChecklistItemSpansChange = editorViewModel::onChecklistItemSpansChange,
-                        onToggleChecklistItem = editorViewModel::onToggleChecklistItem,
-                        onRemoveChecklistItem = editorViewModel::onRemoveChecklistItem,
-                        onBeginChecklistReorder = editorViewModel::onBeginChecklistReorder,
-                        onReorderActiveChecklistItem = editorViewModel::onReorderActiveChecklistItem,
-                        onReorderCompletedChecklistItem = editorViewModel::onReorderCompletedChecklistItem,
-                        onFinishChecklistReorder = editorViewModel::onFinishChecklistReorder,
-                        onUndo = editorViewModel::onUndo,
-                        onRedo = editorViewModel::onRedo,
-                        onAddAttachment = editorViewModel::onAddAttachment,
-                        onRemoveAttachment = editorViewModel::onRemoveAttachment,
-                        onColorChange = editorViewModel::onColorSelected,
-                        onBackgroundChange = editorViewModel::onBackgroundSelected,
                         onPageViewSelect = homeViewModel::setPageViewMode,
-                        onTogglePin = editorViewModel::onTogglePin,
                         onDeleteNote = {
                             editorViewModel.deleteCurrentNote { deletedNote ->
                                 isEditorVisible = false
@@ -445,7 +443,6 @@ fun ZenoApp(
                                 }
                             }
                         },
-                        onSaveImmediately = editorViewModel::saveImmediately,
                         onShowToast = ::showMessage,
                         onBack = {
                             isEditorVisible = false
@@ -471,4 +468,61 @@ fun ZenoApp(
             )
         }
     }
+}
+
+/**
+ * Isolates `editorViewModel.uiState` collection inside its own Composable scope so typing and
+ * autosaves never recompose `ZenoApp` or `HomeScreen`, and background Home sync updates never
+ * unnecessarily trigger editor recomposition.
+ */
+@Composable
+private fun NoteEditorOverlayHost(
+    editorViewModel: EditorViewModel,
+    pageViewMode: EditorPageViewMode,
+    recentCustomColors: List<Long>,
+    onAddRecentCustomColor: (Long) -> Unit,
+    onPageViewSelect: (EditorPageViewMode) -> Unit,
+    onDeleteNote: () -> Unit,
+    onShowToast: (String) -> Unit,
+    onBack: () -> Unit,
+    isEditorVisible: Boolean,
+) {
+    val editorState by editorViewModel.uiState.collectAsStateWithLifecycle()
+    NoteEditorScreen(
+        uiState = editorState,
+        pageViewMode = pageViewMode,
+        recentCustomColors = recentCustomColors,
+        onAddRecentCustomColor = onAddRecentCustomColor,
+        onTitleChange = editorViewModel::onTitleChange,
+        onContentChange = editorViewModel::onContentChange,
+        onApplyInlineAttachmentChange = editorViewModel::onApplyInlineAttachmentChange,
+        isAttachmentReferencedInHistory = editorViewModel::isAttachmentReferencedInHistory,
+        onSpansChange = editorViewModel::onSpansChange,
+        onAddChecklistItem = editorViewModel::onAddChecklistItem,
+        onSplitChecklistItem = editorViewModel::onSplitChecklistItem,
+        onMergeChecklistItemWithPrevious = editorViewModel::onMergeChecklistItemWithPrevious,
+        onEnableChecklistFromBody = editorViewModel::onEnableChecklistFromBody,
+        onDisableChecklistToBody = editorViewModel::onDisableChecklistToBody,
+        onChecklistItemContentChange = editorViewModel::onChecklistItemContentChange,
+        onChecklistItemSpansChange = editorViewModel::onChecklistItemSpansChange,
+        onToggleChecklistItem = editorViewModel::onToggleChecklistItem,
+        onRemoveChecklistItem = editorViewModel::onRemoveChecklistItem,
+        onBeginChecklistReorder = editorViewModel::onBeginChecklistReorder,
+        onReorderActiveChecklistItem = editorViewModel::onReorderActiveChecklistItem,
+        onReorderCompletedChecklistItem = editorViewModel::onReorderCompletedChecklistItem,
+        onFinishChecklistReorder = editorViewModel::onFinishChecklistReorder,
+        onUndo = editorViewModel::onUndo,
+        onRedo = editorViewModel::onRedo,
+        onAddAttachment = editorViewModel::onAddAttachment,
+        onRemoveAttachment = editorViewModel::onRemoveAttachment,
+        onColorChange = editorViewModel::onColorSelected,
+        onBackgroundChange = editorViewModel::onBackgroundSelected,
+        onPageViewSelect = onPageViewSelect,
+        onTogglePin = editorViewModel::onTogglePin,
+        onDeleteNote = onDeleteNote,
+        onSaveImmediately = editorViewModel::saveImmediately,
+        onShowToast = onShowToast,
+        onBack = onBack,
+        isEditorVisible = isEditorVisible,
+    )
 }

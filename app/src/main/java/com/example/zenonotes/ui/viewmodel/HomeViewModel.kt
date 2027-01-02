@@ -186,6 +186,10 @@ class HomeViewModel(
         syncManager.onFirstFrameRendered()
     }
 
+    fun setEditorTransitionBusy(busy: Boolean) {
+        syncManager.setUiTransitionBusy(busy)
+    }
+
     fun onResolvedDarkThemeChanged(isDark: Boolean) {
         syncManager.updateResolvedSystemDark(isDark)
     }

@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.zenonotes.data.auth.AuthUser
 import com.example.zenonotes.data.sync.FirestoreUserPrefs
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.zenoPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -136,6 +137,8 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun saveCachedAuthUser(user: AuthUser?) {
+        val existing = cachedAuthSnapshotFlow.first()
+        if (existing.hasSavedSnapshot && existing.user == user) return
         context.zenoPreferencesDataStore.edit { prefs ->
             prefs[Keys.AUTH_SNAPSHOT_SAVED] = true
             if (user != null) {

@@ -1,32 +1,17 @@
 package com.example.zenonotes.ui.editor
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
-import android.os.SystemClock
-import android.view.inputmethod.InputMethodManager
-import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -52,13 +37,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -71,16 +54,10 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -130,7 +107,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -155,61 +131,39 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.zenonotes.data.local.ChecklistOperations
 import com.example.zenonotes.data.local.NoteAttachment
 import com.example.zenonotes.data.local.RichTextSpan
 import com.example.zenonotes.data.local.RichTextSpanEngine
-import com.example.zenonotes.data.local.RichTextStyle
 import com.example.zenonotes.data.preferences.EditorPageViewMode
-import com.example.zenonotes.ui.components.SamsungStyleColorPickerModal
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
 import com.example.zenonotes.ui.theme.ZenoMotion
-import com.example.zenonotes.ui.theme.encodeCustomNoteColorKey
-import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
 import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
-import com.example.zenonotes.ui.util.ActiveListKind
-import com.example.zenonotes.ui.util.EditorListHelper
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
-import com.example.zenonotes.ui.util.ImeRewriteReconciliation
 import com.example.zenonotes.ui.util.InlineDocumentBlock
 import com.example.zenonotes.ui.util.InlineDocumentEngine
 import com.example.zenonotes.ui.util.InlineTextSegment
-import com.example.zenonotes.ui.util.ListEditResult
 import com.example.zenonotes.ui.util.LocalSmoothImeController
 import com.example.zenonotes.ui.util.MeasuredVisualLine
-import com.example.zenonotes.ui.util.NoteAttachmentManager
 import com.example.zenonotes.ui.util.NoteBackgroundManager
 import com.example.zenonotes.ui.util.NoteFindHelper
 import com.example.zenonotes.ui.util.NoteFormatters
 import com.example.zenonotes.ui.util.NotePage
 import com.example.zenonotes.ui.util.NotePaginator
-import com.example.zenonotes.ui.util.PendingImeRewrite
 import com.example.zenonotes.ui.viewmodel.EditorUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import java.io.File
 import kotlin.math.roundToInt
-
-private enum class ToolbarColorTarget {
-    TEXT,
-    HIGHLIGHT,
-    NOTE_BACKGROUND,
-}
 
 internal const val EDITOR_HANDLE_SCALE = 0.66f
 
@@ -393,51 +347,12 @@ private data class HorizontalCaretScrollState(
     val maxScroll: Int,
 )
 
-private data class PendingAttachmentInsertTarget(
-    val segmentKey: String,
-    val localCursorOffset: Int,
-    val horizontalPageIndex: Int?,
-    val preferPreviousPage: Boolean,
-)
-
-private data class SegmentEditOutcome(
-    val fieldValue: TextFieldValue,
-    val rawStart: Int,
-    val rawEnd: Int,
-    val fullText: String,
-    val globalSelection: TextRange,
-    val textChanged: Boolean,
-)
-
 private class LiveSegmentSliceState(
     var rawStart: Int,
     var rawEnd: Int,
     var displayText: String,
     var hasTrailingSeparator: Boolean,
 )
-
-private fun mapGlobalSelectionToSegment(
-    globalSelection: TextRange,
-    segment: InlineTextSegment,
-): TextRange {
-    val len = segment.displayText.length
-    val segStart = segment.rawStart
-    val segEnd = segStart + len
-    val gStart = minOf(globalSelection.start, globalSelection.end)
-    val gEnd = maxOf(globalSelection.start, globalSelection.end)
-    return when {
-        gStart >= segStart && gEnd <= segEnd -> TextRange(
-            (globalSelection.start - segStart).coerceIn(0, len),
-            (globalSelection.end - segStart).coerceIn(0, len),
-        )
-        gEnd <= segStart -> TextRange(0)
-        gStart >= segEnd -> TextRange(len)
-        else -> TextRange(
-            (globalSelection.start - segStart).coerceIn(0, len),
-            (globalSelection.end - segStart).coerceIn(0, len),
-        )
-    }
-}
 
 @Composable
 fun NoteEditorScreen(
@@ -493,33 +408,118 @@ fun NoteEditorScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val smoothImeController = LocalSmoothImeController.current
     val scope = rememberCoroutineScope()
-    var isExitingEditor by remember { mutableStateOf(false) }
-    val latestIsExitingEditor by rememberUpdatedState(isExitingEditor)
-    val latestIsEditorVisible by rememberUpdatedState(isEditorVisible)
-    LaunchedEffect(isEditorVisible, uiState.noteId) {
-        if (isEditorVisible) {
-            isExitingEditor = false
-        }
-    }
 
-    fun dismissKeyboardNow(clearFocusOnlyWhileExiting: Boolean = false) {
-        if (smoothImeController != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            smoothImeController.hideImeSmoothly(anchorView = view) {
-                if (!clearFocusOnlyWhileExiting || latestIsExitingEditor) {
-                    focusManager.clearFocus(force = true)
-                }
-            }
-        } else {
-            focusManager.clearFocus(force = true)
-            keyboardController?.hide()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                view.windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
-            } else {
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.hideSoftInputFromWindow(view.windowToken, 0)
-            }
-        }
+    val overlay = remember { NoteEditorOverlayState() }
+    val session = remember(uiState.noteId) {
+        NoteEditorSessionState(
+            initialContent = uiState.content,
+            initialSpans = uiState.spans,
+            initialAttachments = uiState.attachments,
+        )
     }
+    val callbacks = remember {
+        NoteEditorCallbacks(
+            onAddRecentCustomColor = onAddRecentCustomColor,
+            onTitleChange = onTitleChange,
+            onContentChange = onContentChange,
+            onApplyInlineAttachmentChange = onApplyInlineAttachmentChange,
+            isAttachmentReferencedInHistory = isAttachmentReferencedInHistory,
+            onSpansChange = onSpansChange,
+            onAddChecklistItem = onAddChecklistItem,
+            onSplitChecklistItem = onSplitChecklistItem,
+            onMergeChecklistItemWithPrevious = onMergeChecklistItemWithPrevious,
+            onEnableChecklistFromBody = onEnableChecklistFromBody,
+            onDisableChecklistToBody = onDisableChecklistToBody,
+            onChecklistItemContentChange = onChecklistItemContentChange,
+            onChecklistItemSpansChange = onChecklistItemSpansChange,
+            onToggleChecklistItem = onToggleChecklistItem,
+            onRemoveChecklistItem = onRemoveChecklistItem,
+            onBeginChecklistReorder = onBeginChecklistReorder,
+            onReorderActiveChecklistItem = onReorderActiveChecklistItem,
+            onReorderCompletedChecklistItem = onReorderCompletedChecklistItem,
+            onFinishChecklistReorder = onFinishChecklistReorder,
+            onUndo = onUndo,
+            onRedo = onRedo,
+            onAddAttachment = onAddAttachment,
+            onRemoveAttachment = onRemoveAttachment,
+            onColorChange = onColorChange,
+            onBackgroundChange = onBackgroundChange,
+            onPageViewSelect = onPageViewSelect,
+            onTogglePin = onTogglePin,
+            onDeleteNote = onDeleteNote,
+            onSaveImmediately = onSaveImmediately,
+            onShowToast = onShowToast,
+            onBack = onBack,
+        )
+    }.apply {
+        this.onAddRecentCustomColor = onAddRecentCustomColor
+        this.onTitleChange = onTitleChange
+        this.onContentChange = onContentChange
+        this.onApplyInlineAttachmentChange = onApplyInlineAttachmentChange
+        this.isAttachmentReferencedInHistory = isAttachmentReferencedInHistory
+        this.onSpansChange = onSpansChange
+        this.onAddChecklistItem = onAddChecklistItem
+        this.onSplitChecklistItem = onSplitChecklistItem
+        this.onMergeChecklistItemWithPrevious = onMergeChecklistItemWithPrevious
+        this.onEnableChecklistFromBody = onEnableChecklistFromBody
+        this.onDisableChecklistToBody = onDisableChecklistToBody
+        this.onChecklistItemContentChange = onChecklistItemContentChange
+        this.onChecklistItemSpansChange = onChecklistItemSpansChange
+        this.onToggleChecklistItem = onToggleChecklistItem
+        this.onRemoveChecklistItem = onRemoveChecklistItem
+        this.onBeginChecklistReorder = onBeginChecklistReorder
+        this.onReorderActiveChecklistItem = onReorderActiveChecklistItem
+        this.onReorderCompletedChecklistItem = onReorderCompletedChecklistItem
+        this.onFinishChecklistReorder = onFinishChecklistReorder
+        this.onUndo = onUndo
+        this.onRedo = onRedo
+        this.onAddAttachment = onAddAttachment
+        this.onRemoveAttachment = onRemoveAttachment
+        this.onColorChange = onColorChange
+        this.onBackgroundChange = onBackgroundChange
+        this.onPageViewSelect = onPageViewSelect
+        this.onTogglePin = onTogglePin
+        this.onDeleteNote = onDeleteNote
+        this.onSaveImmediately = onSaveImmediately
+        this.onShowToast = onShowToast
+        this.onBack = onBack
+    }
+    val controller = remember {
+        NoteEditorController(
+            overlay = overlay,
+            titleFocusRequester = FocusRequester(),
+            bodyFocusRequester = FocusRequester(),
+            findFocusRequester = FocusRequester(),
+        )
+    }
+    controller.bind(
+        session = session,
+        callbacks = callbacks,
+        uiState = uiState,
+        pageViewMode = pageViewMode,
+        isEditorVisible = isEditorVisible,
+        context = context,
+        view = view,
+        focusManager = focusManager,
+        keyboardController = keyboardController,
+        smoothImeController = smoothImeController,
+        scope = scope,
+    )
+
+    val mediaLaunchers = rememberEditorMediaLaunchers(controller)
+
+    val hasChecklistItems = shouldShowChecklistReorderAction(uiState.checklistItems.size)
+    val effectiveChecklistReorderMode = resolveChecklistReorderMode(
+        isReorderMode = session.isChecklistReorderMode,
+        checklistItemCount = uiState.checklistItems.size,
+    )
+
+    NoteEditorLifecycleEffects(
+        uiState = uiState,
+        isEditorVisible = isEditorVisible,
+        hasChecklistItems = hasChecklistItems,
+        controller = controller,
+    )
 
     val resolvedSurfaceColors = remember(uiState.colorKey, isDark) {
         resolveNoteSurfaceColors(uiState.colorKey, isDark)
@@ -535,824 +535,6 @@ fun NoteEditorScreen(
         label = "editorAmbientTint",
     )
 
-    var showOverflowMenu by remember { mutableStateOf(false) }
-    var showInsertMenu by remember { mutableStateOf(false) }
-    var showFontSizeMenu by remember { mutableStateOf(false) }
-    var showAlignmentMenu by remember { mutableStateOf(false) }
-    var showSketchPad by remember { mutableStateOf(false) }
-    var activeToolbarColorPicker by remember { mutableStateOf<ToolbarColorTarget?>(null) }
-    var customColorModalTarget by remember { mutableStateOf<ToolbarColorTarget?>(null) }
-    var fontSizeSp by remember(uiState.noteId) { mutableIntStateOf(16) }
-    var textAlign by remember(uiState.noteId) { mutableStateOf(TextAlign.Start) }
-    var typingStyle by remember(uiState.noteId) { mutableStateOf(RichTextStyle()) }
-    var bodyTextFieldValue by remember(uiState.noteId) {
-        mutableStateOf(TextFieldValue(uiState.content, TextRange(uiState.content.length)))
-    }
-    var localSpans by remember(uiState.noteId) {
-        mutableStateOf(uiState.spans)
-    }
-    var localAttachments by remember(uiState.noteId) {
-        mutableStateOf(uiState.attachments)
-    }
-    var globalBodySelection by remember(uiState.noteId) {
-        mutableStateOf(TextRange(uiState.content.length))
-    }
-    var activeSegmentKey by remember(uiState.noteId) {
-        mutableStateOf(InlineDocumentEngine.START_SEGMENT_KEY)
-    }
-    var lastFocusedHorizontalPageIndex by remember(uiState.noteId) {
-        mutableStateOf<Int?>(null)
-    }
-    var currentHorizontalPageIndex by remember(uiState.noteId) {
-        mutableIntStateOf(0)
-    }
-    var currentHorizontalPages by remember(uiState.noteId) {
-        mutableStateOf<List<NotePage>>(emptyList())
-    }
-    var currentHorizontalPageAtCapacity by remember(uiState.noteId) {
-        mutableStateOf(false)
-    }
-    var pendingAttachmentInsertTarget by remember(uiState.noteId) {
-        mutableStateOf<PendingAttachmentInsertTarget?>(null)
-    }
-    var pendingSegmentFocusKey by remember(uiState.noteId) {
-        mutableStateOf<String?>(null)
-    }
-    var pendingSegmentSelectionOverride by remember(uiState.noteId) {
-        mutableStateOf<Pair<String, TextRange>?>(null)
-    }
-    var segmentSelectionSyncNonce by remember(uiState.noteId) {
-        mutableIntStateOf(0)
-    }
-    var pendingScrollToSegmentKey by remember(uiState.noteId) {
-        mutableStateOf<String?>(null)
-    }
-    var pendingScrollToSegmentNonce by remember(uiState.noteId) {
-        mutableIntStateOf(0)
-    }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var savedSelectionBeforeColorModal by remember(uiState.noteId) { mutableStateOf<TextRange?>(null) }
-    var savedChecklistItemIdBeforeColorModal by remember(uiState.noteId) { mutableStateOf<String?>(null) }
-    var savedChecklistSelectionBeforeColorModal by remember(uiState.noteId) { mutableStateOf<TextRange?>(null) }
-    var restoreBodyFocusAfterColorModal by remember(uiState.noteId) { mutableStateOf(false) }
-    var rootLeftPx by remember { mutableFloatStateOf(0f) }
-    var fontSizeAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
-    var alignmentAnchorCenterXPx by remember { mutableFloatStateOf(0f) }
-    var isBodyFocused by remember(uiState.noteId) { mutableStateOf(false) }
-    var focusedChecklistItemId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
-    var lastFormattedChecklistItemId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
-    var checklistSelections by remember(uiState.noteId) { mutableStateOf<Map<String, TextRange>>(emptyMap()) }
-    var pendingChecklistSelectionOverride by remember(uiState.noteId) { mutableStateOf<Pair<String, TextRange>?>(null) }
-    var pendingChecklistFocusId by remember(uiState.noteId) { mutableStateOf<String?>(null) }
-    var bodyFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
-    var checklistFocusRequestNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
-    var horizontalEditNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
-    var horizontalEditStayOnPinnedPage by remember(uiState.noteId) { mutableStateOf(false) }
-    var pendingBodyImeRewrite by remember(uiState.noteId) { mutableStateOf<PendingImeRewrite?>(null) }
-    var pendingBodyImeRewriteSegmentKey by remember(uiState.noteId) { mutableStateOf<String?>(null) }
-    var bodyImeResyncNonce by remember(uiState.noteId) { mutableIntStateOf(0) }
-    var isCompletedExpanded by remember(uiState.noteId) { mutableStateOf(true) }
-    var isChecklistReorderMode by remember(uiState.noteId) { mutableStateOf(false) }
-    var isChecklistDragActive by remember(uiState.noteId) { mutableStateOf(false) }
-    val hasChecklistItems = shouldShowChecklistReorderAction(uiState.checklistItems.size)
-    val effectiveChecklistReorderMode = resolveChecklistReorderMode(
-        isReorderMode = isChecklistReorderMode,
-        checklistItemCount = uiState.checklistItems.size,
-    )
-
-    // Automatically reset Reorder Mode to OFF whenever the last checkbox is removed or converted
-    LaunchedEffect(hasChecklistItems) {
-        if (!hasChecklistItems) {
-            isChecklistReorderMode = false
-            isChecklistDragActive = false
-        }
-    }
-
-    fun requestBodyFocus(
-        segmentKey: String? = null,
-        selectionOverride: TextRange? = null,
-    ) {
-        focusedChecklistItemId = null
-        lastFormattedChecklistItemId = null
-        pendingChecklistFocusId = null
-        val resolvedKey = segmentKey ?: activeSegmentKey
-        activeSegmentKey = resolvedKey
-        pendingSegmentFocusKey = resolvedKey
-        if (selectionOverride != null) {
-            pendingSegmentSelectionOverride = resolvedKey to selectionOverride
-            segmentSelectionSyncNonce++
-        }
-        bodyFocusRequestNonce++
-    }
-
-    fun requestChecklistFocus(itemId: String, selectionOverride: TextRange? = null) {
-        if (selectionOverride != null) {
-            pendingChecklistSelectionOverride = itemId to selectionOverride
-        }
-        pendingChecklistFocusId = itemId
-        checklistFocusRequestNonce++
-    }
-
-    val activeChecklistTargetId = when {
-        isBodyFocused -> null
-        focusedChecklistItemId != null && uiState.checklistItems.any { it.id == focusedChecklistItemId } ->
-            focusedChecklistItemId
-        lastFormattedChecklistItemId != null && uiState.checklistItems.any { it.id == lastFormattedChecklistItemId } ->
-            lastFormattedChecklistItemId
-        uiState.checklistItems.isNotEmpty() && bodyTextFieldValue.text.isEmpty() ->
-            ChecklistOperations.activeItems(uiState.checklistItems).lastOrNull()?.id
-                ?: uiState.checklistItems.lastOrNull()?.id
-        else -> null
-    }
-    val activeChecklistItem = remember(uiState.checklistItems, activeChecklistTargetId) {
-        activeChecklistTargetId?.let { id -> uiState.checklistItems.firstOrNull { it.id == id } }
-    }
-    val activeChecklistSelection = remember(checklistSelections, activeChecklistItem) {
-        if (activeChecklistItem == null) {
-            TextRange(0)
-        } else {
-            val raw = checklistSelections[activeChecklistItem.id]
-                ?: TextRange(activeChecklistItem.text.length)
-            TextRange(
-                raw.start.coerceIn(0, activeChecklistItem.text.length),
-                raw.end.coerceIn(0, activeChecklistItem.text.length),
-            )
-        }
-    }
-
-    fun handleSelectNoteColor(colorKey: String) {
-        val previousBg = uiState.backgroundUri
-        onColorChange(colorKey)
-        if (!previousBg.isNullOrBlank()) {
-            onBackgroundChange(null)
-            scope.launch {
-                NoteBackgroundManager.deleteBackgroundFileIfUnused(context, previousBg)
-            }
-        }
-    }
-
-    fun openCustomColorModal(target: ToolbarColorTarget) {
-        if (target == ToolbarColorTarget.NOTE_BACKGROUND) {
-            savedSelectionBeforeColorModal = null
-            savedChecklistItemIdBeforeColorModal = null
-            savedChecklistSelectionBeforeColorModal = null
-            restoreBodyFocusAfterColorModal = false
-        } else if (activeChecklistItem != null) {
-            savedSelectionBeforeColorModal = null
-            savedChecklistItemIdBeforeColorModal = activeChecklistItem.id
-            savedChecklistSelectionBeforeColorModal = activeChecklistSelection
-            restoreBodyFocusAfterColorModal = false
-        } else {
-            savedSelectionBeforeColorModal = globalBodySelection
-            savedChecklistItemIdBeforeColorModal = null
-            savedChecklistSelectionBeforeColorModal = null
-            restoreBodyFocusAfterColorModal = isBodyFocused
-        }
-        activeToolbarColorPicker = null
-        // Clear focus so Compose dismisses the floating cursor teardrop popup before showing the modal
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        customColorModalTarget = target
-    }
-
-    fun closeCustomColorModal() {
-        val savedSelection = savedSelectionBeforeColorModal
-        val savedChecklistId = savedChecklistItemIdBeforeColorModal
-        val savedChecklistSel = savedChecklistSelectionBeforeColorModal
-        val shouldRestoreFocus = restoreBodyFocusAfterColorModal
-        savedSelectionBeforeColorModal = null
-        savedChecklistItemIdBeforeColorModal = null
-        savedChecklistSelectionBeforeColorModal = null
-        restoreBodyFocusAfterColorModal = false
-        customColorModalTarget = null
-        if (savedChecklistId != null && uiState.checklistItems.any { it.id == savedChecklistId }) {
-            val targetItem = uiState.checklistItems.first { it.id == savedChecklistId }
-            val restoredSel = savedChecklistSel?.let {
-                TextRange(
-                    it.start.coerceIn(0, targetItem.text.length),
-                    it.end.coerceIn(0, targetItem.text.length),
-                )
-            } ?: TextRange(targetItem.text.length)
-            checklistSelections = checklistSelections + (savedChecklistId to restoredSel)
-            lastFormattedChecklistItemId = savedChecklistId
-            requestChecklistFocus(savedChecklistId, selectionOverride = restoredSel)
-            return
-        }
-        if (savedSelection != null) {
-            val textLen = bodyTextFieldValue.text.length
-            val restored = TextRange(
-                savedSelection.start.coerceIn(0, textLen),
-                savedSelection.end.coerceIn(0, textLen),
-            )
-            bodyTextFieldValue = bodyTextFieldValue.copy(selection = restored)
-            globalBodySelection = restored
-        }
-        if (shouldRestoreFocus) {
-            requestBodyFocus()
-        }
-    }
-
-    fun closeAllToolbarPopovers(
-        keepInsert: Boolean = false,
-        keepFontSize: Boolean = false,
-        keepAlignment: Boolean = false,
-        keepColorPicker: Boolean = false,
-    ) {
-        showOverflowMenu = false
-        if (!keepInsert) showInsertMenu = false
-        if (!keepFontSize) showFontSizeMenu = false
-        if (!keepAlignment) showAlignmentMenu = false
-        if (!keepColorPicker) {
-            activeToolbarColorPicker = null
-            if (customColorModalTarget != null) {
-                closeCustomColorModal()
-            }
-        }
-    }
-
-    // Sync local editor state ONLY when a note loads or Undo/Redo/inline attachment updates content externally
-    LaunchedEffect(uiState.noteId, uiState.isLoaded, uiState.externalContentVersion) {
-        if (uiState.isLoaded) {
-            val text = uiState.content
-            val targetSel = if (uiState.externalContentVersion == 0) {
-                TextRange(text.length)
-            } else {
-                val desired = uiState.externalSelection
-                if (desired != null) {
-                    TextRange(
-                        desired.start.coerceIn(0, text.length),
-                        desired.end.coerceIn(0, text.length),
-                    )
-                } else {
-                    TextRange(text.length)
-                }
-            }
-            bodyTextFieldValue = TextFieldValue(text, targetSel)
-            localSpans = uiState.spans
-            localAttachments = uiState.attachments
-            globalBodySelection = targetSel
-            pendingBodyImeRewrite = null
-            pendingBodyImeRewriteSegmentKey = null
-            val sortedAtts = InlineDocumentEngine.canonicalSortAttachments(uiState.attachments, text.length)
-            val resolvedSegmentKey = when {
-                uiState.externalFocusSegmentKey != null -> uiState.externalFocusSegmentKey
-                uiState.externalContentVersion == 0 -> {
-                    sortedAtts.lastOrNull()?.let { InlineDocumentEngine.segmentKeyAfter(it.id) }
-                        ?: InlineDocumentEngine.START_SEGMENT_KEY
-                }
-                else -> {
-                    val blocks = InlineDocumentEngine.buildBlocks(text, sortedAtts)
-                    InlineDocumentEngine.resolveSegmentForOffset(
-                        blocks = blocks,
-                        globalOffset = targetSel.end,
-                        preferredSegmentKey = activeSegmentKey,
-                    ).stableKey
-                }
-            }
-            activeSegmentKey = resolvedSegmentKey
-            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                spans = uiState.spans,
-                selectionStart = targetSel.start,
-                selectionEnd = targetSel.end,
-                textLength = text.length,
-            )
-        }
-    }
-
-    // Keep checklist focus & typingStyle synced after Undo / Redo on checklist items
-    LaunchedEffect(uiState.noteId, uiState.externalChecklistVersion) {
-        if (uiState.externalChecklistVersion > 0) {
-            val focusId = uiState.externalChecklistFocusId
-            if (focusId != null && uiState.checklistItems.any { it.id == focusId }) {
-                lastFormattedChecklistItemId = focusId
-                requestChecklistFocus(focusId)
-            }
-            val syncTarget = (focusId ?: focusedChecklistItemId ?: lastFormattedChecklistItemId)?.let { id ->
-                uiState.checklistItems.firstOrNull { it.id == id }
-            }
-            if (syncTarget != null) {
-                val endSel = TextRange(syncTarget.text.length)
-                checklistSelections = checklistSelections + (syncTarget.id to endSel)
-                typingStyle = RichTextSpanEngine.resolveStyleAt(
-                    spans = syncTarget.spans,
-                    selectionStart = endSel.start,
-                    selectionEnd = endSel.end,
-                    textLength = syncTarget.text.length,
-                )
-            }
-        }
-    }
-
-    val activeRangeStyle = remember(
-        activeChecklistItem,
-        activeChecklistSelection,
-        localSpans,
-        globalBodySelection,
-        bodyTextFieldValue.text.length,
-        typingStyle,
-    ) {
-        if (activeChecklistItem != null) {
-            if (!activeChecklistSelection.collapsed) {
-                RichTextSpanEngine.resolveStyleAt(
-                    spans = activeChecklistItem.spans,
-                    selectionStart = activeChecklistSelection.start,
-                    selectionEnd = activeChecklistSelection.end,
-                    textLength = activeChecklistItem.text.length,
-                )
-            } else {
-                typingStyle
-            }
-        } else if (!globalBodySelection.collapsed) {
-            RichTextSpanEngine.resolveStyleAt(
-                spans = localSpans,
-                selectionStart = globalBodySelection.start,
-                selectionEnd = globalBodySelection.end,
-                textLength = bodyTextFieldValue.text.length,
-            )
-        } else {
-            typingStyle
-        }
-    }
-    val activeListKind = remember(
-        bodyTextFieldValue.text,
-        globalBodySelection,
-        uiState.checklistItems.isEmpty(),
-        isBodyFocused,
-    ) {
-        if (uiState.checklistItems.isEmpty() || isBodyFocused) {
-            EditorListHelper.detectActiveListKind(bodyTextFieldValue.text, globalBodySelection.end)
-        } else {
-            ActiveListKind.NONE
-        }
-    }
-    val formatState = remember(activeRangeStyle, activeListKind, fontSizeSp, textAlign) {
-        EditorFormatState(
-            isBold = activeRangeStyle.bold,
-            isItalic = activeRangeStyle.italic,
-            isUnderline = activeRangeStyle.underline,
-            isBulletListActive = activeListKind == ActiveListKind.BULLET,
-            isNumberedListActive = activeListKind == ActiveListKind.NUMBERED,
-            fontSizeSp = activeRangeStyle.fontSizeSp ?: fontSizeSp,
-            textColor = activeRangeStyle.textColorArgb?.let { Color(it.toInt()) },
-            highlightColor = activeRangeStyle.highlightColorArgb?.let { Color(it.toInt()) },
-            textAlign = textAlign,
-        )
-    }
-
-    fun applyCharacterStyle(
-        selectionAction: (spans: List<RichTextSpan>, start: Int, end: Int, len: Int) -> List<RichTextSpan>,
-        collapsedTransform: (RichTextStyle) -> RichTextStyle,
-        selectionOverride: TextRange? = null,
-        checklistItemIdOverride: String? = null,
-    ) {
-        val targetChecklistId = checklistItemIdOverride ?: activeChecklistTargetId
-        val targetChecklist = targetChecklistId?.let { id ->
-            uiState.checklistItems.firstOrNull { it.id == id }
-        }
-        if (targetChecklist != null) {
-            val sel = selectionOverride ?: activeChecklistSelection
-            val textLen = targetChecklist.text.length
-            val start = minOf(sel.start, sel.end).coerceIn(0, textLen)
-            val end = maxOf(sel.start, sel.end).coerceIn(0, textLen)
-            if (start < end) {
-                val nextSpans = selectionAction(targetChecklist.spans, start, end, textLen)
-                onChecklistItemSpansChange(targetChecklist.id, nextSpans)
-                typingStyle = RichTextSpanEngine.resolveStyleAt(nextSpans, start, end, textLen)
-            } else {
-                typingStyle = collapsedTransform(typingStyle)
-            }
-            return
-        }
-
-        val sel = selectionOverride ?: globalBodySelection
-        val textLen = bodyTextFieldValue.text.length
-        val start = minOf(sel.start, sel.end).coerceIn(0, textLen)
-        val end = maxOf(sel.start, sel.end).coerceIn(0, textLen)
-        if (start < end) {
-            val nextSpans = selectionAction(localSpans, start, end, textLen)
-            localSpans = nextSpans
-            onSpansChange(nextSpans)
-            typingStyle = RichTextSpanEngine.resolveStyleAt(nextSpans, start, end, textLen)
-        } else {
-            typingStyle = collapsedTransform(typingStyle)
-        }
-    }
-
-    fun handleInlineSegmentEdit(
-        liveSegment: InlineTextSegment,
-        previousValue: TextFieldValue,
-        incomingValue: TextFieldValue,
-        isHorizontalPageEdit: Boolean = false,
-        horizontalPageIndex: Int? = null,
-    ): SegmentEditOutcome {
-        val nowMs = SystemClock.uptimeMillis()
-        val activeGuard = if (pendingBodyImeRewriteSegmentKey == liveSegment.stableKey) {
-            pendingBodyImeRewrite
-        } else {
-            null
-        }
-        val effectiveIncoming = when (
-            val reconciled = EditorListHelper.reconcileIncomingAfterRewrite(
-                guard = activeGuard,
-                incoming = incomingValue,
-                nowMs = nowMs,
-            )
-        ) {
-            ImeRewriteReconciliation.IgnoreStaleEcho -> {
-                bodyImeResyncNonce++
-                return SegmentEditOutcome(
-                    fieldValue = previousValue,
-                    rawStart = liveSegment.rawStart,
-                    rawEnd = liveSegment.rawEnd,
-                    fullText = bodyTextFieldValue.text,
-                    globalSelection = globalBodySelection,
-                    textChanged = false,
-                )
-            }
-            is ImeRewriteReconciliation.Rebased -> {
-                pendingBodyImeRewrite = reconciled.updatedGuard
-                pendingBodyImeRewriteSegmentKey = liveSegment.stableKey
-                bodyImeResyncNonce++
-                reconciled.value
-            }
-            ImeRewriteReconciliation.Synced -> {
-                if (pendingBodyImeRewriteSegmentKey == liveSegment.stableKey) {
-                    pendingBodyImeRewrite = null
-                    pendingBodyImeRewriteSegmentKey = null
-                }
-                incomingValue
-            }
-        }
-
-        val listContinuation = if (effectiveIncoming.text != previousValue.text) {
-            EditorListHelper.handleEnterContinuation(
-                oldText = previousValue.text,
-                oldSelection = previousValue.selection,
-                newText = effectiveIncoming.text,
-                newSelection = effectiveIncoming.selection,
-            )
-        } else {
-            null
-        }
-        val resolvedValue = if (listContinuation != null) {
-            TextFieldValue(listContinuation.text, listContinuation.selection)
-        } else {
-            effectiveIncoming
-        }
-
-        activeSegmentKey = liveSegment.stableKey
-        if (horizontalPageIndex != null) {
-            lastFocusedHorizontalPageIndex = horizontalPageIndex
-        }
-
-        if (resolvedValue.text != previousValue.text) {
-            if (listContinuation != null) {
-                pendingBodyImeRewrite = PendingImeRewrite(
-                    preRewriteText = effectiveIncoming.text,
-                    preRewriteCursor = effectiveIncoming.selection.end.coerceIn(0, effectiveIncoming.text.length),
-                    rewrittenText = resolvedValue.text,
-                    rewrittenSelection = resolvedValue.selection,
-                    insertedPrefix = listContinuation.insertedPrefix,
-                    createdAtMs = nowMs,
-                )
-                pendingBodyImeRewriteSegmentKey = liveSegment.stableKey
-                bodyImeResyncNonce++
-            }
-
-            val editResult = if (listContinuation != null) {
-                val midResult = InlineDocumentEngine.applySegmentTextEdit(
-                    fullContent = bodyTextFieldValue.text,
-                    fullSpans = localSpans,
-                    allAttachments = localAttachments,
-                    segment = liveSegment.copy(displayText = previousValue.text),
-                    newDisplayText = effectiveIncoming.text,
-                    oldLocalSelection = previousValue.selection,
-                    newLocalSelection = effectiveIncoming.selection,
-                    typingStyle = typingStyle,
-                    isHorizontalPageEdit = isHorizontalPageEdit,
-                )
-                val midSegment = liveSegment.copy(
-                    rawStart = midResult.rawStart,
-                    rawEnd = midResult.rawEnd,
-                    displayText = effectiveIncoming.text,
-                )
-                InlineDocumentEngine.applySegmentTextEdit(
-                    fullContent = midResult.content,
-                    fullSpans = midResult.spans,
-                    allAttachments = midResult.attachments,
-                    segment = midSegment,
-                    newDisplayText = resolvedValue.text,
-                    oldLocalSelection = effectiveIncoming.selection,
-                    newLocalSelection = resolvedValue.selection,
-                    typingStyle = typingStyle,
-                    rangeReplacements = listContinuation.rangeReplacements,
-                    isHorizontalPageEdit = isHorizontalPageEdit,
-                )
-            } else {
-                InlineDocumentEngine.applySegmentTextEdit(
-                    fullContent = bodyTextFieldValue.text,
-                    fullSpans = localSpans,
-                    allAttachments = localAttachments,
-                    segment = liveSegment.copy(displayText = previousValue.text),
-                    newDisplayText = resolvedValue.text,
-                    oldLocalSelection = previousValue.selection,
-                    newLocalSelection = resolvedValue.selection,
-                    typingStyle = typingStyle,
-                    isHorizontalPageEdit = isHorizontalPageEdit,
-                )
-            }
-
-            val previousTextLen = bodyTextFieldValue.text.length
-            bodyTextFieldValue = TextFieldValue(editResult.content, editResult.globalSelection)
-            localSpans = editResult.spans
-            localAttachments = editResult.attachments
-            globalBodySelection = editResult.globalSelection
-            if (isHorizontalPageEdit) {
-                horizontalEditStayOnPinnedPage = editResult.stayOnPinnedAttachmentPage
-                horizontalEditNonce++
-            }
-            onContentChange(editResult.content, editResult.spans, editResult.globalSelection, editResult.attachments)
-            if (editResult.content.length < previousTextLen) {
-                typingStyle = RichTextSpanEngine.resolveStyleAt(
-                    spans = editResult.spans,
-                    selectionStart = editResult.globalSelection.start,
-                    selectionEnd = editResult.globalSelection.end,
-                    textLength = editResult.content.length,
-                )
-            }
-            return SegmentEditOutcome(
-                fieldValue = resolvedValue.copy(selection = editResult.localSelection),
-                rawStart = editResult.rawStart,
-                rawEnd = editResult.rawEnd,
-                fullText = editResult.content,
-                globalSelection = editResult.globalSelection,
-                textChanged = true,
-            )
-        } else if (resolvedValue.selection != previousValue.selection) {
-            val currentFullText = bodyTextFieldValue.text
-            val safeStart = liveSegment.rawStart.coerceIn(0, currentFullText.length)
-            val nextGlobalStart = (safeStart + resolvedValue.selection.start).coerceIn(0, currentFullText.length)
-            val nextGlobalEnd = (safeStart + resolvedValue.selection.end).coerceIn(0, currentFullText.length)
-            val nextGlobalSel = TextRange(nextGlobalStart, nextGlobalEnd)
-            bodyTextFieldValue = bodyTextFieldValue.copy(selection = nextGlobalSel)
-            globalBodySelection = nextGlobalSel
-            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                spans = localSpans,
-                selectionStart = nextGlobalStart,
-                selectionEnd = nextGlobalEnd,
-                textLength = currentFullText.length,
-            )
-            return SegmentEditOutcome(
-                fieldValue = resolvedValue,
-                rawStart = liveSegment.rawStart,
-                rawEnd = liveSegment.rawEnd,
-                fullText = currentFullText,
-                globalSelection = nextGlobalSel,
-                textChanged = false,
-            )
-        }
-        return SegmentEditOutcome(
-            fieldValue = resolvedValue,
-            rawStart = liveSegment.rawStart,
-            rawEnd = liveSegment.rawEnd,
-            fullText = bodyTextFieldValue.text,
-            globalSelection = globalBodySelection,
-            textChanged = false,
-        )
-    }
-
-    fun handleHorizontalPageBackspaceAtStart(page: NotePage) {
-        val currentFullText = bodyTextFieldValue.text
-        // If this page starts with a blank line directly after a pinned previous-page attachment
-        // (created by pressing Enter from the empty line below that attachment), remove that blank
-        // line cleanly and pull focus back to the empty single line below the attachment.
-        val pinnedAttAtStart = if (
-            page.startIndex in currentFullText.indices &&
-            currentFullText[page.startIndex] == '\n'
-        ) {
-            InlineDocumentEngine.canonicalSortAttachments(localAttachments, currentFullText.length)
-                .lastOrNull {
-                    it.preferPreviousPage &&
-                        InlineDocumentEngine.resolvedAnchorOffset(it, currentFullText.length) == page.startIndex
-                }
-        } else {
-            null
-        }
-
-        val deleteIndex = if (pinnedAttAtStart != null) page.startIndex else page.startIndex - 1
-        if (deleteIndex < 0 || deleteIndex >= currentFullText.length) return
-        val updatedFull = currentFullText.removeRange(deleteIndex, deleteIndex + 1)
-        val nextSel = TextRange(deleteIndex.coerceIn(0, updatedFull.length))
-        val nextSpans = RichTextSpanEngine.applyTextEdit(
-            oldText = currentFullText,
-            newText = updatedFull,
-            oldSpans = localSpans,
-            oldSelectionStart = (deleteIndex + 1).coerceIn(0, currentFullText.length),
-            oldSelectionEnd = (deleteIndex + 1).coerceIn(0, currentFullText.length),
-            newSelectionStart = nextSel.start,
-            newSelectionEnd = nextSel.end,
-            typingStyle = typingStyle,
-        )
-        val nextAttachments = localAttachments.map { att ->
-            val resolved = InlineDocumentEngine.resolvedAnchorOffset(att, currentFullText.length)
-            val shifted = if (resolved > deleteIndex) resolved - 1 else resolved
-            att.copy(anchorOffset = shifted.coerceIn(0, updatedFull.length))
-        }
-        bodyTextFieldValue = TextFieldValue(updatedFull, nextSel)
-        localSpans = nextSpans
-        localAttachments = nextAttachments
-        globalBodySelection = nextSel
-        if (pinnedAttAtStart != null) {
-            activeSegmentKey = InlineDocumentEngine.segmentKeyAfter(pinnedAttAtStart.id)
-            horizontalEditStayOnPinnedPage = true
-        } else {
-            horizontalEditStayOnPinnedPage = false
-        }
-        horizontalEditNonce++
-        onContentChange(updatedFull, nextSpans, nextSel, nextAttachments)
-        typingStyle = RichTextSpanEngine.resolveStyleAt(
-            spans = nextSpans,
-            selectionStart = nextSel.start,
-            selectionEnd = nextSel.end,
-            textLength = updatedFull.length,
-        )
-    }
-
-    fun captureAttachmentInsertTarget(): PendingAttachmentInsertTarget {
-        val fullText = bodyTextFieldValue.text
-        val currentAttachments = localAttachments
-        if (pageViewMode == EditorPageViewMode.HORIZONTAL && currentHorizontalPages.isNotEmpty()) {
-            val pageIdx = currentHorizontalPageIndex.coerceIn(0, currentHorizontalPages.lastIndex)
-            val page = currentHorizontalPages[pageIdx]
-            val buckets = InlineDocumentEngine.partitionAttachmentsByPage(
-                pages = currentHorizontalPages,
-                attachments = currentAttachments,
-                fullContentLength = fullText.length,
-            )
-            val pageAttachments = buckets.getOrElse(pageIdx) { emptyList() }
-            val precedingAttId = buckets.take(pageIdx).flatten().lastOrNull()?.id
-            val pageBlocks = InlineDocumentEngine.buildBlocks(
-                content = fullText,
-                attachments = pageAttachments,
-                rangeStart = page.startIndex,
-                rangeEnd = page.endIndex,
-                precedingAttachmentId = precedingAttId,
-            )
-            val pageSegments = pageBlocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
-            val matchedOnVisiblePage = if (lastFocusedHorizontalPageIndex == pageIdx) {
-                pageSegments.firstOrNull { seg ->
-                    seg.stableKey == activeSegmentKey
-                } ?: pageSegments.firstOrNull { seg ->
-                    val endEditable = seg.rawStart + seg.displayText.length
-                    globalBodySelection.end in seg.rawStart..endEditable ||
-                        globalBodySelection.end in seg.rawStart..seg.rawEnd
-                }
-            } else {
-                null
-            }
-            val targetSeg = matchedOnVisiblePage ?: pageSegments.last()
-            val localCursor = if (matchedOnVisiblePage != null) {
-                (globalBodySelection.end - targetSeg.rawStart).coerceIn(0, targetSeg.displayText.length)
-            } else {
-                targetSeg.displayText.length
-            }
-            val isPageFull = pageIdx < currentHorizontalPages.lastIndex || currentHorizontalPageAtCapacity
-            val atPageEnd = targetSeg.stableKey == pageSegments.last().stableKey &&
-                localCursor == targetSeg.displayText.length
-            val isAfterFilledOverflowLine =
-                page.trailingAttachmentOverflowLineStart != null &&
-                    targetSeg.rawStart == page.trailingAttachmentOverflowLineStart &&
-                    localCursor > 0
-            return PendingAttachmentInsertTarget(
-                segmentKey = targetSeg.stableKey,
-                localCursorOffset = localCursor,
-                horizontalPageIndex = pageIdx,
-                preferPreviousPage = isPageFull && atPageEnd && !isAfterFilledOverflowLine,
-            )
-        }
-
-        val blocks = InlineDocumentEngine.buildBlocks(fullText, currentAttachments)
-        val targetSeg = InlineDocumentEngine.resolveSegmentForOffset(
-            blocks = blocks,
-            globalOffset = globalBodySelection.end,
-            preferredSegmentKey = activeSegmentKey,
-        )
-        val localCursor = (globalBodySelection.end - targetSeg.rawStart)
-            .coerceIn(0, targetSeg.displayText.length)
-        return PendingAttachmentInsertTarget(
-            segmentKey = targetSeg.stableKey,
-            localCursorOffset = localCursor,
-            horizontalPageIndex = null,
-            preferPreviousPage = false,
-        )
-    }
-
-    fun handleInsertInlineAttachment(attachment: NoteAttachment) {
-        val captured = pendingAttachmentInsertTarget ?: captureAttachmentInsertTarget()
-        pendingAttachmentInsertTarget = null
-
-        val fullText = bodyTextFieldValue.text
-        // Pure checklist note with no body text: attach cleanly below the checklist
-        if (uiState.checklistItems.isNotEmpty() && fullText.isEmpty()) {
-            val anchored = attachment.copy(
-                anchorOffset = 0,
-                anchorOrder = localAttachments.size,
-                preferPreviousPage = false,
-            )
-            val nextAtts = localAttachments + anchored
-            localAttachments = nextAtts
-            onAddAttachment(anchored)
-            return
-        }
-
-        val targetSegment = if (
-            pageViewMode == EditorPageViewMode.HORIZONTAL &&
-            captured.horizontalPageIndex != null &&
-            currentHorizontalPages.isNotEmpty()
-        ) {
-            val pageIdx = captured.horizontalPageIndex.coerceIn(0, currentHorizontalPages.lastIndex)
-            val page = currentHorizontalPages[pageIdx]
-            val buckets = InlineDocumentEngine.partitionAttachmentsByPage(
-                pages = currentHorizontalPages,
-                attachments = localAttachments,
-                fullContentLength = fullText.length,
-            )
-            val pageAttachments = buckets.getOrElse(pageIdx) { emptyList() }
-            val precedingAttId = buckets.take(pageIdx).flatten().lastOrNull()?.id
-            val pageBlocks = InlineDocumentEngine.buildBlocks(
-                content = fullText,
-                attachments = pageAttachments,
-                rangeStart = page.startIndex,
-                rangeEnd = page.endIndex,
-                precedingAttachmentId = precedingAttId,
-            )
-            val pageSegments = pageBlocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
-            pageSegments.firstOrNull { it.stableKey == captured.segmentKey } ?: pageSegments.last()
-        } else {
-            val blocks = InlineDocumentEngine.buildBlocks(fullText, localAttachments)
-            val segments = blocks.mapNotNull { (it as? InlineDocumentBlock.TextBlock)?.segment }
-            segments.firstOrNull { it.stableKey == captured.segmentKey }
-                ?: InlineDocumentEngine.resolveSegmentForOffset(blocks, globalBodySelection.end, activeSegmentKey)
-        }
-
-        val result = InlineDocumentEngine.insertAttachment(
-            fullContent = fullText,
-            fullSpans = localSpans,
-            allAttachments = localAttachments,
-            newAttachment = attachment,
-            targetSegment = targetSegment,
-            cursorOffsetInSegment = captured.localCursorOffset,
-            preferPreviousPage = captured.preferPreviousPage,
-        )
-
-        bodyTextFieldValue = TextFieldValue(result.content, result.globalSelection)
-        localSpans = result.spans
-        localAttachments = result.attachments
-        globalBodySelection = result.globalSelection
-        activeSegmentKey = result.focusSegmentKey
-        if (captured.horizontalPageIndex != null) {
-            lastFocusedHorizontalPageIndex = captured.horizontalPageIndex
-        }
-        pendingSegmentSelectionOverride = result.focusSegmentKey to result.localSelection
-        segmentSelectionSyncNonce++
-        pendingScrollToSegmentKey = result.focusSegmentKey
-        pendingScrollToSegmentNonce++
-        pendingBodyImeRewrite = null
-        pendingBodyImeRewriteSegmentKey = null
-
-        onApplyInlineAttachmentChange(
-            result.content,
-            result.spans,
-            result.attachments,
-            result.globalSelection,
-            result.focusSegmentKey,
-        )
-    }
-
-    // Find in note state
-    var isFindBarOpen by remember { mutableStateOf(false) }
-    var findQuery by remember { mutableStateOf("") }
-    var activeMatchIndex by remember { mutableIntStateOf(0) }
-
-    // Route all editor toasts through the single unified top-level ZenoToastHost
-    fun showEditorToast(message: String) {
-        onShowToast(message)
-    }
-
-    // Reset transient overlays whenever a different note is opened
-    LaunchedEffect(uiState.noteId) {
-        showOverflowMenu = false
-        showInsertMenu = false
-        showFontSizeMenu = false
-        showAlignmentMenu = false
-        showSketchPad = false
-        activeToolbarColorPicker = null
-        customColorModalTarget = null
-        isFindBarOpen = false
-        findQuery = ""
-        activeMatchIndex = 0
-    }
-
     // Load custom background image & softly blurred ambient bitmap asynchronously
     val cardBackgroundBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uiState.backgroundUri) {
         value = NoteBackgroundManager.loadCardBitmap(context, uiState.backgroundUri, thumbnail = false)
@@ -1360,16 +542,10 @@ fun NoteEditorScreen(
     val ambientBlurredBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uiState.backgroundUri) {
         value = NoteBackgroundManager.loadAmbientBlurredBitmap(context, uiState.backgroundUri)
     }
-
-    // Keep last loaded bitmap briefly while fading out on background removal
     var displayedCardBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var displayedAmbientBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    if (cardBackgroundBitmap != null) {
-        displayedCardBitmap = cardBackgroundBitmap
-    }
-    if (ambientBlurredBitmap != null) {
-        displayedAmbientBitmap = ambientBlurredBitmap
-    }
+    if (cardBackgroundBitmap != null) displayedCardBitmap = cardBackgroundBitmap
+    if (ambientBlurredBitmap != null) displayedAmbientBitmap = ambientBlurredBitmap
     val hasActiveBackground = !uiState.backgroundUri.isNullOrBlank() && cardBackgroundBitmap != null
     val backgroundImageAlpha by animateFloatAsState(
         targetValue = if (hasActiveBackground) 1f else 0f,
@@ -1377,705 +553,32 @@ fun NoteEditorScreen(
         label = "noteBackgroundAlpha",
     )
 
-    // Device image picker for "Change background"
-    val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val previousPath = uiState.backgroundUri
-        scope.launch {
-            val saved = NoteBackgroundManager.savePickedBackground(
-                context = context,
-                noteId = uiState.noteId.ifBlank { "draft" },
-                sourceUri = uri,
-            )
-            saved.onSuccess { newPath ->
-                onBackgroundChange(newPath)
-                if (!previousPath.isNullOrBlank() && previousPath != newPath) {
-                    NoteBackgroundManager.deleteBackgroundFileIfUnused(context, previousPath)
-                }
-            }.onFailure {
-                showEditorToast("Could not load image")
-            }
-        }
-    }
-
-    // Android Photo Picker for inline "Add image"
-    val inlineImagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val saved = NoteAttachmentManager.savePickedImage(
-                context = context,
-                noteId = uiState.noteId.ifBlank { "draft" },
-                sourceUri = uri,
-            )
-            saved.onSuccess { attachment ->
-                handleInsertInlineAttachment(attachment)
-                showEditorToast("Image added")
-            }.onFailure {
-                pendingAttachmentInsertTarget = null
-                showEditorToast("Could not add image")
-            }
-        }
-    }
-
-    // Native Camera capture for inline "Camera"
-    val cameraCaptureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture(),
-    ) { captured ->
-        val file = pendingCameraFile
-        pendingCameraFile = null
-        if (!captured || file == null) {
-            if (file != null) runCatching { file.delete() }
-            return@rememberLauncherForActivityResult
-        }
-        scope.launch {
-            val saved = NoteAttachmentManager.finalizeCameraCapture(
-                context = context,
-                noteId = uiState.noteId.ifBlank { "draft" },
-                tempFile = file,
-            )
-            saved.onSuccess { attachment ->
-                handleInsertInlineAttachment(attachment)
-                showEditorToast("Image added")
-            }.onFailure {
-                pendingAttachmentInsertTarget = null
-                showEditorToast("Could not save camera photo")
-            }
-        }
-    }
-
-    // Native Document Picker for inline "Audio file"
-    val audioPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val saved = NoteAttachmentManager.savePickedAudio(
-                context = context,
-                noteId = uiState.noteId.ifBlank { "draft" },
-                sourceUri = uri,
-            )
-            saved.onSuccess { attachment ->
-                handleInsertInlineAttachment(attachment)
-                showEditorToast("Audio added")
-            }.onFailure {
-                pendingAttachmentInsertTarget = null
-                showEditorToast("Could not add audio file")
-            }
-        }
-    }
-
-    fun launchCameraCapture() {
-        runCatching {
-            val (file, uri) = NoteAttachmentManager.createCameraCaptureTarget(
-                context = context,
-                noteId = uiState.noteId.ifBlank { "draft" },
-            )
-            pendingCameraFile = file
-            cameraCaptureLauncher.launch(uri)
-        }.onFailure {
-            pendingCameraFile = null
-            showEditorToast("Camera unavailable")
-        }
-    }
-
-    fun requiredAudioPermission(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            launchCameraCapture()
-        } else {
-            showEditorToast("Camera permission is required")
-        }
-    }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            audioPickerLauncher.launch(arrayOf("audio/*"))
-        } else {
-            showEditorToast("Audio permission is required")
-        }
-    }
-
-    fun launchBackgroundPhotoPicker() {
-        imagePickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-        )
-    }
-
-    fun launchInlinePhotoPicker() {
-        inlineImagePickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-        )
-    }
-
-    fun requestCameraAction() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            launchCameraCapture()
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
-    fun requestAudioAction() {
-        val perm = requiredAudioPermission()
-        if (ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) {
-            audioPickerLauncher.launch(arrayOf("audio/*"))
-        } else {
-            audioPermissionLauncher.launch(perm)
-        }
-    }
-
-    fun handleRemoveAttachment(attachment: NoteAttachment) {
-        val result = InlineDocumentEngine.removeAttachment(
-            fullContent = bodyTextFieldValue.text,
-            fullSpans = localSpans,
-            allAttachments = localAttachments,
-            attachmentId = attachment.id,
-        )
-        val remainingBlocks = InlineDocumentEngine.buildBlocks(result.content, result.attachments)
-        val nextSeg = InlineDocumentEngine.resolveSegmentForOffset(
-            blocks = remainingBlocks,
-            globalOffset = result.globalSelection.end,
-            preferredSegmentKey = if (activeSegmentKey == InlineDocumentEngine.segmentKeyAfter(attachment.id)) {
-                null
-            } else {
-                activeSegmentKey
-            },
-        )
-        bodyTextFieldValue = TextFieldValue(result.content, result.globalSelection)
-        localSpans = result.spans
-        localAttachments = result.attachments
-        globalBodySelection = result.globalSelection
-        activeSegmentKey = nextSeg.stableKey
-        onApplyInlineAttachmentChange(
-            result.content,
-            result.spans,
-            result.attachments,
-            result.globalSelection,
-            nextSeg.stableKey,
-        )
-        if (!isAttachmentReferencedInHistory(attachment.filePath)) {
-            scope.launch {
-                NoteAttachmentManager.deleteAttachmentFile(context, attachment.filePath)
-            }
-        }
-    }
-
-    val titleFocusRequester = remember { FocusRequester() }
-    val bodyFocusRequester = remember { FocusRequester() }
-    val findFocusRequester = remember { FocusRequester() }
-
-    fun handleOverflowIntoBody(overflow: String) {
-        val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
-        val firstSegment = blocks.firstNotNullOf { it as? InlineDocumentBlock.TextBlock }.segment
-        val nextDisplay = if (firstSegment.displayText.isEmpty()) {
-            overflow
-        } else {
-            "$overflow\n${firstSegment.displayText}"
-        }
-        val editRes = InlineDocumentEngine.applySegmentTextEdit(
-            fullContent = bodyTextFieldValue.text,
-            fullSpans = localSpans,
-            allAttachments = localAttachments,
-            segment = firstSegment,
-            newDisplayText = nextDisplay,
-            oldLocalSelection = TextRange(0),
-            newLocalSelection = TextRange(overflow.length),
-            typingStyle = RichTextStyle(),
-        )
-        bodyTextFieldValue = TextFieldValue(editRes.content, editRes.globalSelection)
-        localSpans = editRes.spans
-        localAttachments = editRes.attachments
-        globalBodySelection = editRes.globalSelection
-        activeSegmentKey = firstSegment.stableKey
-        pendingSegmentSelectionOverride = firstSegment.stableKey to editRes.localSelection
-        segmentSelectionSyncNonce++
-        onContentChange(editRes.content, editRes.spans, editRes.globalSelection, editRes.attachments)
-        requestBodyFocus(segmentKey = firstSegment.stableKey, selectionOverride = editRes.localSelection)
-    }
-
-    fun ensureNormalBodyForListAction() {
-        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) {
-            val (_, convertedSpans) = ChecklistOperations.toPlainBodyWithSpans(uiState.checklistItems)
-            val prevBody = bodyTextFieldValue.text
-            val prevBodySpans = if (prevBody.isBlank()) emptyList() else localSpans
-            val convertedBody = onDisableChecklistToBody()
-            val offset = when {
-                prevBody.isBlank() -> 0
-                prevBody.endsWith("\n") -> prevBody.length
-                else -> prevBody.length + 1
-            }
-            val mergedSpans = RichTextSpanEngine.normalize(
-                prevBodySpans + convertedSpans.map { it.copy(start = it.start + offset, end = it.end + offset) },
-                convertedBody.length,
-            )
-            val endSel = TextRange(convertedBody.length)
-            bodyTextFieldValue = TextFieldValue(convertedBody, endSel)
-            localSpans = mergedSpans
-            globalBodySelection = endSel
-            focusedChecklistItemId = null
-            lastFormattedChecklistItemId = null
-        }
-    }
-
-    fun applyProgrammaticListEditOnActiveSegment(
-        transform: (segmentText: String, localSelection: TextRange) -> ListEditResult?,
-        focusAfter: Boolean,
-    ) {
-        val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
-        val seg = InlineDocumentEngine.resolveSegmentForOffset(
-            blocks = blocks,
-            globalOffset = globalBodySelection.end,
-            preferredSegmentKey = activeSegmentKey,
-        )
-        val localSel = mapGlobalSelectionToSegment(globalBodySelection, seg)
-        val listResult = transform(seg.displayText, localSel) ?: return
-        val editRes = InlineDocumentEngine.applySegmentTextEdit(
-            fullContent = bodyTextFieldValue.text,
-            fullSpans = localSpans,
-            allAttachments = localAttachments,
-            segment = seg,
-            newDisplayText = listResult.text,
-            oldLocalSelection = localSel,
-            newLocalSelection = listResult.selection,
-            typingStyle = RichTextStyle(),
-            rangeReplacements = listResult.rangeReplacements.takeIf { it.isNotEmpty() },
-        )
-        if (listResult.text != seg.displayText) {
-            pendingBodyImeRewrite = PendingImeRewrite(
-                preRewriteText = seg.displayText,
-                preRewriteCursor = localSel.end.coerceIn(0, seg.displayText.length),
-                rewrittenText = listResult.text,
-                rewrittenSelection = editRes.localSelection,
-                insertedPrefix = listResult.insertedPrefix,
-                createdAtMs = SystemClock.uptimeMillis(),
-            )
-            pendingBodyImeRewriteSegmentKey = seg.stableKey
-            bodyImeResyncNonce++
-        }
-        bodyTextFieldValue = TextFieldValue(editRes.content, editRes.globalSelection)
-        localSpans = editRes.spans
-        localAttachments = editRes.attachments
-        globalBodySelection = editRes.globalSelection
-        activeSegmentKey = seg.stableKey
-        pendingSegmentSelectionOverride = seg.stableKey to editRes.localSelection
-        segmentSelectionSyncNonce++
-        onContentChange(editRes.content, editRes.spans, editRes.globalSelection, editRes.attachments)
-        if (focusAfter) {
-            requestBodyFocus(segmentKey = seg.stableKey, selectionOverride = editRes.localSelection)
-        }
-    }
-
-    fun handleBulletListToolbarTap() {
-        ensureNormalBodyForListAction()
-        applyProgrammaticListEditOnActiveSegment(
-            transform = { segText, localSel -> EditorListHelper.toggleBulletList(segText, localSel) },
-            focusAfter = true,
-        )
-    }
-
-    fun handleNumberedListToolbarTap() {
-        ensureNormalBodyForListAction()
-        applyProgrammaticListEditOnActiveSegment(
-            transform = { segText, localSel -> EditorListHelper.toggleNumberedList(segText, localSel) },
-            focusAfter = true,
-        )
-    }
-
-    fun handleIndentToolbarTap() {
-        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
-        applyProgrammaticListEditOnActiveSegment(
-            transform = { segText, localSel -> EditorListHelper.indentLines(segText, localSel) },
-            focusAfter = false,
-        )
-    }
-
-    fun handleOutdentToolbarTap() {
-        if (uiState.checklistItems.isNotEmpty() && !isBodyFocused) return
-        applyProgrammaticListEditOnActiveSegment(
-            transform = { segText, localSel -> EditorListHelper.outdentLines(segText, localSel) },
-            focusAfter = false,
-        )
-    }
-
-    // Compute live Find-in-Note matches
-    val findMatches = remember(uiState.title, uiState.content, findQuery, isFindBarOpen) {
-        if (isFindBarOpen && findQuery.isNotEmpty()) {
-            NoteFindHelper.findMatches(uiState.title, uiState.content, findQuery)
+    val findMatches = remember(uiState.title, uiState.content, overlay.findQuery, overlay.isFindBarOpen) {
+        if (overlay.isFindBarOpen && overlay.findQuery.isNotEmpty()) {
+            NoteFindHelper.findMatches(uiState.title, uiState.content, overlay.findQuery)
         } else {
             emptyList()
         }
     }
-    LaunchedEffect(findMatches.size, findQuery) {
-        activeMatchIndex = if (findMatches.isEmpty()) 0 else activeMatchIndex.coerceIn(0, findMatches.lastIndex)
+    LaunchedEffect(findMatches.size, overlay.findQuery) {
+        overlay.activeMatchIndex = if (findMatches.isEmpty()) 0 else overlay.activeMatchIndex.coerceIn(0, findMatches.lastIndex)
     }
     val activeMatch: FindMatch? = if (findMatches.isNotEmpty()) {
-        findMatches[activeMatchIndex.coerceIn(0, findMatches.lastIndex)]
+        findMatches[overlay.activeMatchIndex.coerceIn(0, findMatches.lastIndex)]
     } else {
         null
     }
 
-    // Auto-save whenever the app pauses/backgrounds
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
-                onSaveImmediately()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // Immediately focus title on a brand-new empty note so the keyboard rises in parallel
-    // with the editor enter animation (instead of waiting until after the note finishes opening).
-    LaunchedEffect(uiState.isLoaded, uiState.noteId, isEditorVisible) {
-        if (
-            isEditorVisible &&
-            !latestIsExitingEditor &&
-            uiState.isLoaded &&
-            uiState.isNewNote &&
-            uiState.isBlankNote &&
-            uiState.checklistItems.isEmpty() &&
-            bodyTextFieldValue.text.isEmpty() &&
-            !isBodyFocused &&
-            focusedChecklistItemId == null &&
-            pendingChecklistFocusId == null
-        ) {
-            val focusedNow = runCatching { titleFocusRequester.requestFocus() }.isSuccess
-            if (!focusedNow) {
-                withFrameNanos { }
-                if (
-                    latestIsEditorVisible &&
-                    !latestIsExitingEditor &&
-                    uiState.checklistItems.isEmpty() &&
-                    bodyTextFieldValue.text.isEmpty() &&
-                    !isBodyFocused &&
-                    focusedChecklistItemId == null &&
-                    pendingChecklistFocusId == null
-                ) {
-                    runCatching { titleFocusRequester.requestFocus() }
-                }
-            }
-            if (latestIsEditorVisible && !latestIsExitingEditor) {
-                keyboardController?.show()
-            }
-        }
-    }
-
-    // Focus Find bar input immediately when opened (single-frame fallback if not yet attached)
-    LaunchedEffect(isFindBarOpen) {
-        if (isFindBarOpen && latestIsEditorVisible && !latestIsExitingEditor) {
-            val focusedNow = runCatching { findFocusRequester.requestFocus() }.isSuccess
-            if (!focusedNow) {
-                withFrameNanos { }
-                if (latestIsEditorVisible && !latestIsExitingEditor) {
-                    runCatching { findFocusRequester.requestFocus() }
-                }
-            }
-            if (latestIsEditorVisible && !latestIsExitingEditor) {
-                keyboardController?.show()
-            }
-        }
-    }
-
-    fun handleExitNote() {
-        isExitingEditor = true
-        isChecklistReorderMode = false
-        isChecklistDragActive = false
-        closeAllToolbarPopovers()
-        dismissKeyboardNow(clearFocusOnlyWhileExiting = true)
-        onBack()
-    }
-
-    fun handleToggleChecklistReorderMode() {
-        if (!hasChecklistItems) {
-            isChecklistReorderMode = false
-            isChecklistDragActive = false
-            return
-        }
-        val nextMode = !isChecklistReorderMode
-        isChecklistReorderMode = nextMode
-        if (nextMode) {
-            closeAllToolbarPopovers()
-            focusedChecklistItemId = null
-            pendingChecklistFocusId = null
-            dismissKeyboardNow()
-        } else {
-            isChecklistDragActive = false
-        }
-    }
-
-    // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> reorder mode -> exit
-    BackHandler(enabled = isEditorVisible) {
-        when {
-            showSketchPad -> showSketchPad = false
-            customColorModalTarget != null -> closeCustomColorModal()
-            showInsertMenu -> showInsertMenu = false
-            showFontSizeMenu -> showFontSizeMenu = false
-            showAlignmentMenu -> showAlignmentMenu = false
-            activeToolbarColorPicker != null -> activeToolbarColorPicker = null
-            showOverflowMenu -> showOverflowMenu = false
-            isFindBarOpen -> {
-                isFindBarOpen = false
-                findQuery = ""
-                focusManager.clearFocus()
-            }
-            effectiveChecklistReorderMode -> {
-                isChecklistReorderMode = false
-                isChecklistDragActive = false
-            }
-            else -> handleExitNote()
-        }
-    }
-
-    fun handleChecklistToolbarTap() {
-        if (uiState.checklistItems.isNotEmpty()) {
-            // True toggle OFF: remove checkboxes, hide + List item & Checked section,
-            // convert non-empty items (with their rich-text spans) back into normal body text lines.
-            isChecklistReorderMode = false
-            isChecklistDragActive = false
-            focusedChecklistItemId = null
-            lastFormattedChecklistItemId = null
-            pendingChecklistFocusId = null
-            val (_, convertedSpans) = ChecklistOperations.toPlainBodyWithSpans(uiState.checklistItems)
-            val prevBody = bodyTextFieldValue.text
-            val prevBodySpans = if (prevBody.isBlank()) emptyList() else localSpans
-            val restoredBody = onDisableChecklistToBody()
-            val offset = when {
-                prevBody.isBlank() -> 0
-                prevBody.endsWith("\n") -> prevBody.length
-                else -> prevBody.length + 1
-            }
-            val mergedSpans = RichTextSpanEngine.normalize(
-                prevBodySpans + convertedSpans.map { it.copy(start = it.start + offset, end = it.end + offset) },
-                restoredBody.length,
-            )
-            val endSel = TextRange(restoredBody.length)
-            bodyTextFieldValue = TextFieldValue(restoredBody, endSel)
-            localSpans = mergedSpans
-            globalBodySelection = endSel
-            requestBodyFocus()
-        } else {
-            // True toggle ON: convert current body lines + spans (or start an empty row if blank) and focus it.
-            val focusItemId = onEnableChecklistFromBody()
-            bodyTextFieldValue = TextFieldValue("", TextRange(0))
-            localSpans = emptyList()
-            globalBodySelection = TextRange(0)
-            isBodyFocused = false
-            lastFormattedChecklistItemId = focusItemId
-            requestChecklistFocus(focusItemId)
-        }
-    }
-
-    fun handleAddChecklistItemAfter(
-        afterItemId: String?,
-        initialText: String,
-        initialSpans: List<RichTextSpan>,
-    ) {
-        val newId = onAddChecklistItem(initialText, afterItemId, initialSpans)
-        checklistSelections = checklistSelections + (newId to TextRange(initialText.length))
-        lastFormattedChecklistItemId = newId
-        requestChecklistFocus(newId)
-    }
-
-    fun handleSplitChecklistItem(
-        itemId: String,
-        beforeText: String,
-        beforeSpans: List<RichTextSpan>,
-        afterText: String,
-        afterSpans: List<RichTextSpan>,
-        insertAfterItemId: String?,
-    ) {
-        val newId = onSplitChecklistItem(
-            itemId,
-            beforeText,
-            beforeSpans,
-            afterText,
-            afterSpans,
-            insertAfterItemId,
-        )
-        checklistSelections = checklistSelections + (itemId to TextRange(beforeText.length)) + (newId to TextRange(0))
-        lastFormattedChecklistItemId = newId
-        requestChecklistFocus(newId, selectionOverride = TextRange(0))
-    }
-
-    fun handleChecklistItemContentChange(
-        itemId: String,
-        newText: String,
-        newSpans: List<RichTextSpan>,
-        newSelection: TextRange,
-    ) {
-        val oldLen = uiState.checklistItems.firstOrNull { it.id == itemId }?.text?.length ?: 0
-        checklistSelections = checklistSelections + (itemId to newSelection)
-        onChecklistItemContentChange(itemId, newText, newSpans, newSelection)
-        if (newText.length < oldLen) {
-            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                spans = newSpans,
-                selectionStart = newSelection.start,
-                selectionEnd = newSelection.end,
-                textLength = newText.length,
-            )
-        }
-    }
-
-    fun handleChecklistSelectionChange(itemId: String, selection: TextRange) {
-        checklistSelections = checklistSelections + (itemId to selection)
-        val item = uiState.checklistItems.firstOrNull { it.id == itemId } ?: return
-        typingStyle = RichTextSpanEngine.resolveStyleAt(
-            spans = item.spans,
-            selectionStart = selection.start,
-            selectionEnd = selection.end,
-            textLength = item.text.length,
-        )
-    }
-
-    fun handleChecklistRowFocused(itemId: String, selection: TextRange) {
-        focusedChecklistItemId = itemId
-        lastFormattedChecklistItemId = itemId
-        isBodyFocused = false
-        checklistSelections = checklistSelections + (itemId to selection)
-        val item = uiState.checklistItems.firstOrNull { it.id == itemId }
-        if (item != null) {
-            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                spans = item.spans,
-                selectionStart = selection.start,
-                selectionEnd = selection.end,
-                textLength = item.text.length,
-            )
-        }
-    }
-
-    fun removeChecklistItemAndMoveFocus(itemId: String) {
-        val remainingCount = uiState.checklistItems.count { it.id != itemId }
-        val nextChecklistFocusId = if (remainingCount > 0) {
-            ChecklistOperations.adjacentVisualItemIdAfterRemoval(
-                items = uiState.checklistItems,
-                itemId = itemId,
-                includeCompletedFallback = isCompletedExpanded,
-            ) ?: run {
-                val fallback = ChecklistOperations.completedItems(uiState.checklistItems)
-                    .firstOrNull { it.id != itemId }?.id
-                if (fallback != null) isCompletedExpanded = true
-                fallback
-            }
-        } else {
-            null
-        }
-        if (focusedChecklistItemId == itemId) {
-            focusedChecklistItemId = null
-        }
-        if (lastFormattedChecklistItemId == itemId) {
-            lastFormattedChecklistItemId = nextChecklistFocusId
-        }
-        if (remainingCount == 0) {
-            isChecklistReorderMode = false
-            isChecklistDragActive = false
-        }
-        checklistSelections = checklistSelections - itemId
-        onRemoveChecklistItem(itemId)
-        if (nextChecklistFocusId != null) {
-            requestChecklistFocus(nextChecklistFocusId)
-        } else {
-            requestBodyFocus()
-        }
-    }
-
-    fun handleBackspaceEmptyChecklistItem(itemId: String) {
-        removeChecklistItemAndMoveFocus(itemId)
-    }
-
-    fun handleBackspaceAtStartNonEmptyChecklistItem(itemId: String) {
-        val merged = onMergeChecklistItemWithPrevious(itemId) ?: return
-        val (targetId, cursorOffset) = merged
-        if (focusedChecklistItemId == itemId) focusedChecklistItemId = null
-        checklistSelections = (checklistSelections - itemId) + (targetId to TextRange(cursorOffset))
-        lastFormattedChecklistItemId = targetId
-        requestChecklistFocus(targetId, selectionOverride = TextRange(cursorOffset))
-    }
-
-    fun handleRemoveChecklistItem(itemId: String) {
-        removeChecklistItemAndMoveFocus(itemId)
-    }
-
-    fun handleEmptyCanvasTap() {
-        closeAllToolbarPopovers()
-        if (uiState.checklistItems.isEmpty()) {
-            val blocks = InlineDocumentEngine.buildBlocks(bodyTextFieldValue.text, localAttachments)
-            val finalSegment = blocks.mapNotNull { it as? InlineDocumentBlock.TextBlock }.last().segment
-            val endLocal = TextRange(finalSegment.displayText.length)
-            val endGlobal = TextRange((finalSegment.rawStart + finalSegment.displayText.length).coerceIn(0, bodyTextFieldValue.text.length))
-            bodyTextFieldValue = bodyTextFieldValue.copy(selection = endGlobal)
-            globalBodySelection = endGlobal
-            requestBodyFocus(segmentKey = finalSegment.stableKey, selectionOverride = endLocal)
-        } else {
-            val active = ChecklistOperations.activeItems(uiState.checklistItems)
-            val lastEmptyActive = active.lastOrNull { it.text.isEmpty() }
-            if (lastEmptyActive != null) {
-                requestChecklistFocus(lastEmptyActive.id)
-            } else {
-                val newId = onAddChecklistItem("", active.lastOrNull()?.id, emptyList())
-                lastFormattedChecklistItemId = newId
-                requestChecklistFocus(newId)
-            }
-        }
-    }
-
-    fun handleTitleNext() {
-        if (uiState.checklistItems.isEmpty() || bodyTextFieldValue.text.isNotEmpty()) {
-            requestBodyFocus(segmentKey = InlineDocumentEngine.START_SEGMENT_KEY)
-        } else {
-            val active = ChecklistOperations.activeItems(uiState.checklistItems)
-            val firstActive = active.firstOrNull()
-            if (firstActive != null) {
-                requestChecklistFocus(firstActive.id)
-            } else {
-                val newId = onAddChecklistItem("", null, emptyList())
-                lastFormattedChecklistItemId = newId
-                requestChecklistFocus(newId)
-            }
-        }
-    }
-
-    fun handleToggleChecklistItem(itemId: String) {
-        val target = uiState.checklistItems.firstOrNull { it.id == itemId }
-        if (target != null && focusedChecklistItemId == itemId) {
-            focusedChecklistItemId = null
-        }
-        onToggleChecklistItem(itemId)
-    }
-
     val editedLabel = NoteFormatters.formatRelativeTime(uiState.updatedAt)
-
-    val cardCornerRadius = EDITOR_CARD_CORNER_RADIUS_DP.dp
-    val cardShape = RoundedCornerShape(cardCornerRadius)
-    val cardShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
-    val cardElevation = if (isDark) 18.dp else 12.dp
-    val cardBorderWidth = 0.75.dp
-    val cardBorderColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
-
-    // Highlight palette calibrated for crisp legibility in both light and dark modes
-    val matchHighlightBg = if (isDark) Color(0x66D4A04A) else Color(0x59CFA04E)
-    val activeMatchBg = if (isDark) Color(0xFFE0A442) else Color(0xFFB57C2B)
-    val activeMatchText = if (isDark) Color(0xFF1A140D) else Color(0xFFFAF9F4)
+    val navBarInsets = WindowInsets.navigationBars
+    val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
+    val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface)
-            .onGloballyPositioned { rootLeftPx = it.positionInRoot().x },
+            .onGloballyPositioned { overlay.rootLeftPx = it.positionInRoot().x },
     ) {
         // Layer 1: Subtle softly blurred ambient backdrop behind the rounded note card frame
         AmbientEditorBackdrop(
@@ -2088,1026 +591,386 @@ fun NoteEditorScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Live per-frame IME insets so the floating bottom toolbar moves 1:1 along with the
-        // keyboard both going UP and going DOWN. The toolbar uses placement-only `.offset {}`
-        // (zero per-frame re-measure/recomposition) so it never lags behind or jumps ahead.
-        val navBarInsets = WindowInsets.navigationBars
-        val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
-        val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
-
         // Layer 2: Main vertical column — Top Bar + Inline Find Bar + Rounded Note Card
-        // Keeping the paper card free of per-frame imePadding() avoids re-measuring BasicTextField
-        // every frame during keyboard open/close; bottom scroll padding keeps text reachable above IME.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // Editor Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                EditorCircleAction(
-                    onClick = ::handleExitNote,
-                    contentDescription = "Back to notes",
-                    containerColor = colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f),
+            EditorTopBar(
+                uiState = uiState,
+                isDark = isDark,
+                hasChecklistItems = hasChecklistItems,
+                effectiveChecklistReorderMode = effectiveChecklistReorderMode,
+                showOverflowMenu = overlay.showOverflowMenu,
+                onBack = controller::handleExitNote,
+                onToggleReorder = controller::handleToggleChecklistReorderMode,
+                onTogglePin = onTogglePin,
+                onToggleOverflow = controller::toggleOverflowMenu,
+            )
+
+            // Inline Find-in-Note Search Bar (lazy-mounted so closed state has zero Frame-0 cost)
+            LazyMountedOverlay(visible = overlay.isFindBarOpen) { visibleState ->
+                AnimatedVisibility(
+                    visibleState = visibleState,
+                    enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
+                        fadeIn(ZenoMotion.glideTween(260)),
+                    exit = shrinkVertically(ZenoMotion.glideExitTween(240)) +
+                        fadeOut(ZenoMotion.glideExitTween(180)),
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null,
-                        tint = colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
+                    InlineFindBar(
+                        query = overlay.findQuery,
+                        matchCount = findMatches.size,
+                        activeIndex = overlay.activeMatchIndex,
+                        focusRequester = controller.findFocusRequester,
+                        isDark = isDark,
+                        onQueryChange = { next ->
+                            overlay.findQuery = next
+                            overlay.activeMatchIndex = 0
+                        },
+                        onPreviousMatch = {
+                            if (findMatches.isNotEmpty()) {
+                                overlay.activeMatchIndex =
+                                    if (overlay.activeMatchIndex <= 0) findMatches.lastIndex else overlay.activeMatchIndex - 1
+                            }
+                        },
+                        onNextMatch = {
+                            if (findMatches.isNotEmpty()) {
+                                overlay.activeMatchIndex = (overlay.activeMatchIndex + 1) % findMatches.size
+                            }
+                        },
+                        onClose = {
+                            overlay.isFindBarOpen = false
+                            overlay.findQuery = ""
+                            focusManager.clearFocus()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
                     )
                 }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Conditional Reorder Mode toggle directly to the left of Pin (only shown when checklist items exist)
-                    key(uiState.noteId, uiState.isLoaded) {
-                        AnimatedVisibility(
-                            visible = hasChecklistItems,
-                            enter = expandHorizontally(
-                                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
-                                expandFrom = Alignment.End,
-                                clip = false,
-                            ) + fadeIn(
-                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                            ) + scaleIn(
-                                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing),
-                                initialScale = 0.84f,
-                            ),
-                            exit = shrinkHorizontally(
-                                animationSpec = tween(durationMillis = 210, easing = ZenoMotion.GlideExitEasing),
-                                shrinkTowards = Alignment.End,
-                                clip = false,
-                            ) + fadeOut(
-                                animationSpec = tween(durationMillis = 190, easing = ZenoMotion.GlideExitEasing),
-                            ) + scaleOut(
-                                animationSpec = tween(durationMillis = 210, easing = ZenoMotion.GlideExitEasing),
-                                targetScale = 0.84f,
-                            ),
-                        ) {
-                            val reorderContainerColor by animateColorAsState(
-                                targetValue = if (effectiveChecklistReorderMode) {
-                                    colorScheme.primary
-                                } else {
-                                    colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                                },
-                                animationSpec = tween(durationMillis = 180),
-                                label = "reorderToggleBg",
-                            )
-                            val reorderIconTint by animateColorAsState(
-                                targetValue = if (effectiveChecklistReorderMode) {
-                                    colorScheme.onPrimary
-                                } else {
-                                    colorScheme.onSurfaceVariant
-                                },
-                                animationSpec = tween(durationMillis = 180),
-                                label = "reorderToggleTint",
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                EditorCircleAction(
-                                    onClick = ::handleToggleChecklistReorderMode,
-                                    contentDescription = if (effectiveChecklistReorderMode) {
-                                        "Done reordering checklist"
-                                    } else {
-                                        "Reorder checklist"
-                                    },
-                                    containerColor = reorderContainerColor,
-                                ) {
-                                    AnimatedContent(
-                                        targetState = effectiveChecklistReorderMode,
-                                        transitionSpec = {
-                                            (fadeIn(tween(170)) + scaleIn(tween(170), initialScale = 0.82f)) togetherWith
-                                                (fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.82f))
-                                        },
-                                        label = "reorderToggleIcon",
-                                    ) { active ->
-                                        Icon(
-                                            imageVector = if (active) Icons.Rounded.Check else Icons.Rounded.SwapVert,
-                                            contentDescription = null,
-                                            tint = reorderIconTint,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                            }
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EditorCircleAction(
-                            onClick = onTogglePin,
-                            contentDescription = if (uiState.isPinned) "Unpin note" else "Pin note",
-                            containerColor = if (uiState.isPinned) {
-                                colorScheme.primary
-                            } else {
-                                colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = null,
-                                tint = if (uiState.isPinned) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-
-                        EditorCircleAction(
-                            onClick = {
-                                val nextExpanded = !showOverflowMenu
-                                if (nextExpanded) {
-                                    // Clear focus immediately so Android's floating cursor teardrop PopupWindow
-                                    // never renders on top of the overflow menu.
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
-                                }
-                                showInsertMenu = false
-                                showFontSizeMenu = false
-                                showAlignmentMenu = false
-                                activeToolbarColorPicker = null
-                                showOverflowMenu = nextExpanded
-                            },
-                            contentDescription = "More note options",
-                            containerColor = if (showOverflowMenu) {
-                                colorScheme.secondaryContainer
-                            } else {
-                                colorScheme.surfaceContainer.copy(alpha = if (isDark) 0.84f else 0.90f)
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = null,
-                                tint = if (showOverflowMenu) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
             }
 
-            // Inline Find-in-Note Search Bar (smoothly expands directly below the editor top bar)
-            AnimatedVisibility(
-                visible = isFindBarOpen,
-                enter = expandVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ACCORDION)) +
-                    fadeIn(ZenoMotion.glideTween(260)),
-                exit = shrinkVertically(ZenoMotion.glideExitTween(240)) +
-                    fadeOut(ZenoMotion.glideExitTween(180)),
-            ) {
-                InlineFindBar(
-                    query = findQuery,
-                    matchCount = findMatches.size,
-                    activeIndex = activeMatchIndex,
-                    focusRequester = findFocusRequester,
-                    isDark = isDark,
-                    onQueryChange = { next ->
-                        findQuery = next
-                        activeMatchIndex = 0
-                    },
-                    onPreviousMatch = {
-                        if (findMatches.isNotEmpty()) {
-                            activeMatchIndex = if (activeMatchIndex <= 0) findMatches.lastIndex else activeMatchIndex - 1
-                        }
-                    },
-                    onNextMatch = {
-                        if (findMatches.isNotEmpty()) {
-                            activeMatchIndex = (activeMatchIndex + 1) % findMatches.size
-                        }
-                    },
-                    onClose = {
-                        isFindBarOpen = false
-                        findQuery = ""
-                        focusManager.clearFocus()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 10.dp),
-                )
-            }
-
-            // Rounded Note Card Frame sitting over the softly blurred ambient backdrop.
-            // Layout height stays fixed (zero per-frame BasicTextField/Image/HorizontalPager
-            // re-measure or re-pagination), while the GPU RenderNode outline, clip, shadow, and
-            // hairline border lift 1:1 with live WindowInsets.ime so the paper card smoothly
-            // shrinks/expands cleanly 10.dp above the floating bottom toolbar.
-            Box(
+            EditorNoteCardContainer(
+                uiState = uiState,
+                pageViewMode = pageViewMode,
+                controller = controller,
+                effectiveChecklistReorderMode = effectiveChecklistReorderMode,
+                editedLabel = editedLabel,
+                findQuery = if (overlay.isFindBarOpen) overlay.findQuery else "",
+                activeMatch = activeMatch,
+                isDark = isDark,
+                animatedCardColor = animatedCardColor,
+                displayedCardBitmap = displayedCardBitmap,
+                hasActiveBackground = hasActiveBackground,
+                backgroundImageAlpha = backgroundImageAlpha,
+                liveImeAboveNavInsets = liveImeAboveNavInsets,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(start = 12.dp, end = 12.dp, bottom = 74.dp)
-                    .graphicsLayer {
-                        val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
-                        val cornerPx = cardCornerRadius.toPx()
-                        shadowElevation = cardElevation.toPx()
-                        shape = if (liftPx <= 0.5f) {
-                            cardShape
-                        } else {
-                            BottomLiftedRoundedRectShape(
-                                cornerRadiusPx = cornerPx,
-                                bottomInsetPx = liftPx,
-                            )
-                        }
-                        clip = true
-                        ambientShadowColor = cardShadow
-                        spotShadowColor = cardShadow
-                    }
-                    .background(animatedCardColor)
-                    .drawWithContent {
-                        drawContent()
-                        val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
-                        val cornerPx = cardCornerRadius.toPx()
-                        val strokePx = cardBorderWidth.toPx()
-                        val halfStroke = strokePx / 2f
-                        val visibleBottom = resolveEditorCardVisibleBottomPx(
-                            cardHeightPx = size.height,
-                            imeLiftPx = liftPx,
-                            cornerRadiusPx = cornerPx,
-                        )
-                        val rectWidth = (size.width - strokePx).coerceAtLeast(0f)
-                        val rectHeight = (visibleBottom - strokePx).coerceAtLeast(0f)
-                        if (rectWidth > 0f && rectHeight > 0f) {
-                            val borderRadius = (cornerPx - halfStroke)
-                                .coerceAtMost(minOf(rectWidth, rectHeight) / 2f)
-                                .coerceAtLeast(0f)
-                            drawRoundRect(
-                                color = cardBorderColor,
-                                topLeft = Offset(halfStroke, halfStroke),
-                                size = Size(rectWidth, rectHeight),
-                                cornerRadius = CornerRadius(borderRadius, borderRadius),
-                                style = Stroke(width = strokePx),
-                            )
-                        }
-                    },
-            ) {
-                CompositionLocalProvider(LocalContentColor provides colorScheme.onSurface) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                    // Custom Note Background Image + Balanced Readability Overlay
-                    if (displayedCardBitmap != null && backgroundImageAlpha > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(backgroundImageAlpha),
-                        ) {
-                            Image(
-                                bitmap = displayedCardBitmap!!,
-                                contentDescription = "Note background image",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            val overlayBrush = remember(isDark) {
-                                if (isDark) {
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color(0xFF161514).copy(alpha = 0.66f),
-                                            0.45f to Color(0xFF161514).copy(alpha = 0.58f),
-                                            1.0f to Color(0xFF161514).copy(alpha = 0.72f),
-                                        ),
-                                    )
-                                } else {
-                                    Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.0f to Color(0xFFF6F4EE).copy(alpha = 0.74f),
-                                            0.45f to Color(0xFFF6F4EE).copy(alpha = 0.68f),
-                                            1.0f to Color(0xFFF6F4EE).copy(alpha = 0.78f),
-                                        ),
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(overlayBrush),
-                            )
-                        }
-                    }
-
-                    val hideCursorHandles = showOverflowMenu || customColorModalTarget != null || showSketchPad
-
-                    // Page View Content: Smooth transition between Vertical and Horizontal modes
-                    AnimatedContent(
-                        targetState = pageViewMode,
-                        transitionSpec = {
-                            fadeIn(ZenoMotion.glideTween(340)) togetherWith fadeOut(ZenoMotion.glideExitTween(220))
-                        },
-                        label = "editorPageViewMode",
-                        modifier = Modifier.fillMaxSize(),
-                    ) { currentMode ->
-                        when (currentMode) {
-                            EditorPageViewMode.VERTICAL -> {
-                                VerticalNotePageContent(
-                                    uiState = uiState,
-                                    bodyText = bodyTextFieldValue.text,
-                                    bodySpans = localSpans,
-                                    attachments = localAttachments,
-                                    globalBodySelection = globalBodySelection,
-                                    activeSegmentKey = activeSegmentKey,
-                                    pendingSegmentFocusKey = pendingSegmentFocusKey,
-                                    pendingSegmentSelectionOverride = pendingSegmentSelectionOverride,
-                                    bodyFocusRequestNonce = bodyFocusRequestNonce,
-                                    segmentSelectionSyncNonce = segmentSelectionSyncNonce,
-                                    pendingScrollToSegmentKey = pendingScrollToSegmentKey,
-                                    pendingScrollToSegmentNonce = pendingScrollToSegmentNonce,
-                                    bodyImeResyncNonce = bodyImeResyncNonce,
-                                    typingStyle = typingStyle,
-                                    isBodyFocused = isBodyFocused,
-                                    hideCursorHandles = hideCursorHandles,
-                                    editedLabel = editedLabel,
-                                    findQuery = if (isFindBarOpen) findQuery else "",
-                                    activeMatch = activeMatch,
-                                    matchHighlightBg = matchHighlightBg,
-                                    activeMatchBg = activeMatchBg,
-                                    activeMatchText = activeMatchText,
-                                    hasCustomBackground = hasActiveBackground,
-                                    isDark = isDark,
-                                    fontSizeSp = fontSizeSp,
-                                    textAlign = textAlign,
-                                    titleFocusRequester = titleFocusRequester,
-                                    bodyFocusRequester = bodyFocusRequester,
-                                    focusedChecklistItemId = focusedChecklistItemId,
-                                    pendingChecklistFocusId = pendingChecklistFocusId,
-                                    pendingChecklistSelectionOverride = pendingChecklistSelectionOverride,
-                                    checklistFocusRequestNonce = checklistFocusRequestNonce,
-                                    isCompletedExpanded = isCompletedExpanded,
-                                    isChecklistReorderMode = effectiveChecklistReorderMode,
-                                    isChecklistDragActive = isChecklistDragActive,
-                                    onTitleChange = onTitleChange,
-                                    onTitleNext = ::handleTitleNext,
-                                    onOverflowIntoBody = ::handleOverflowIntoBody,
-                                    onSegmentEdit = { liveSeg, prevVal, incVal ->
-                                        handleInlineSegmentEdit(
-                                            liveSegment = liveSeg,
-                                            previousValue = prevVal,
-                                            incomingValue = incVal,
-                                            isHorizontalPageEdit = false,
-                                        )
-                                    },
-                                    onSegmentFocusChanged = { segKey, focused, localSel, seg ->
-                                        if (focused) {
-                                            isBodyFocused = true
-                                            activeSegmentKey = segKey
-                                            focusedChecklistItemId = null
-                                            lastFormattedChecklistItemId = null
-                                            val gStart = (seg.rawStart + localSel.start).coerceIn(0, bodyTextFieldValue.text.length)
-                                            val gEnd = (seg.rawStart + localSel.end).coerceIn(0, bodyTextFieldValue.text.length)
-                                            val gSel = TextRange(gStart, gEnd)
-                                            globalBodySelection = gSel
-                                            bodyTextFieldValue = bodyTextFieldValue.copy(selection = gSel)
-                                            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                                                spans = localSpans,
-                                                selectionStart = gStart,
-                                                selectionEnd = gEnd,
-                                                textLength = bodyTextFieldValue.text.length,
-                                            )
-                                        } else if (activeSegmentKey == segKey) {
-                                            isBodyFocused = false
-                                        }
-                                    },
-                                    onPendingSegmentFocusConsumed = { consumedKey ->
-                                        if (pendingSegmentFocusKey == consumedKey) {
-                                            pendingSegmentFocusKey = null
-                                        }
-                                    },
-                                    onPendingSegmentSelectionConsumed = { consumedKey ->
-                                        if (pendingSegmentSelectionOverride?.first == consumedKey) {
-                                            pendingSegmentSelectionOverride = null
-                                        }
-                                    },
-                                    onEmptyCanvasTap = ::handleEmptyCanvasTap,
-                                    onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
-                                    onToggleChecklistItem = ::handleToggleChecklistItem,
-                                    onChecklistItemContentChange = ::handleChecklistItemContentChange,
-                                    onChecklistSelectionChange = ::handleChecklistSelectionChange,
-                                    onAddChecklistItemAfter = ::handleAddChecklistItemAfter,
-                                    onSplitChecklistItem = ::handleSplitChecklistItem,
-                                    onRemoveChecklistItem = ::handleRemoveChecklistItem,
-                                    onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
-                                    onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
-                                    onBeginChecklistReorder = onBeginChecklistReorder,
-                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
-                                    onReorderCompletedChecklistItem = onReorderCompletedChecklistItem,
-                                    onFinishChecklistReorder = onFinishChecklistReorder,
-                                    onChecklistDragActiveChanged = { isChecklistDragActive = it },
-                                    onDismissKeyboardForChecklistDrag = {
-                                        focusedChecklistItemId = null
-                                        pendingChecklistFocusId = null
-                                        dismissKeyboardNow()
-                                    },
-                                    onChecklistRowFocused = ::handleChecklistRowFocused,
-                                    onChecklistRowBlurred = { id ->
-                                        if (focusedChecklistItemId == id) focusedChecklistItemId = null
-                                    },
-                                    onPendingChecklistFocusConsumed = { id ->
-                                        if (pendingChecklistFocusId == id) pendingChecklistFocusId = null
-                                    },
-                                    onPendingChecklistSelectionConsumed = { id ->
-                                        if (pendingChecklistSelectionOverride?.first == id) {
-                                            pendingChecklistSelectionOverride = null
-                                        }
-                                    },
-                                    onRemoveAttachment = ::handleRemoveAttachment,
-                                )
-                            }
-                            EditorPageViewMode.HORIZONTAL -> {
-                                HorizontalNotePagerContent(
-                                    uiState = uiState,
-                                    showPageIndicator = shouldShowEditorPageIndicator(pageViewMode),
-                                    bodyText = bodyTextFieldValue.text,
-                                    bodySpans = localSpans,
-                                    attachments = localAttachments,
-                                    bodyImeResyncNonce = bodyImeResyncNonce,
-                                    typingStyle = typingStyle,
-                                    globalBodySelection = globalBodySelection,
-                                    activeSegmentKey = activeSegmentKey,
-                                    pendingSegmentFocusKey = pendingSegmentFocusKey,
-                                    pendingSegmentSelectionOverride = pendingSegmentSelectionOverride,
-                                    bodyFocusRequestNonce = bodyFocusRequestNonce,
-                                    segmentSelectionSyncNonce = segmentSelectionSyncNonce,
-                                    pendingScrollToSegmentKey = pendingScrollToSegmentKey,
-                                    pendingScrollToSegmentNonce = pendingScrollToSegmentNonce,
-                                    horizontalEditNonce = horizontalEditNonce,
-                                    horizontalEditStayOnPinnedPage = horizontalEditStayOnPinnedPage,
-                                    isBodyFocused = isBodyFocused,
-                                    hideCursorHandles = hideCursorHandles,
-                                    editedLabel = editedLabel,
-                                    findQuery = if (isFindBarOpen) findQuery else "",
-                                    activeMatch = activeMatch,
-                                    matchHighlightBg = matchHighlightBg,
-                                    activeMatchBg = activeMatchBg,
-                                    activeMatchText = activeMatchText,
-                                    hasCustomBackground = hasActiveBackground,
-                                    isDark = isDark,
-                                    fontSizeSp = fontSizeSp,
-                                    textAlign = textAlign,
-                                    titleFocusRequester = titleFocusRequester,
-                                    bodyFocusRequester = bodyFocusRequester,
-                                    focusedChecklistItemId = focusedChecklistItemId,
-                                    pendingChecklistFocusId = pendingChecklistFocusId,
-                                    pendingChecklistSelectionOverride = pendingChecklistSelectionOverride,
-                                    checklistFocusRequestNonce = checklistFocusRequestNonce,
-                                    isCompletedExpanded = isCompletedExpanded,
-                                    isChecklistReorderMode = effectiveChecklistReorderMode,
-                                    isChecklistDragActive = isChecklistDragActive,
-                                    onTitleChange = onTitleChange,
-                                    onTitleNext = ::handleTitleNext,
-                                    onOverflowIntoBody = ::handleOverflowIntoBody,
-                                    onHorizontalPageStateChanged = { pageIdx, pageList, isAtCapacity ->
-                                        currentHorizontalPageIndex = pageIdx
-                                        currentHorizontalPages = pageList
-                                        currentHorizontalPageAtCapacity = isAtCapacity
-                                    },
-                                    onPageSegmentEdit = { pageIdx, liveSeg, prevVal, incVal ->
-                                        handleInlineSegmentEdit(
-                                            liveSegment = liveSeg,
-                                            previousValue = prevVal,
-                                            incomingValue = incVal,
-                                            isHorizontalPageEdit = true,
-                                            horizontalPageIndex = pageIdx,
-                                        )
-                                    },
-                                    onPageBackspaceAtStart = ::handleHorizontalPageBackspaceAtStart,
-                                    onSegmentFocusChanged = { pageIdx, segKey, focused, localSel, seg ->
-                                        if (focused) {
-                                            isBodyFocused = true
-                                            activeSegmentKey = segKey
-                                            lastFocusedHorizontalPageIndex = pageIdx
-                                            focusedChecklistItemId = null
-                                            lastFormattedChecklistItemId = null
-                                            val gStart = (seg.rawStart + localSel.start).coerceIn(0, bodyTextFieldValue.text.length)
-                                            val gEnd = (seg.rawStart + localSel.end).coerceIn(0, bodyTextFieldValue.text.length)
-                                            val gSel = TextRange(gStart, gEnd)
-                                            globalBodySelection = gSel
-                                            bodyTextFieldValue = bodyTextFieldValue.copy(selection = gSel)
-                                            typingStyle = RichTextSpanEngine.resolveStyleAt(
-                                                spans = localSpans,
-                                                selectionStart = gStart,
-                                                selectionEnd = gEnd,
-                                                textLength = bodyTextFieldValue.text.length,
-                                            )
-                                        } else if (activeSegmentKey == segKey && lastFocusedHorizontalPageIndex == pageIdx) {
-                                            isBodyFocused = false
-                                        }
-                                    },
-                                    onPendingSegmentFocusConsumed = { consumedKey ->
-                                        if (pendingSegmentFocusKey == consumedKey) {
-                                            pendingSegmentFocusKey = null
-                                        }
-                                    },
-                                    onPendingSegmentSelectionConsumed = { consumedKey ->
-                                        if (pendingSegmentSelectionOverride?.first == consumedKey) {
-                                            pendingSegmentSelectionOverride = null
-                                        }
-                                    },
-                                    onEmptyCanvasTap = ::handleEmptyCanvasTap,
-                                    onClosePopovers = { closeAllToolbarPopovers() },
-                                    onToggleCompletedExpanded = { isCompletedExpanded = !isCompletedExpanded },
-                                    onToggleChecklistItem = ::handleToggleChecklistItem,
-                                    onChecklistItemContentChange = ::handleChecklistItemContentChange,
-                                    onChecklistSelectionChange = ::handleChecklistSelectionChange,
-                                    onAddChecklistItemAfter = ::handleAddChecklistItemAfter,
-                                    onSplitChecklistItem = ::handleSplitChecklistItem,
-                                    onRemoveChecklistItem = ::handleRemoveChecklistItem,
-                                    onBackspaceEmptyChecklistItem = ::handleBackspaceEmptyChecklistItem,
-                                    onBackspaceAtStartNonEmptyChecklistItem = ::handleBackspaceAtStartNonEmptyChecklistItem,
-                                    onBeginChecklistReorder = onBeginChecklistReorder,
-                                    onReorderActiveChecklistItem = onReorderActiveChecklistItem,
-                                    onReorderCompletedChecklistItem = onReorderCompletedChecklistItem,
-                                    onFinishChecklistReorder = onFinishChecklistReorder,
-                                    onChecklistDragActiveChanged = { isChecklistDragActive = it },
-                                    onDismissKeyboardForChecklistDrag = {
-                                        focusedChecklistItemId = null
-                                        pendingChecklistFocusId = null
-                                        dismissKeyboardNow()
-                                    },
-                                    onChecklistRowFocused = ::handleChecklistRowFocused,
-                                    onChecklistRowBlurred = { id ->
-                                        if (focusedChecklistItemId == id) focusedChecklistItemId = null
-                                    },
-                                    onPendingChecklistFocusConsumed = { id ->
-                                        if (pendingChecklistFocusId == id) pendingChecklistFocusId = null
-                                    },
-                                    onPendingChecklistSelectionConsumed = { id ->
-                                        if (pendingChecklistSelectionOverride?.first == id) {
-                                            pendingChecklistSelectionOverride = null
-                                        }
-                                    },
-                                    onRemoveAttachment = ::handleRemoveAttachment,
-                                )
-                            }
-                        }
-                    }
-                    }
-                }
-            }
+                    .weight(1f),
+            )
         }
 
         // Layer 2b: Floating Pill Bottom Editor Toolbar (locked 1:1 to raw WindowInsets.ime)
-        EditorBottomToolbar(
+        EditorBottomToolbarHost(
+            controller = controller,
+            uiState = uiState,
             isDark = isDark,
-            isInsertMenuOpen = showInsertMenu,
-            isChecklistActive = uiState.checklistItems.isNotEmpty(),
-            isTextColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.TEXT,
-            isHighlightColorMenuOpen = activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT,
-            isFontSizeMenuOpen = showFontSizeMenu,
-            isAlignmentMenuOpen = showAlignmentMenu,
-            canUndo = uiState.canUndo,
-            canRedo = uiState.canRedo,
-            formatState = formatState,
-            onToggleInsertMenu = {
-                val next = !showInsertMenu
-                if (next) {
-                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
-                }
-                closeAllToolbarPopovers(keepInsert = true)
-                showInsertMenu = next
-            },
-            onUndo = {
-                closeAllToolbarPopovers()
-                onUndo()
-            },
-            onRedo = {
-                closeAllToolbarPopovers()
-                onRedo()
-            },
-            onInsertChecklist = {
-                closeAllToolbarPopovers()
-                handleChecklistToolbarTap()
-            },
-            onOpenTextColorPicker = {
-                closeAllToolbarPopovers(keepColorPicker = true)
-                activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.TEXT) {
-                    null
-                } else {
-                    ToolbarColorTarget.TEXT
-                }
-            },
-            onOpenHighlightColorPicker = {
-                closeAllToolbarPopovers(keepColorPicker = true)
-                activeToolbarColorPicker = if (activeToolbarColorPicker == ToolbarColorTarget.HIGHLIGHT) {
-                    null
-                } else {
-                    ToolbarColorTarget.HIGHLIGHT
-                }
-            },
-            onToggleFontSizeMenu = {
-                val next = !showFontSizeMenu
-                closeAllToolbarPopovers(keepFontSize = true)
-                showFontSizeMenu = next
-            },
-            onFontSizeAnchorCenterX = { centerX ->
-                fontSizeAnchorCenterXPx = centerX - rootLeftPx
-            },
-            onToggleBold = {
-                closeAllToolbarPopovers()
-                applyCharacterStyle(
-                    selectionAction = RichTextSpanEngine::toggleBold,
-                    collapsedTransform = { it.copy(bold = !it.bold) },
-                )
-            },
-            onToggleItalic = {
-                closeAllToolbarPopovers()
-                applyCharacterStyle(
-                    selectionAction = RichTextSpanEngine::toggleItalic,
-                    collapsedTransform = { it.copy(italic = !it.italic) },
-                )
-            },
-            onToggleUnderline = {
-                closeAllToolbarPopovers()
-                applyCharacterStyle(
-                    selectionAction = RichTextSpanEngine::toggleUnderline,
-                    collapsedTransform = { it.copy(underline = !it.underline) },
-                )
-            },
-            onInsertNumberedList = {
-                closeAllToolbarPopovers()
-                handleNumberedListToolbarTap()
-            },
-            onInsertBulletList = {
-                closeAllToolbarPopovers()
-                handleBulletListToolbarTap()
-            },
-            onToggleAlignmentMenu = {
-                val next = !showAlignmentMenu
-                closeAllToolbarPopovers(keepAlignment = true)
-                showAlignmentMenu = next
-            },
-            onAlignmentAnchorCenterX = { centerX ->
-                alignmentAnchorCenterXPx = centerX - rootLeftPx
-            },
-            onIndent = {
-                closeAllToolbarPopovers()
-                handleIndentToolbarTap()
-            },
-            onOutdent = {
-                closeAllToolbarPopovers()
-                handleOutdentToolbarTap()
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .offset { IntOffset(0, -liveImeAboveNavInsets.getBottom(this)) }
-                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                .zIndex(20f),
+            liveImeAboveNavInsets = liveImeAboveNavInsets,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
 
-        // Layer 3: Animated top-right `⋮` Popover Menu
-        EditorOverflowMenuOverlay(
-            expanded = showOverflowMenu,
-            hasBackground = !uiState.backgroundUri.isNullOrBlank(),
-            noteColorKey = uiState.colorKey,
+        // Layers 3–5: All popovers, color pickers, and Sketch Pad (lazy-mounted on demand)
+        EditorOverlaysHost(
+            controller = controller,
+            uiState = uiState,
             pageViewMode = pageViewMode,
-            onDismiss = { showOverflowMenu = false },
-            onFindInNote = {
-                isFindBarOpen = true
-            },
-            onShare = {
-                val checklistShare = ChecklistOperations.formatForShare(uiState.checklistItems)
-                val combinedShareBody = listOf(uiState.content.trim(), checklistShare)
-                    .filter { it.isNotEmpty() }
-                    .joinToString("\n\n")
-                val shareIntent = NoteBackgroundManager.buildShareIntent(
-                    context = context,
-                    title = uiState.title,
-                    content = combinedShareBody,
-                    backgroundPath = uiState.backgroundUri,
-                )
-                if (shareIntent != null) {
-                    runCatching { context.startActivity(shareIntent) }
-                        .onFailure { showEditorToast("Unable to open share sheet") }
+            recentCustomColors = recentCustomColors,
+            isDark = isDark,
+            mediaLaunchers = mediaLaunchers,
+            navBarInsets = navBarInsets,
+            liveBottomImeInsets = liveBottomImeInsets,
+        )
+    }
+}
+
+@Composable
+private fun NoteEditorLifecycleEffects(
+    uiState: EditorUiState,
+    isEditorVisible: Boolean,
+    hasChecklistItems: Boolean,
+    controller: NoteEditorController,
+) {
+    val overlay = controller.overlay
+    val session = controller.session
+
+    LaunchedEffect(isEditorVisible, uiState.noteId) {
+        if (isEditorVisible) {
+            overlay.isExitingEditor = false
+        }
+    }
+
+    LaunchedEffect(hasChecklistItems) {
+        if (!hasChecklistItems) {
+            session.isChecklistReorderMode = false
+            session.isChecklistDragActive = false
+        }
+    }
+
+    // Sync local editor state ONLY when a note loads or Undo/Redo/inline attachment updates content externally
+    LaunchedEffect(uiState.noteId, uiState.isLoaded, uiState.externalContentVersion) {
+        controller.syncFromExternalLoad(uiState)
+    }
+
+    // Keep checklist focus & typingStyle synced after Undo / Redo on checklist items
+    LaunchedEffect(uiState.noteId, uiState.externalChecklistVersion) {
+        controller.syncFromExternalChecklist(uiState)
+    }
+
+    // Reset transient overlays whenever a different note is opened
+    LaunchedEffect(uiState.noteId) {
+        overlay.resetForNewNote()
+    }
+
+    // Auto-save whenever the app pauses/backgrounds
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                controller.callbacks.onSaveImmediately()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Immediately focus title on a brand-new empty note so the keyboard rises in parallel
+    // with the editor enter animation (instead of waiting until after the note finishes opening).
+    LaunchedEffect(uiState.isLoaded, uiState.noteId, isEditorVisible) {
+        if (
+            isEditorVisible &&
+            !overlay.isExitingEditor &&
+            uiState.isLoaded &&
+            uiState.isNewNote &&
+            uiState.isBlankNote &&
+            uiState.checklistItems.isEmpty() &&
+            session.bodyTextFieldValue.text.isEmpty() &&
+            !session.isBodyFocused &&
+            session.focusedChecklistItemId == null &&
+            session.pendingChecklistFocusId == null
+        ) {
+            val focusedNow = runCatching { controller.titleFocusRequester.requestFocus() }.isSuccess
+            if (!focusedNow) {
+                withFrameNanos { }
+                if (
+                    controller.isEditorVisible &&
+                    !overlay.isExitingEditor &&
+                    uiState.checklistItems.isEmpty() &&
+                    session.bodyTextFieldValue.text.isEmpty() &&
+                    !session.isBodyFocused &&
+                    session.focusedChecklistItemId == null &&
+                    session.pendingChecklistFocusId == null
+                ) {
+                    runCatching { controller.titleFocusRequester.requestFocus() }
+                }
+            }
+            if (controller.isEditorVisible && !overlay.isExitingEditor) {
+                controller.keyboardController?.show()
+            }
+        }
+    }
+
+    // Focus Find bar input immediately when opened (single-frame fallback if not yet attached)
+    LaunchedEffect(overlay.isFindBarOpen) {
+        if (overlay.isFindBarOpen && controller.isEditorVisible && !overlay.isExitingEditor) {
+            val focusedNow = runCatching { controller.findFocusRequester.requestFocus() }.isSuccess
+            if (!focusedNow) {
+                withFrameNanos { }
+                if (controller.isEditorVisible && !overlay.isExitingEditor) {
+                    runCatching { controller.findFocusRequester.requestFocus() }
+                }
+            }
+            if (controller.isEditorVisible && !overlay.isExitingEditor) {
+                controller.keyboardController?.show()
+            }
+        }
+    }
+
+    // Layered BackHandler: sketch pad -> custom color modal -> insert/font/align popovers -> toolbar picker -> overflow -> find bar -> reorder mode -> exit
+    BackHandler(enabled = isEditorVisible) {
+        controller.handleBackPress()
+    }
+}
+
+@Composable
+private fun EditorNoteCardContainer(
+    uiState: EditorUiState,
+    pageViewMode: EditorPageViewMode,
+    controller: NoteEditorController,
+    effectiveChecklistReorderMode: Boolean,
+    editedLabel: String,
+    findQuery: String,
+    activeMatch: FindMatch?,
+    isDark: Boolean,
+    animatedCardColor: Color,
+    displayedCardBitmap: ImageBitmap?,
+    hasActiveBackground: Boolean,
+    backgroundImageAlpha: Float,
+    liveImeAboveNavInsets: WindowInsets,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val cardCornerRadius = EDITOR_CARD_CORNER_RADIUS_DP.dp
+    val cardShape = remember { RoundedCornerShape(EDITOR_CARD_CORNER_RADIUS_DP.dp) }
+    val cardShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
+    val cardElevation = if (isDark) 18.dp else 12.dp
+    val cardBorderWidth = 0.75.dp
+    val cardBorderColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.55f)
+
+    // Highlight palette calibrated for crisp legibility in both light and dark modes
+    val matchHighlightBg = if (isDark) Color(0x66D4A04A) else Color(0x59CFA04E)
+    val activeMatchBg = if (isDark) Color(0xFFE0A442) else Color(0xFFB57C2B)
+    val activeMatchText = if (isDark) Color(0xFF1A140D) else Color(0xFFFAF9F4)
+
+    // Rounded Note Card Frame sitting over the softly blurred ambient backdrop.
+    // Layout height stays fixed (zero per-frame BasicTextField/Image/HorizontalPager
+    // re-measure or re-pagination), while the GPU RenderNode outline, clip, shadow, and
+    // hairline border lift 1:1 with live WindowInsets.ime so the paper card smoothly
+    // shrinks/expands cleanly 10.dp above the floating bottom toolbar.
+    Box(
+        modifier = modifier
+            .padding(start = 12.dp, end = 12.dp, bottom = 74.dp)
+            .graphicsLayer {
+                val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
+                val cornerPx = cardCornerRadius.toPx()
+                shadowElevation = cardElevation.toPx()
+                shape = if (liftPx <= 0.5f) {
+                    cardShape
                 } else {
-                    showEditorToast("Nothing to share yet")
-                }
-            },
-            onChangeBackground = {
-                launchBackgroundPhotoPicker()
-            },
-            onRemoveBackground = {
-                val previous = uiState.backgroundUri
-                onBackgroundChange(null)
-                if (!previous.isNullOrBlank()) {
-                    scope.launch {
-                        NoteBackgroundManager.deleteBackgroundFileIfUnused(context, previous)
-                    }
-                }
-                showEditorToast("Background removed")
-            },
-            onSelectNoteColor = ::handleSelectNoteColor,
-            onOpenCustomNoteColorPicker = {
-                openCustomColorModal(ToolbarColorTarget.NOTE_BACKGROUND)
-            },
-            onSelectPageView = onPageViewSelect,
-            onDelete = {
-                isExitingEditor = true
-                dismissKeyboardNow(clearFocusOnlyWhileExiting = true)
-                onDeleteNote()
-            },
-            modifier = Modifier.zIndex(30f),
-        )
-
-        // Layer 4b: Animated `+` Insert Popover Menu above the bottom toolbar
-        InsertAttachmentPopoverOverlay(
-            expanded = showInsertMenu,
-            isDark = isDark,
-            onDismiss = { showInsertMenu = false },
-            onAddImage = {
-                if (pendingAttachmentInsertTarget == null) {
-                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
-                }
-                launchInlinePhotoPicker()
-            },
-            onOpenDrawing = {
-                if (pendingAttachmentInsertTarget == null) {
-                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
-                }
-                focusManager.clearFocus()
-                showSketchPad = true
-            },
-            onAddAudioFile = {
-                if (pendingAttachmentInsertTarget == null) {
-                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
-                }
-                requestAudioAction()
-            },
-            onOpenCamera = {
-                if (pendingAttachmentInsertTarget == null) {
-                    pendingAttachmentInsertTarget = captureAttachmentInsertTarget()
-                }
-                requestCameraAction()
-            },
-            modifier = Modifier
-                .windowInsetsPadding(if (showInsertMenu) liveBottomImeInsets else navBarInsets)
-                .zIndex(32f),
-        )
-
-        // Layer 4b2: Vertically scrollable Font Size popover anchored directly above the font-size button
-        FontSizePickerPopoverOverlay(
-            expanded = showFontSizeMenu,
-            isDark = isDark,
-            selectedFontSizeSp = formatState.fontSizeSp,
-            anchorCenterXPx = fontSizeAnchorCenterXPx,
-            onSelectFontSize = { chosenSize ->
-                fontSizeSp = chosenSize
-                val normalized = if (chosenSize == 16) null else chosenSize
-                applyCharacterStyle(
-                    selectionAction = { spans, s, e, len ->
-                        RichTextSpanEngine.setFontSize(spans, s, e, len, normalized)
-                    },
-                    collapsedTransform = { it.copy(fontSizeSp = normalized) },
-                )
-            },
-            onDismiss = { showFontSizeMenu = false },
-            modifier = Modifier
-                .windowInsetsPadding(if (showFontSizeMenu) liveBottomImeInsets else navBarInsets)
-                .zIndex(33f),
-        )
-
-        // Layer 4b3: Floating horizontal Alignment pill popover anchored directly above the alignment button
-        AlignmentPickerPopoverOverlay(
-            expanded = showAlignmentMenu,
-            isDark = isDark,
-            selectedAlignment = textAlign,
-            anchorCenterXPx = alignmentAnchorCenterXPx,
-            onSelectAlignment = { chosenAlign ->
-                textAlign = chosenAlign
-            },
-            onDismiss = { showAlignmentMenu = false },
-            modifier = Modifier
-                .windowInsetsPadding(if (showAlignmentMenu) liveBottomImeInsets else navBarInsets)
-                .zIndex(33f),
-        )
-
-        // Layer 4c: Compact Samsung Notes–style `Font color` / `Font background` quick popovers
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(if (activeToolbarColorPicker != null) liveBottomImeInsets else navBarInsets)
-                .zIndex(34f),
-        ) {
-            if (activeToolbarColorPicker != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = 68.dp)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { activeToolbarColorPicker = null },
-                        ),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = activeToolbarColorPicker != null,
-                enter = slideInVertically(ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER)) { it / 5 } + fadeIn(ZenoMotion.glideTween(280)),
-                exit = slideOutVertically(ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT)) { it / 5 } + fadeOut(ZenoMotion.glideExitTween(200)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 14.dp, end = 14.dp, bottom = 74.dp),
-            ) {
-                val target = activeToolbarColorPicker
-                when (target) {
-                    ToolbarColorTarget.TEXT -> {
-                        CompactFontColorPopover(
-                            selectedColor = formatState.textColor,
-                            isDark = isDark,
-                            onSelectColor = { chosen ->
-                                val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
-                                applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
-                                    },
-                                    collapsedTransform = { it.copy(textColorArgb = argb) },
-                                )
-                            },
-                            onResetColor = {
-                                applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setTextColor(spans, s, e, len, null)
-                                    },
-                                    collapsedTransform = { it.copy(textColorArgb = null) },
-                                )
-                            },
-                            onOpenCustomPicker = {
-                                openCustomColorModal(ToolbarColorTarget.TEXT)
-                            },
-                            onDismiss = { activeToolbarColorPicker = null },
-                        )
-                    }
-                    ToolbarColorTarget.HIGHLIGHT -> {
-                        CompactFontBackgroundPopover(
-                            selectedColor = formatState.highlightColor,
-                            isDark = isDark,
-                            onSelectColor = { chosen ->
-                                val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
-                                applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, argb)
-                                    },
-                                    collapsedTransform = { it.copy(highlightColorArgb = argb) },
-                                )
-                            },
-                            onResetColor = {
-                                applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, null)
-                                    },
-                                    collapsedTransform = { it.copy(highlightColorArgb = null) },
-                                )
-                            },
-                            onOpenCustomPicker = {
-                                openCustomColorModal(ToolbarColorTarget.HIGHLIGHT)
-                            },
-                            onDismiss = { activeToolbarColorPicker = null },
-                        )
-                    }
-                    ToolbarColorTarget.NOTE_BACKGROUND -> Unit
-                    null -> Unit
-                }
-            }
-        }
-
-        // Layer 4d: Bottom-anchored Samsung Notes–style Swatches / Spectrum custom color picker modal
-        AnimatedVisibility(
-            visible = customColorModalTarget != null,
-            enter = fadeIn(ZenoMotion.glideTween(240)),
-            exit = fadeOut(ZenoMotion.glideExitTween(180)),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(45f),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (isDark) 0.56f else 0.34f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { closeCustomColorModal() },
+                    BottomLiftedRoundedRectShape(
+                        cornerRadiusPx = cornerPx,
+                        bottomInsetPx = liftPx,
                     )
-                    .statusBarsPadding()
-                    .windowInsetsPadding(liveBottomImeInsets)
-                    .padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 14.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                val modalTarget = customColorModalTarget
-                if (modalTarget != null) {
-                    val modalInitialColor = when (modalTarget) {
-                        ToolbarColorTarget.TEXT -> formatState.textColor ?: colorScheme.onSurface
-                        ToolbarColorTarget.HIGHLIGHT -> formatState.highlightColor ?: Color(0xFFFFEE32)
-                        ToolbarColorTarget.NOTE_BACKGROUND -> parseCustomNoteColorArgb(uiState.colorKey)
-                            ?.let { Color(it.toInt()) }
-                            ?: resolvedSurfaceColors.ambientTint
-                    }
-                    SamsungStyleColorPickerModal(
-                        initialColor = modalInitialColor,
-                        recentColors = recentCustomColors,
-                        isDark = isDark,
-                        onDismiss = { closeCustomColorModal() },
-                        onConfirm = { chosen ->
-                            val argb = chosen.toArgb().toLong() and 0xFFFFFFFFL
-                            val targetChecklistId = savedChecklistItemIdBeforeColorModal
-                            val targetSelection = if (targetChecklistId != null) {
-                                savedChecklistSelectionBeforeColorModal ?: activeChecklistSelection
-                            } else {
-                                savedSelectionBeforeColorModal ?: globalBodySelection
-                            }
-                            when (modalTarget) {
-                                ToolbarColorTarget.TEXT -> applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setTextColor(spans, s, e, len, argb)
-                                    },
-                                    collapsedTransform = { it.copy(textColorArgb = argb) },
-                                    selectionOverride = targetSelection,
-                                    checklistItemIdOverride = targetChecklistId,
-                                )
-                                ToolbarColorTarget.HIGHLIGHT -> applyCharacterStyle(
-                                    selectionAction = { spans, s, e, len ->
-                                        RichTextSpanEngine.setHighlightColor(spans, s, e, len, argb)
-                                    },
-                                    collapsedTransform = { it.copy(highlightColorArgb = argb) },
-                                    selectionOverride = targetSelection,
-                                    checklistItemIdOverride = targetChecklistId,
-                                )
-                                ToolbarColorTarget.NOTE_BACKGROUND -> {
-                                    handleSelectNoteColor(encodeCustomNoteColorKey(argb))
-                                }
-                            }
-                            onAddRecentCustomColor(argb)
-                            closeCustomColorModal()
-                        },
+                }
+                clip = true
+                ambientShadowColor = cardShadow
+                spotShadowColor = cardShadow
+            }
+            .background(animatedCardColor)
+            .drawWithContent {
+                drawContent()
+                val liftPx = liveImeAboveNavInsets.getBottom(this).toFloat()
+                val cornerPx = cardCornerRadius.toPx()
+                val strokePx = cardBorderWidth.toPx()
+                val halfStroke = strokePx / 2f
+                val visibleBottom = resolveEditorCardVisibleBottomPx(
+                    cardHeightPx = size.height,
+                    imeLiftPx = liftPx,
+                    cornerRadiusPx = cornerPx,
+                )
+                val rectWidth = (size.width - strokePx).coerceAtLeast(0f)
+                val rectHeight = (visibleBottom - strokePx).coerceAtLeast(0f)
+                if (rectWidth > 0f && rectHeight > 0f) {
+                    val borderRadius = (cornerPx - halfStroke)
+                        .coerceAtMost(minOf(rectWidth, rectHeight) / 2f)
+                        .coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = cardBorderColor,
+                        topLeft = Offset(halfStroke, halfStroke),
+                        size = Size(rectWidth, rectHeight),
+                        cornerRadius = CornerRadius(borderRadius, borderRadius),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            },
+    ) {
+        CompositionLocalProvider(LocalContentColor provides colorScheme.onSurface) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Custom Note Background Image + Balanced Readability Overlay
+                if (displayedCardBitmap != null && backgroundImageAlpha > 0.005f) {
+                    Box(
                         modifier = Modifier
-                            .animateEnterExit(
-                                enter = slideInVertically(ZenoMotion.glideTween(280)) { it / 6 } +
-                                    scaleIn(
-                                        animationSpec = ZenoMotion.glideTween(260),
-                                        initialScale = 0.96f,
-                                    ),
-                                exit = slideOutVertically(ZenoMotion.glideExitTween(200)) { it / 6 } +
-                                    scaleOut(
-                                        animationSpec = ZenoMotion.glideExitTween(180),
-                                        targetScale = 0.96f,
-                                    ),
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            ),
-                    )
-                }
-            }
-        }
-
-        // Layer 5: Full-Screen Native Sketch Pad Overlay
-        AnimatedVisibility(
-            visible = showSketchPad,
-            enter = slideInVertically(
-                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_SCREEN_ENTER),
-                initialOffsetY = { (it * 0.06f).toInt() },
-            ) + fadeIn(ZenoMotion.glideTween(320)),
-            exit = slideOutVertically(
-                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_SCREEN_EXIT),
-                targetOffsetY = { (it * 0.06f).toInt() },
-            ) + fadeOut(ZenoMotion.glideExitTween(220)),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(50f),
-        ) {
-            SketchPadScreen(
-                recentCustomColors = recentCustomColors,
-                onAddRecentCustomColor = onAddRecentCustomColor,
-                onClose = {
-                    pendingAttachmentInsertTarget = null
-                    showSketchPad = false
-                },
-                onDone = { bitmap ->
-                    showSketchPad = false
-                    scope.launch {
-                        val saved = NoteAttachmentManager.saveSketchBitmap(
-                            context = context,
-                            noteId = uiState.noteId.ifBlank { "draft" },
-                            bitmap = bitmap,
+                            .fillMaxSize()
+                            .alpha(backgroundImageAlpha),
+                    ) {
+                        Image(
+                            bitmap = displayedCardBitmap,
+                            contentDescription = "Note background image",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                        bitmap.recycle()
-                        saved.onSuccess { attachment ->
-                            handleInsertInlineAttachment(attachment)
-                            showEditorToast("Sketch added")
-                        }.onFailure {
-                            pendingAttachmentInsertTarget = null
-                            showEditorToast("Could not save sketch")
+                        val overlayBrush = remember(isDark) {
+                            if (isDark) {
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color(0xFF161514).copy(alpha = 0.66f),
+                                        0.45f to Color(0xFF161514).copy(alpha = 0.58f),
+                                        1.0f to Color(0xFF161514).copy(alpha = 0.72f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color(0xFFF6F4EE).copy(alpha = 0.74f),
+                                        0.45f to Color(0xFFF6F4EE).copy(alpha = 0.68f),
+                                        1.0f to Color(0xFFF6F4EE).copy(alpha = 0.78f),
+                                    ),
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(overlayBrush),
+                        )
+                    }
+                }
+
+                // Page View Content: Smooth transition between Vertical and Horizontal modes
+                AnimatedContent(
+                    targetState = pageViewMode,
+                    transitionSpec = {
+                        fadeIn(ZenoMotion.glideTween(340)) togetherWith fadeOut(ZenoMotion.glideExitTween(220))
+                    },
+                    label = "editorPageViewMode",
+                    modifier = Modifier.fillMaxSize(),
+                ) { currentMode ->
+                    when (currentMode) {
+                        EditorPageViewMode.VERTICAL -> {
+                            VerticalNotePageContent(
+                                uiState = uiState,
+                                controller = controller,
+                                isChecklistReorderMode = effectiveChecklistReorderMode,
+                                editedLabel = editedLabel,
+                                findQuery = findQuery,
+                                activeMatch = activeMatch,
+                                matchHighlightBg = matchHighlightBg,
+                                activeMatchBg = activeMatchBg,
+                                activeMatchText = activeMatchText,
+                                hasCustomBackground = hasActiveBackground,
+                                isDark = isDark,
+                            )
+                        }
+                        EditorPageViewMode.HORIZONTAL -> {
+                            HorizontalNotePagerContent(
+                                uiState = uiState,
+                                controller = controller,
+                                showPageIndicator = shouldShowEditorPageIndicator(pageViewMode),
+                                isChecklistReorderMode = effectiveChecklistReorderMode,
+                                editedLabel = editedLabel,
+                                findQuery = findQuery,
+                                activeMatch = activeMatch,
+                                matchHighlightBg = matchHighlightBg,
+                                activeMatchBg = activeMatchBg,
+                                activeMatchText = activeMatchText,
+                                hasCustomBackground = hasActiveBackground,
+                                isDark = isDark,
+                            )
                         }
                     }
-                },
-            )
+                }
+            }
         }
     }
 }
@@ -3497,21 +1360,8 @@ private fun InlineBodySegmentField(
 @Composable
 private fun VerticalNotePageContent(
     uiState: EditorUiState,
-    bodyText: String,
-    bodySpans: List<RichTextSpan>,
-    attachments: List<NoteAttachment>,
-    globalBodySelection: TextRange,
-    activeSegmentKey: String,
-    pendingSegmentFocusKey: String?,
-    pendingSegmentSelectionOverride: Pair<String, TextRange>?,
-    bodyFocusRequestNonce: Int,
-    segmentSelectionSyncNonce: Int,
-    pendingScrollToSegmentKey: String?,
-    pendingScrollToSegmentNonce: Int,
-    bodyImeResyncNonce: Int,
-    typingStyle: RichTextStyle,
-    isBodyFocused: Boolean,
-    hideCursorHandles: Boolean,
+    controller: NoteEditorController,
+    isChecklistReorderMode: Boolean,
     editedLabel: String,
     findQuery: String,
     activeMatch: FindMatch?,
@@ -3520,53 +1370,34 @@ private fun VerticalNotePageContent(
     activeMatchText: Color,
     hasCustomBackground: Boolean,
     isDark: Boolean,
-    fontSizeSp: Int,
-    textAlign: TextAlign,
-    titleFocusRequester: FocusRequester,
-    bodyFocusRequester: FocusRequester,
-    focusedChecklistItemId: String?,
-    pendingChecklistFocusId: String?,
-    pendingChecklistSelectionOverride: Pair<String, TextRange>?,
-    checklistFocusRequestNonce: Int,
-    isCompletedExpanded: Boolean,
-    isChecklistReorderMode: Boolean,
-    isChecklistDragActive: Boolean,
-    onTitleChange: (String) -> Unit,
-    onTitleNext: () -> Unit,
-    onOverflowIntoBody: (String) -> Unit,
-    onSegmentEdit: (InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
-    onSegmentFocusChanged: (String, Boolean, TextRange, InlineTextSegment) -> Unit,
-    onPendingSegmentFocusConsumed: (String) -> Unit,
-    onPendingSegmentSelectionConsumed: (String) -> Unit,
-    onEmptyCanvasTap: () -> Unit,
-    onToggleCompletedExpanded: () -> Unit,
-    onToggleChecklistItem: (String) -> Unit,
-    onChecklistItemContentChange: (String, String, List<RichTextSpan>, TextRange) -> Unit,
-    onChecklistSelectionChange: (String, TextRange) -> Unit,
-    onAddChecklistItemAfter: (afterItemId: String?, initialText: String, initialSpans: List<RichTextSpan>) -> Unit,
-    onSplitChecklistItem: (
-        itemId: String,
-        beforeText: String,
-        beforeSpans: List<RichTextSpan>,
-        afterText: String,
-        afterSpans: List<RichTextSpan>,
-        insertAfterItemId: String?,
-    ) -> Unit,
-    onRemoveChecklistItem: (String) -> Unit,
-    onBackspaceEmptyChecklistItem: (String) -> Unit,
-    onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
-    onBeginChecklistReorder: () -> Unit,
-    onReorderActiveChecklistItem: (Int, Int) -> Unit,
-    onReorderCompletedChecklistItem: (Int, Int) -> Unit,
-    onFinishChecklistReorder: () -> Unit,
-    onChecklistDragActiveChanged: (Boolean) -> Unit,
-    onDismissKeyboardForChecklistDrag: () -> Unit,
-    onChecklistRowFocused: (String, TextRange) -> Unit,
-    onChecklistRowBlurred: (String) -> Unit,
-    onPendingChecklistFocusConsumed: (String) -> Unit,
-    onPendingChecklistSelectionConsumed: (String) -> Unit,
-    onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
+    val session = controller.session
+    val overlay = controller.overlay
+    val bodyText = session.bodyTextFieldValue.text
+    val bodySpans = session.localSpans
+    val attachments = session.localAttachments
+    val globalBodySelection = session.globalBodySelection
+    val activeSegmentKey = session.activeSegmentKey
+    val pendingSegmentFocusKey = session.pendingSegmentFocusKey
+    val pendingSegmentSelectionOverride = session.pendingSegmentSelectionOverride
+    val bodyFocusRequestNonce = session.bodyFocusRequestNonce
+    val segmentSelectionSyncNonce = session.segmentSelectionSyncNonce
+    val pendingScrollToSegmentKey = session.pendingScrollToSegmentKey
+    val pendingScrollToSegmentNonce = session.pendingScrollToSegmentNonce
+    val bodyImeResyncNonce = session.bodyImeResyncNonce
+    val typingStyle = session.typingStyle
+    val isBodyFocused = session.isBodyFocused
+    val hideCursorHandles = overlay.hideCursorHandles
+    val fontSizeSp = session.fontSizeSp
+    val textAlign = session.textAlign
+    val titleFocusRequester = controller.titleFocusRequester
+    val bodyFocusRequester = controller.bodyFocusRequester
+    val focusedChecklistItemId = session.focusedChecklistItemId
+    val pendingChecklistFocusId = session.pendingChecklistFocusId
+    val pendingChecklistSelectionOverride = session.pendingChecklistSelectionOverride
+    val checklistFocusRequestNonce = session.checklistFocusRequestNonce
+    val isCompletedExpanded = session.isCompletedExpanded
+    val isChecklistDragActive = session.isChecklistDragActive
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -3620,7 +1451,7 @@ private fun VerticalNotePageContent(
                 withFrameNanos { }
                 runCatching { requester.requestFocus() }
             }
-            onPendingSegmentFocusConsumed(targetKey)
+            controller.onPendingSegmentFocusConsumed(targetKey)
             keyboardController?.show()
         }
     }
@@ -3851,9 +1682,15 @@ private fun VerticalNotePageContent(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onEmptyCanvasTap,
+                onClick = controller::handleEmptyCanvasTap,
             )
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .graphicsLayer {
+                compositingStrategy = if (topFadeStrength > 0.01f || bottomFadeStrength > 0.01f) {
+                    CompositingStrategy.Offscreen
+                } else {
+                    CompositingStrategy.Auto
+                }
+            }
             .drawWithContent {
                 drawContent()
                 if (topFadeStrength > 0.01f) {
@@ -3937,15 +1774,15 @@ private fun VerticalNotePageContent(
                         onValueChange = { incoming ->
                             if (incoming.contains('\n')) {
                                 val parts = incoming.split('\n', limit = 2)
-                                onTitleChange(parts[0])
+                                controller.callbacks.onTitleChange(parts[0])
                                 val overflow = parts.getOrNull(1).orEmpty()
                                 if (overflow.isNotEmpty()) {
-                                    onOverflowIntoBody(overflow)
+                                    controller.handleOverflowIntoBody(overflow)
                                 } else {
-                                    onTitleNext()
+                                    controller.handleTitleNext()
                                 }
                             } else {
-                                onTitleChange(incoming)
+                                controller.callbacks.onTitleChange(incoming)
                             }
                         },
                         textStyle = MaterialTheme.typography.headlineLarge.copy(color = colorScheme.onSurface),
@@ -3957,7 +1794,7 @@ private fun VerticalNotePageContent(
                             imeAction = ImeAction.Next,
                         ),
                         keyboardActions = KeyboardActions(
-                            onNext = { onTitleNext() },
+                            onNext = { controller.handleTitleNext() },
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4028,9 +1865,16 @@ private fun VerticalNotePageContent(
                                     activeMatchText = activeMatchText,
                                     focusRequester = focusRequesterForSegment(seg.stableKey),
                                     semanticsLabel = semanticsLabel,
-                                    onSegmentEdit = onSegmentEdit,
+                                    onSegmentEdit = { liveSeg, prevVal, incVal ->
+                                        controller.handleInlineSegmentEdit(
+                                            liveSegment = liveSeg,
+                                            previousValue = prevVal,
+                                            incomingValue = incVal,
+                                            isHorizontalPageEdit = false,
+                                        )
+                                    },
                                     onFocusChanged = { focused, localSel ->
-                                        onSegmentFocusChanged(seg.stableKey, focused, localSel, seg)
+                                        controller.onVerticalSegmentFocusChanged(seg.stableKey, focused, localSel, seg)
                                     },
                                     onTextLayout = { layout ->
                                         segmentLayoutMap[seg.stableKey] = layout
@@ -4038,7 +1882,7 @@ private fun VerticalNotePageContent(
                                     onTopInParent = { topPx ->
                                         segmentTopPxMap[seg.stableKey] = topPx
                                     },
-                                    onPendingSelectionConsumed = onPendingSegmentSelectionConsumed,
+                                    onPendingSelectionConsumed = controller::onPendingSegmentSelectionConsumed,
                                     onLocalValueChanged = { value ->
                                         segmentValuesMap[seg.stableKey] = value
                                     },
@@ -4057,7 +1901,7 @@ private fun VerticalNotePageContent(
                                     InlineAttachmentCard(
                                         attachment = block.attachment,
                                         isDark = isDark,
-                                        onRemove = { onRemoveAttachment(block.attachment) },
+                                        onRemove = { controller.handleRemoveAttachment(block.attachment) },
                                     )
                                 }
                             }
@@ -4084,28 +1928,28 @@ private fun VerticalNotePageContent(
                     focusRequestNonce = checklistFocusRequestNonce,
                     externalChecklistVersion = uiState.externalChecklistVersion,
                     isCompletedExpanded = isCompletedExpanded,
-                    onToggleCompletedExpanded = onToggleCompletedExpanded,
-                    onToggleItem = onToggleChecklistItem,
-                    onItemContentChange = onChecklistItemContentChange,
-                    onSelectionChange = onChecklistSelectionChange,
-                    onAddItemAfter = onAddChecklistItemAfter,
-                    onSplitItem = onSplitChecklistItem,
-                    onRemoveItem = onRemoveChecklistItem,
-                    onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
-                    onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
-                    onBeginReorder = onBeginChecklistReorder,
-                    onReorderActiveItem = onReorderActiveChecklistItem,
-                    onReorderCompletedItem = onReorderCompletedChecklistItem,
-                    onFinishReorder = onFinishChecklistReorder,
-                    onDragActiveChanged = onChecklistDragActiveChanged,
-                    onDismissKeyboardForDrag = onDismissKeyboardForChecklistDrag,
-                    onRowFocused = onChecklistRowFocused,
+                    onToggleCompletedExpanded = { session.isCompletedExpanded = !session.isCompletedExpanded },
+                    onToggleItem = controller::handleToggleChecklistItem,
+                    onItemContentChange = controller::handleChecklistItemContentChange,
+                    onSelectionChange = controller::handleChecklistSelectionChange,
+                    onAddItemAfter = controller::handleAddChecklistItemAfter,
+                    onSplitItem = controller::handleSplitChecklistItem,
+                    onRemoveItem = controller::handleRemoveChecklistItem,
+                    onBackspaceEmptyItem = controller::handleBackspaceEmptyChecklistItem,
+                    onBackspaceAtStartNonEmpty = controller::handleBackspaceAtStartNonEmptyChecklistItem,
+                    onBeginReorder = { controller.callbacks.onBeginChecklistReorder() },
+                    onReorderActiveItem = { from, to -> controller.callbacks.onReorderActiveChecklistItem(from, to) },
+                    onReorderCompletedItem = { from, to -> controller.callbacks.onReorderCompletedChecklistItem(from, to) },
+                    onFinishReorder = { controller.callbacks.onFinishChecklistReorder() },
+                    onDragActiveChanged = { session.isChecklistDragActive = it },
+                    onDismissKeyboardForDrag = controller::dismissKeyboardForChecklistDrag,
+                    onRowFocused = controller::handleChecklistRowFocused,
                     onRowBlurred = { id ->
                         if (focusedChecklistItemId == id) focusedChecklistBoundsInRoot = null
-                        onChecklistRowBlurred(id)
+                        controller.onChecklistRowBlurred(id)
                     },
-                    onPendingFocusConsumed = onPendingChecklistFocusConsumed,
-                    onPendingSelectionConsumed = onPendingChecklistSelectionConsumed,
+                    onPendingFocusConsumed = controller::onPendingChecklistFocusConsumed,
+                    onPendingSelectionConsumed = controller::onPendingChecklistSelectionConsumed,
                     onFocusedRowBoundsInRoot = { topPx, bottomPx ->
                         focusedChecklistBoundsInRoot = topPx to bottomPx
                     },
@@ -4118,7 +1962,7 @@ private fun VerticalNotePageContent(
                 NoteAttachmentsSection(
                     attachments = attachments,
                     isDark = isDark,
-                    onRemoveAttachment = onRemoveAttachment,
+                    onRemoveAttachment = controller::handleRemoveAttachment,
                 )
             }
 
@@ -4144,24 +1988,9 @@ private fun VerticalNotePageContent(
 @Composable
 private fun HorizontalNotePagerContent(
     uiState: EditorUiState,
+    controller: NoteEditorController,
     showPageIndicator: Boolean,
-    bodyText: String,
-    bodySpans: List<RichTextSpan>,
-    attachments: List<NoteAttachment>,
-    bodyImeResyncNonce: Int,
-    typingStyle: RichTextStyle,
-    globalBodySelection: TextRange,
-    activeSegmentKey: String,
-    pendingSegmentFocusKey: String?,
-    pendingSegmentSelectionOverride: Pair<String, TextRange>?,
-    bodyFocusRequestNonce: Int,
-    segmentSelectionSyncNonce: Int,
-    pendingScrollToSegmentKey: String?,
-    pendingScrollToSegmentNonce: Int,
-    horizontalEditNonce: Int,
-    horizontalEditStayOnPinnedPage: Boolean,
-    isBodyFocused: Boolean,
-    hideCursorHandles: Boolean,
+    isChecklistReorderMode: Boolean,
     editedLabel: String,
     findQuery: String,
     activeMatch: FindMatch?,
@@ -4170,56 +1999,36 @@ private fun HorizontalNotePagerContent(
     activeMatchText: Color,
     hasCustomBackground: Boolean,
     isDark: Boolean,
-    fontSizeSp: Int,
-    textAlign: TextAlign,
-    titleFocusRequester: FocusRequester,
-    bodyFocusRequester: FocusRequester,
-    focusedChecklistItemId: String?,
-    pendingChecklistFocusId: String?,
-    pendingChecklistSelectionOverride: Pair<String, TextRange>?,
-    checklistFocusRequestNonce: Int,
-    isCompletedExpanded: Boolean,
-    isChecklistReorderMode: Boolean,
-    isChecklistDragActive: Boolean,
-    onTitleChange: (String) -> Unit,
-    onTitleNext: () -> Unit,
-    onOverflowIntoBody: (String) -> Unit,
-    onHorizontalPageStateChanged: (Int, List<NotePage>, Boolean) -> Unit,
-    onPageSegmentEdit: (Int, InlineTextSegment, TextFieldValue, TextFieldValue) -> SegmentEditOutcome,
-    onPageBackspaceAtStart: (NotePage) -> Unit,
-    onSegmentFocusChanged: (Int, String, Boolean, TextRange, InlineTextSegment) -> Unit,
-    onPendingSegmentFocusConsumed: (String) -> Unit,
-    onPendingSegmentSelectionConsumed: (String) -> Unit,
-    onEmptyCanvasTap: () -> Unit,
-    onClosePopovers: () -> Unit,
-    onToggleCompletedExpanded: () -> Unit,
-    onToggleChecklistItem: (String) -> Unit,
-    onChecklistItemContentChange: (String, String, List<RichTextSpan>, TextRange) -> Unit,
-    onChecklistSelectionChange: (String, TextRange) -> Unit,
-    onAddChecklistItemAfter: (afterItemId: String?, initialText: String, initialSpans: List<RichTextSpan>) -> Unit,
-    onSplitChecklistItem: (
-        itemId: String,
-        beforeText: String,
-        beforeSpans: List<RichTextSpan>,
-        afterText: String,
-        afterSpans: List<RichTextSpan>,
-        insertAfterItemId: String?,
-    ) -> Unit,
-    onRemoveChecklistItem: (String) -> Unit,
-    onBackspaceEmptyChecklistItem: (String) -> Unit,
-    onBackspaceAtStartNonEmptyChecklistItem: (String) -> Unit,
-    onBeginChecklistReorder: () -> Unit,
-    onReorderActiveChecklistItem: (Int, Int) -> Unit,
-    onReorderCompletedChecklistItem: (Int, Int) -> Unit,
-    onFinishChecklistReorder: () -> Unit,
-    onChecklistDragActiveChanged: (Boolean) -> Unit,
-    onDismissKeyboardForChecklistDrag: () -> Unit,
-    onChecklistRowFocused: (String, TextRange) -> Unit,
-    onChecklistRowBlurred: (String) -> Unit,
-    onPendingChecklistFocusConsumed: (String) -> Unit,
-    onPendingChecklistSelectionConsumed: (String) -> Unit,
-    onRemoveAttachment: (NoteAttachment) -> Unit,
 ) {
+    val session = controller.session
+    val overlay = controller.overlay
+    val bodyText = session.bodyTextFieldValue.text
+    val bodySpans = session.localSpans
+    val attachments = session.localAttachments
+    val bodyImeResyncNonce = session.bodyImeResyncNonce
+    val typingStyle = session.typingStyle
+    val globalBodySelection = session.globalBodySelection
+    val activeSegmentKey = session.activeSegmentKey
+    val pendingSegmentFocusKey = session.pendingSegmentFocusKey
+    val pendingSegmentSelectionOverride = session.pendingSegmentSelectionOverride
+    val bodyFocusRequestNonce = session.bodyFocusRequestNonce
+    val segmentSelectionSyncNonce = session.segmentSelectionSyncNonce
+    val pendingScrollToSegmentKey = session.pendingScrollToSegmentKey
+    val pendingScrollToSegmentNonce = session.pendingScrollToSegmentNonce
+    val horizontalEditNonce = session.horizontalEditNonce
+    val horizontalEditStayOnPinnedPage = session.horizontalEditStayOnPinnedPage
+    val isBodyFocused = session.isBodyFocused
+    val hideCursorHandles = overlay.hideCursorHandles
+    val fontSizeSp = session.fontSizeSp
+    val textAlign = session.textAlign
+    val titleFocusRequester = controller.titleFocusRequester
+    val bodyFocusRequester = controller.bodyFocusRequester
+    val focusedChecklistItemId = session.focusedChecklistItemId
+    val pendingChecklistFocusId = session.pendingChecklistFocusId
+    val pendingChecklistSelectionOverride = session.pendingChecklistSelectionOverride
+    val checklistFocusRequestNonce = session.checklistFocusRequestNonce
+    val isCompletedExpanded = session.isCompletedExpanded
+    val isChecklistDragActive = session.isChecklistDragActive
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -4371,7 +2180,7 @@ private fun HorizontalNotePagerContent(
 
         // Report active page & page slices up to NoteEditorScreen so `+` inserts on the visible page
         LaunchedEffect(pagerState.currentPage, pages, isCurrentPageAtCapacity) {
-            onHorizontalPageStateChanged(
+            controller.onHorizontalPageStateChanged(
                 pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
                 pages,
                 isCurrentPageAtCapacity,
@@ -4416,7 +2225,7 @@ private fun HorizontalNotePagerContent(
                     withFrameNanos { }
                     runCatching { requester.requestFocus() }
                 }
-                onPendingSegmentFocusConsumed(targetKey)
+                controller.onPendingSegmentFocusConsumed(targetKey)
                 keyboardController?.show()
             }
         }
@@ -4777,18 +2586,19 @@ private fun HorizontalNotePagerContent(
                             indication = null,
                             onClick = {
                                 if (page.isFirstPage && uiState.checklistItems.isNotEmpty()) {
-                                    onEmptyCanvasTap()
+                                    controller.handleEmptyCanvasTap()
                                 } else {
-                                    onClosePopovers()
+                                    controller.closeAllToolbarPopovers()
                                     val lastSeg = pageSegments.last()
                                     val endSel = TextRange(lastSeg.displayText.length)
                                     val prevVal = pageSegValuesMap[lastSeg.stableKey]
                                         ?: TextFieldValue(lastSeg.displayText, endSel)
-                                    val outcome = onPageSegmentEdit(
-                                        pageIndex,
-                                        lastSeg,
-                                        prevVal,
-                                        prevVal.copy(selection = endSel),
+                                    val outcome = controller.handleInlineSegmentEdit(
+                                        liveSegment = lastSeg,
+                                        previousValue = prevVal,
+                                        incomingValue = prevVal.copy(selection = endSel),
+                                        isHorizontalPageEdit = true,
+                                        horizontalPageIndex = pageIndex,
                                     )
                                     pageSegValuesMap[lastSeg.stableKey] = outcome.fieldValue
                                     runCatching { focusRequesterFor(pageIndex, lastSeg.stableKey).requestFocus() }
@@ -4796,7 +2606,13 @@ private fun HorizontalNotePagerContent(
                                 }
                             },
                         )
-                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .graphicsLayer {
+                            compositingStrategy = if (pageTopFadeStrength > 0.01f || pageBottomFadeStrength > 0.01f) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
+                        }
                         .drawWithContent {
                             drawContent()
                             if (pageTopFadeStrength > 0.01f) {
@@ -4865,15 +2681,15 @@ private fun HorizontalNotePagerContent(
                                         onValueChange = { incoming ->
                                             if (incoming.contains('\n')) {
                                                 val parts = incoming.split('\n', limit = 2)
-                                                onTitleChange(parts[0])
+                                                controller.callbacks.onTitleChange(parts[0])
                                                 val overflow = parts.getOrNull(1).orEmpty()
                                                 if (overflow.isNotEmpty()) {
-                                                    onOverflowIntoBody(overflow)
+                                                    controller.handleOverflowIntoBody(overflow)
                                                 } else {
-                                                    onTitleNext()
+                                                    controller.handleTitleNext()
                                                 }
                                             } else {
-                                                onTitleChange(incoming)
+                                                controller.callbacks.onTitleChange(incoming)
                                             }
                                         },
                                         textStyle = titleStyle,
@@ -4884,7 +2700,7 @@ private fun HorizontalNotePagerContent(
                                             imeAction = ImeAction.Next,
                                         ),
                                         keyboardActions = KeyboardActions(
-                                            onNext = { onTitleNext() },
+                                            onNext = { controller.handleTitleNext() },
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -4933,7 +2749,7 @@ private fun HorizontalNotePagerContent(
                                             "Note body page ${pageIndex + 1} section ${seg.segmentIndex + 1}"
                                         }
                                         val backspaceHandler: (() -> Unit)? = if (!page.isFirstPage && isFirstSeg) {
-                                            { onPageBackspaceAtStart(page) }
+                                            { controller.handleHorizontalPageBackspaceAtStart(page) }
                                         } else {
                                             null
                                         }
@@ -4964,10 +2780,16 @@ private fun HorizontalNotePagerContent(
                                                 focusRequester = focusRequesterFor(pageIndex, seg.stableKey),
                                                 semanticsLabel = semanticsLabel,
                                                 onSegmentEdit = { liveSeg, prevVal, incVal ->
-                                                    onPageSegmentEdit(pageIndex, liveSeg, prevVal, incVal)
+                                                    controller.handleInlineSegmentEdit(
+                                                        liveSegment = liveSeg,
+                                                        previousValue = prevVal,
+                                                        incomingValue = incVal,
+                                                        isHorizontalPageEdit = true,
+                                                        horizontalPageIndex = pageIndex,
+                                                    )
                                                 },
                                                 onFocusChanged = { focused, localSel ->
-                                                    onSegmentFocusChanged(pageIndex, seg.stableKey, focused, localSel, seg)
+                                                    controller.onHorizontalSegmentFocusChanged(pageIndex, seg.stableKey, focused, localSel, seg)
                                                 },
                                                 onTextLayout = { layout ->
                                                     pageSegLayoutMap[seg.stableKey] = layout
@@ -4975,7 +2797,7 @@ private fun HorizontalNotePagerContent(
                                                 onTopInParent = { topPx ->
                                                     pageSegTopPxMap[seg.stableKey] = topPx
                                                 },
-                                                onPendingSelectionConsumed = onPendingSegmentSelectionConsumed,
+                                                onPendingSelectionConsumed = controller::onPendingSegmentSelectionConsumed,
                                                 onLocalValueChanged = { value ->
                                                     pageSegValuesMap[seg.stableKey] = value
                                                 },
@@ -4995,7 +2817,7 @@ private fun HorizontalNotePagerContent(
                                                 InlineAttachmentCard(
                                                     attachment = block.attachment,
                                                     isDark = isDark,
-                                                    onRemove = { onRemoveAttachment(block.attachment) },
+                                                    onRemove = { controller.handleRemoveAttachment(block.attachment) },
                                                 )
                                             }
                                         }
@@ -5022,25 +2844,25 @@ private fun HorizontalNotePagerContent(
                                 focusRequestNonce = checklistFocusRequestNonce,
                                 externalChecklistVersion = uiState.externalChecklistVersion,
                                 isCompletedExpanded = isCompletedExpanded,
-                                onToggleCompletedExpanded = onToggleCompletedExpanded,
-                                onToggleItem = onToggleChecklistItem,
-                                onItemContentChange = onChecklistItemContentChange,
-                                onSelectionChange = onChecklistSelectionChange,
-                                onAddItemAfter = onAddChecklistItemAfter,
-                                onSplitItem = onSplitChecklistItem,
-                                onRemoveItem = onRemoveChecklistItem,
-                                onBackspaceEmptyItem = onBackspaceEmptyChecklistItem,
-                                onBackspaceAtStartNonEmpty = onBackspaceAtStartNonEmptyChecklistItem,
-                                onBeginReorder = onBeginChecklistReorder,
-                                onReorderActiveItem = onReorderActiveChecklistItem,
-                                onReorderCompletedItem = onReorderCompletedChecklistItem,
-                                onFinishReorder = onFinishChecklistReorder,
-                                onDragActiveChanged = onChecklistDragActiveChanged,
-                                onDismissKeyboardForDrag = onDismissKeyboardForChecklistDrag,
-                                onRowFocused = onChecklistRowFocused,
-                                onRowBlurred = onChecklistRowBlurred,
-                                onPendingFocusConsumed = onPendingChecklistFocusConsumed,
-                                onPendingSelectionConsumed = onPendingChecklistSelectionConsumed,
+                                onToggleCompletedExpanded = { session.isCompletedExpanded = !session.isCompletedExpanded },
+                                onToggleItem = controller::handleToggleChecklistItem,
+                                onItemContentChange = controller::handleChecklistItemContentChange,
+                                onSelectionChange = controller::handleChecklistSelectionChange,
+                                onAddItemAfter = controller::handleAddChecklistItemAfter,
+                                onSplitItem = controller::handleSplitChecklistItem,
+                                onRemoveItem = controller::handleRemoveChecklistItem,
+                                onBackspaceEmptyItem = controller::handleBackspaceEmptyChecklistItem,
+                                onBackspaceAtStartNonEmpty = controller::handleBackspaceAtStartNonEmptyChecklistItem,
+                                onBeginReorder = { controller.callbacks.onBeginChecklistReorder() },
+                                onReorderActiveItem = { from, to -> controller.callbacks.onReorderActiveChecklistItem(from, to) },
+                                onReorderCompletedItem = { from, to -> controller.callbacks.onReorderCompletedChecklistItem(from, to) },
+                                onFinishReorder = { controller.callbacks.onFinishChecklistReorder() },
+                                onDragActiveChanged = { session.isChecklistDragActive = it },
+                                onDismissKeyboardForDrag = controller::dismissKeyboardForChecklistDrag,
+                                onRowFocused = controller::handleChecklistRowFocused,
+                                onRowBlurred = controller::onChecklistRowBlurred,
+                                onPendingFocusConsumed = controller::onPendingChecklistFocusConsumed,
+                                onPendingSelectionConsumed = controller::onPendingChecklistSelectionConsumed,
                             )
                         }
 
@@ -5050,7 +2872,7 @@ private fun HorizontalNotePagerContent(
                             NoteAttachmentsSection(
                                 attachments = pageAttachments,
                                 isDark = isDark,
-                                onRemoveAttachment = onRemoveAttachment,
+                                onRemoveAttachment = controller::handleRemoveAttachment,
                             )
                         }
 
@@ -5234,7 +3056,7 @@ private fun InlineFindBar(
 }
 
 @Composable
-private fun EditorCircleAction(
+internal fun EditorCircleAction(
     onClick: () -> Unit,
     contentDescription: String,
     containerColor: Color,

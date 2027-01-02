@@ -2,8 +2,10 @@ package com.example.zenonotes.ui.editor
 
 import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -198,319 +200,419 @@ fun EditorBottomToolbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // Circular `+` insert button on far left
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isInsertMenuOpen) colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent,
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (isInsertMenuOpen) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        shape = CircleShape,
-                    )
-                    .clickable(onClick = onToggleInsertMenu)
-                    .semantics { contentDescription = "Insert attachment" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = null,
-                    tint = if (isInsertMenuOpen) colorScheme.primary else colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            ToolbarVerticalDivider(dividerColor)
-
-            // Undo & Redo
-            ToolbarIconButton(
-                icon = UndoArrowIcon,
-                contentDescription = "Undo",
-                enabled = canUndo,
-                onClick = onUndo,
+            ToolbarInsertAndHistoryGroup(
+                isInsertMenuOpen = isInsertMenuOpen,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                isChecklistActive = isChecklistActive,
+                dividerColor = dividerColor,
+                onToggleInsertMenu = onToggleInsertMenu,
+                onUndo = onUndo,
+                onRedo = onRedo,
+                onInsertChecklist = onInsertChecklist,
             )
-            ToolbarIconButton(
-                icon = RedoArrowIcon,
-                contentDescription = "Redo",
-                enabled = canRedo,
-                onClick = onRedo,
+            ToolbarColorControlsGroup(
+                isDark = isDark,
+                pillBg = pillBg,
+                activeTextColor = formatState.textColor,
+                isTextColorMenuOpen = isTextColorMenuOpen,
+                activeHighlight = formatState.highlightColor,
+                isHighlightColorMenuOpen = isHighlightColorMenuOpen,
+                onOpenTextColorPicker = onOpenTextColorPicker,
+                onOpenHighlightColorPicker = onOpenHighlightColorPicker,
             )
-
-            ToolbarVerticalDivider(dividerColor)
-
-            // Checklist
-            ToolbarIconButton(
-                icon = RoundedChecklistIcon,
-                contentDescription = "Checklist",
-                active = isChecklistActive,
-                onClick = onInsertChecklist,
+            ToolbarFontAndStyleGroup(
+                fontSizeSp = formatState.fontSizeSp,
+                isFontSizeMenuOpen = isFontSizeMenuOpen,
+                isBold = formatState.isBold,
+                isItalic = formatState.isItalic,
+                isUnderline = formatState.isUnderline,
+                dividerColor = dividerColor,
+                onToggleFontSizeMenu = onToggleFontSizeMenu,
+                onFontSizeAnchorCenterX = onFontSizeAnchorCenterX,
+                onToggleBold = onToggleBold,
+                onToggleItalic = onToggleItalic,
+                onToggleUnderline = onToggleUnderline,
             )
-
-            // Text color (`T` + underline bar dynamically synced to active text color)
-            val activeTextColor = formatState.textColor
-            val targetTextTint = activeTextColor
-                ?: if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface
-            val animatedTextTint by animateColorAsState(
-                targetValue = targetTextTint,
-                animationSpec = tween(durationMillis = 150),
-                label = "toolbarTextColorTint",
-            )
-            val needsContrastBackdrop = activeTextColor != null &&
-                colorContrastRatio(activeTextColor, pillBg) < 2.2f
-            val targetTextBtnBg = when {
-                needsContrastBackdrop -> if (isDark) {
-                    Color(0xFFEFECE6).copy(alpha = 0.78f)
-                } else {
-                    Color(0xFF23201D).copy(alpha = 0.76f)
-                }
-                isTextColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
-                activeTextColor != null -> colorScheme.primary.copy(alpha = 0.14f)
-                else -> Color.Transparent
-            }
-            val animatedTextBtnBg by animateColorAsState(
-                targetValue = targetTextBtnBg,
-                animationSpec = tween(durationMillis = 150),
-                label = "toolbarTextColorBg",
-            )
-            val textBtnBorderColor = when {
-                needsContrastBackdrop -> colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.45f)
-                else -> Color.Transparent
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(animatedTextBtnBg)
-                    .then(
-                        if (needsContrastBackdrop) {
-                            Modifier.border(width = 0.75.dp, color = textBtnBorderColor, shape = CircleShape)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable(onClick = onOpenTextColorPicker)
-                    .semantics { contentDescription = "Text color" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier.height(14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "T",
-                            style = TextStyle(
-                                fontSize = 14.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Serif,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            color = animatedTextTint,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(15.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(animatedTextTint),
-                    )
-                }
-            }
-
-            // Highlight color (Typographic 'A' inside rounded highlight pill + matching bottom bar)
-            val activeHighlight = formatState.highlightColor
-            val highlightPillBg = when {
-                activeHighlight != null -> activeHighlight.copy(alpha = if (isDark) 0.34f else 0.32f)
-                isHighlightColorMenuOpen -> colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.16f)
-                else -> colorScheme.onSurface.copy(alpha = if (isDark) 0.16f else 0.12f)
-            }
-            val highlightGlyphColor = when {
-                activeHighlight != null -> colorScheme.onSurface
-                isHighlightColorMenuOpen -> colorScheme.primary
-                else -> colorScheme.onSurface
-            }
-            val highlightBarColor = activeHighlight
-                ?: if (isHighlightColorMenuOpen) colorScheme.primary else colorScheme.onSurface
-
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isHighlightColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
-                            activeHighlight != null -> colorScheme.primary.copy(alpha = 0.14f)
-                            else -> Color.Transparent
-                        },
-                    )
-                    .clickable(onClick = onOpenHighlightColorPicker)
-                    .semantics { contentDescription = "Highlight color" },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 17.dp, height = 14.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(highlightPillBg),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "A",
-                            style = TextStyle(
-                                fontSize = 11.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Serif,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            ),
-                            color = highlightGlyphColor,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(15.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(highlightBarColor),
-                    )
-                }
-            }
-
-            // Font size (`16 ▾`) — opens vertical scrollable size picker above button
-            Row(
-                modifier = Modifier
-                    .height(36.dp)
-                    .onGloballyPositioned { coords ->
-                        onFontSizeAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (isFontSizeMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-                    )
-                    .clickable(onClick = onToggleFontSizeMenu)
-                    .padding(start = 10.dp, end = 6.dp)
-                    .semantics { contentDescription = "Font size ${formatState.fontSizeSp}" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${formatState.fontSizeSp}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurface,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDropDown,
-                    contentDescription = null,
-                    tint = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            ToolbarVerticalDivider(dividerColor)
-
-            // Bold, Italic, Underline (Samsung Notes–style editorial serif icons)
-            ToolbarIconButton(
-                icon = SerifBoldIcon,
-                contentDescription = "Bold",
-                active = formatState.isBold,
-                iconSize = 20.dp,
-                onClick = onToggleBold,
-            )
-            ToolbarIconButton(
-                icon = SerifItalicIcon,
-                contentDescription = "Italic",
-                active = formatState.isItalic,
-                iconSize = 20.dp,
-                onClick = onToggleItalic,
-            )
-            ToolbarIconButton(
-                icon = SerifUnderlineIcon,
-                contentDescription = "Underline",
-                active = formatState.isUnderline,
-                iconSize = 20.dp,
-                onClick = onToggleUnderline,
-            )
-
-            ToolbarVerticalDivider(dividerColor)
-
-            // Numbered list & Bullet list
-            ToolbarIconButton(
-                icon = Icons.Rounded.FormatListNumbered,
-                contentDescription = "Numbered list",
-                active = formatState.isNumberedListActive,
-                onClick = onInsertNumberedList,
-            )
-            ToolbarIconButton(
-                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                contentDescription = "Bullet list",
-                active = formatState.isBulletListActive,
-                onClick = onInsertBulletList,
-            )
-
-            ToolbarVerticalDivider(dividerColor)
-
-            // Alignment (`≡ ▾`) — opens horizontal alignment pill popup above button
-            val alignIcon = when (formatState.textAlign) {
-                TextAlign.Center -> Icons.Rounded.FormatAlignCenter
-                TextAlign.End -> Icons.AutoMirrored.Rounded.FormatAlignRight
-                else -> Icons.AutoMirrored.Rounded.FormatAlignLeft
-            }
-            Row(
-                modifier = Modifier
-                    .height(36.dp)
-                    .onGloballyPositioned { coords ->
-                        onAlignmentAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (isAlignmentMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-                    )
-                    .clickable(onClick = onToggleAlignmentMenu)
-                    .padding(horizontal = 6.dp)
-                    .semantics { contentDescription = "Text alignment" },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = alignIcon,
-                    contentDescription = null,
-                    tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurface,
-                    modifier = Modifier.size(19.dp),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDropDown,
-                    contentDescription = null,
-                    tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-
-            // Indent & Outdent
-            ToolbarIconButton(
-                icon = Icons.AutoMirrored.Rounded.FormatIndentIncrease,
-                contentDescription = "Indent",
-                onClick = onIndent,
-            )
-            ToolbarIconButton(
-                icon = Icons.AutoMirrored.Rounded.FormatIndentDecrease,
-                contentDescription = "Outdent",
-                onClick = onOutdent,
+            ToolbarListAndAlignmentGroup(
+                isNumberedListActive = formatState.isNumberedListActive,
+                isBulletListActive = formatState.isBulletListActive,
+                textAlign = formatState.textAlign,
+                isAlignmentMenuOpen = isAlignmentMenuOpen,
+                dividerColor = dividerColor,
+                onInsertNumberedList = onInsertNumberedList,
+                onInsertBulletList = onInsertBulletList,
+                onToggleAlignmentMenu = onToggleAlignmentMenu,
+                onAlignmentAnchorCenterX = onAlignmentAnchorCenterX,
+                onIndent = onIndent,
+                onOutdent = onOutdent,
             )
         }
     }
+}
+
+@Composable
+private fun ToolbarInsertAndHistoryGroup(
+    isInsertMenuOpen: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    isChecklistActive: Boolean,
+    dividerColor: Color,
+    onToggleInsertMenu: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onInsertChecklist: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    // Circular `+` insert button on far left
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(
+                if (isInsertMenuOpen) colorScheme.primary.copy(alpha = 0.18f) else Color.Transparent,
+            )
+            .border(
+                width = 1.dp,
+                color = if (isInsertMenuOpen) colorScheme.primary else colorScheme.outlineVariant.copy(alpha = 0.55f),
+                shape = CircleShape,
+            )
+            .clickable(onClick = onToggleInsertMenu)
+            .semantics { contentDescription = "Insert attachment" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            tint = if (isInsertMenuOpen) colorScheme.primary else colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+
+    ToolbarVerticalDivider(dividerColor)
+
+    ToolbarIconButton(
+        icon = UndoArrowIcon,
+        contentDescription = "Undo",
+        enabled = canUndo,
+        onClick = onUndo,
+    )
+    ToolbarIconButton(
+        icon = RedoArrowIcon,
+        contentDescription = "Redo",
+        enabled = canRedo,
+        onClick = onRedo,
+    )
+
+    ToolbarVerticalDivider(dividerColor)
+
+    ToolbarIconButton(
+        icon = RoundedChecklistIcon,
+        contentDescription = "Checklist",
+        active = isChecklistActive,
+        onClick = onInsertChecklist,
+    )
+}
+
+@Composable
+private fun ToolbarColorControlsGroup(
+    isDark: Boolean,
+    pillBg: Color,
+    activeTextColor: Color?,
+    isTextColorMenuOpen: Boolean,
+    activeHighlight: Color?,
+    isHighlightColorMenuOpen: Boolean,
+    onOpenTextColorPicker: () -> Unit,
+    onOpenHighlightColorPicker: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    // Text color (`T` + underline bar dynamically synced to active text color)
+    val targetTextTint = activeTextColor
+        ?: if (isTextColorMenuOpen) colorScheme.primary else colorScheme.onSurface
+    val animatedTextTint by animateColorAsState(
+        targetValue = targetTextTint,
+        animationSpec = tween(durationMillis = 150),
+        label = "toolbarTextColorTint",
+    )
+    val needsContrastBackdrop = activeTextColor != null &&
+        colorContrastRatio(activeTextColor, pillBg) < 2.2f
+    val targetTextBtnBg = when {
+        needsContrastBackdrop -> if (isDark) {
+            Color(0xFFEFECE6).copy(alpha = 0.78f)
+        } else {
+            Color(0xFF23201D).copy(alpha = 0.76f)
+        }
+        isTextColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
+        activeTextColor != null -> colorScheme.primary.copy(alpha = 0.14f)
+        else -> Color.Transparent
+    }
+    val animatedTextBtnBg by animateColorAsState(
+        targetValue = targetTextBtnBg,
+        animationSpec = tween(durationMillis = 150),
+        label = "toolbarTextColorBg",
+    )
+    val textBtnBorderColor = when {
+        needsContrastBackdrop -> colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.45f)
+        else -> Color.Transparent
+    }
+
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(animatedTextBtnBg)
+            .then(
+                if (needsContrastBackdrop) {
+                    Modifier.border(width = 0.75.dp, color = textBtnBorderColor, shape = CircleShape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onOpenTextColorPicker)
+            .semantics { contentDescription = "Text color" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier.height(14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "T",
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Serif,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = animatedTextTint,
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(15.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(animatedTextTint),
+            )
+        }
+    }
+
+    // Highlight color (Typographic 'A' inside rounded highlight pill + matching bottom bar)
+    val highlightPillBg = when {
+        activeHighlight != null -> activeHighlight.copy(alpha = if (isDark) 0.34f else 0.32f)
+        isHighlightColorMenuOpen -> colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.16f)
+        else -> colorScheme.onSurface.copy(alpha = if (isDark) 0.16f else 0.12f)
+    }
+    val highlightGlyphColor = when {
+        activeHighlight != null -> colorScheme.onSurface
+        isHighlightColorMenuOpen -> colorScheme.primary
+        else -> colorScheme.onSurface
+    }
+    val highlightBarColor = activeHighlight
+        ?: if (isHighlightColorMenuOpen) colorScheme.primary else colorScheme.onSurface
+
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    isHighlightColorMenuOpen -> colorScheme.primary.copy(alpha = 0.22f)
+                    activeHighlight != null -> colorScheme.primary.copy(alpha = 0.14f)
+                    else -> Color.Transparent
+                },
+            )
+            .clickable(onClick = onOpenHighlightColorPicker)
+            .semantics { contentDescription = "Highlight color" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 17.dp, height = 14.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(highlightPillBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "A",
+                    style = TextStyle(
+                        fontSize = 11.5.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Serif,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = highlightGlyphColor,
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(15.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(highlightBarColor),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolbarFontAndStyleGroup(
+    fontSizeSp: Int,
+    isFontSizeMenuOpen: Boolean,
+    isBold: Boolean,
+    isItalic: Boolean,
+    isUnderline: Boolean,
+    dividerColor: Color,
+    onToggleFontSizeMenu: () -> Unit,
+    onFontSizeAnchorCenterX: (Float) -> Unit,
+    onToggleBold: () -> Unit,
+    onToggleItalic: () -> Unit,
+    onToggleUnderline: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    // Font size (`16 ▾`) — opens vertical scrollable size picker above button
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .onGloballyPositioned { coords ->
+                onFontSizeAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
+            }
+            .clip(CircleShape)
+            .background(
+                if (isFontSizeMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+            )
+            .clickable(onClick = onToggleFontSizeMenu)
+            .padding(start = 10.dp, end = 6.dp)
+            .semantics { contentDescription = "Font size $fontSizeSp" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$fontSizeSp",
+            style = MaterialTheme.typography.labelLarge,
+            color = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurface,
+        )
+        Icon(
+            imageVector = Icons.Rounded.ArrowDropDown,
+            contentDescription = null,
+            tint = if (isFontSizeMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+
+    ToolbarVerticalDivider(dividerColor)
+
+    ToolbarIconButton(
+        icon = SerifBoldIcon,
+        contentDescription = "Bold",
+        active = isBold,
+        iconSize = 20.dp,
+        onClick = onToggleBold,
+    )
+    ToolbarIconButton(
+        icon = SerifItalicIcon,
+        contentDescription = "Italic",
+        active = isItalic,
+        iconSize = 20.dp,
+        onClick = onToggleItalic,
+    )
+    ToolbarIconButton(
+        icon = SerifUnderlineIcon,
+        contentDescription = "Underline",
+        active = isUnderline,
+        iconSize = 20.dp,
+        onClick = onToggleUnderline,
+    )
+}
+
+@Composable
+private fun ToolbarListAndAlignmentGroup(
+    isNumberedListActive: Boolean,
+    isBulletListActive: Boolean,
+    textAlign: TextAlign,
+    isAlignmentMenuOpen: Boolean,
+    dividerColor: Color,
+    onInsertNumberedList: () -> Unit,
+    onInsertBulletList: () -> Unit,
+    onToggleAlignmentMenu: () -> Unit,
+    onAlignmentAnchorCenterX: (Float) -> Unit,
+    onIndent: () -> Unit,
+    onOutdent: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    ToolbarVerticalDivider(dividerColor)
+
+    ToolbarIconButton(
+        icon = Icons.Rounded.FormatListNumbered,
+        contentDescription = "Numbered list",
+        active = isNumberedListActive,
+        onClick = onInsertNumberedList,
+    )
+    ToolbarIconButton(
+        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+        contentDescription = "Bullet list",
+        active = isBulletListActive,
+        onClick = onInsertBulletList,
+    )
+
+    ToolbarVerticalDivider(dividerColor)
+
+    val alignIcon = when (textAlign) {
+        TextAlign.Center -> Icons.Rounded.FormatAlignCenter
+        TextAlign.End -> Icons.AutoMirrored.Rounded.FormatAlignRight
+        else -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+    }
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .onGloballyPositioned { coords ->
+                onAlignmentAnchorCenterX(coords.positionInRoot().x + coords.size.width / 2f)
+            }
+            .clip(CircleShape)
+            .background(
+                if (isAlignmentMenuOpen) colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+            )
+            .clickable(onClick = onToggleAlignmentMenu)
+            .padding(horizontal = 6.dp)
+            .semantics { contentDescription = "Text alignment" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = alignIcon,
+            contentDescription = null,
+            tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurface,
+            modifier = Modifier.size(19.dp),
+        )
+        Icon(
+            imageVector = Icons.Rounded.ArrowDropDown,
+            contentDescription = null,
+            tint = if (isAlignmentMenuOpen) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+
+    ToolbarIconButton(
+        icon = Icons.AutoMirrored.Rounded.FormatIndentIncrease,
+        contentDescription = "Indent",
+        onClick = onIndent,
+    )
+    ToolbarIconButton(
+        icon = Icons.AutoMirrored.Rounded.FormatIndentDecrease,
+        contentDescription = "Outdent",
+        onClick = onOutdent,
+    )
 }
 
 /**
@@ -594,7 +696,7 @@ internal val RedoArrowIcon: ImageVector by lazy {
 /**
  * Custom soft-cornered rounded square checklist icon with a centered rounded checkmark.
  */
-private val RoundedChecklistIcon: ImageVector by lazy {
+internal val RoundedChecklistIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "RoundedChecklist",
         defaultWidth = 24.dp,
@@ -644,7 +746,7 @@ private fun colorContrastRatio(a: Color, b: Color): Float {
  * Refined editorial serif Bold 'B' icon inspired by Samsung Notes:
  * firm vertical stem, crisp top/bottom left serifs, refined bowl stroke contrast, and slim height.
  */
-private val SerifBoldIcon: ImageVector by lazy {
+internal val SerifBoldIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "SerifBold",
         defaultWidth = 24.dp,
@@ -692,7 +794,7 @@ private val SerifBoldIcon: ImageVector by lazy {
 /**
  * Slender, graceful slanted editorial serif Italic 'I' with crisp top and bottom serifs.
  */
-private val SerifItalicIcon: ImageVector by lazy {
+internal val SerifItalicIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "SerifItalic",
         defaultWidth = 24.dp,
@@ -734,7 +836,7 @@ private val SerifItalicIcon: ImageVector by lazy {
  * Sleek editorial serif Underline 'U' with subtle top serifs, refined bottom curve,
  * and a thin, crisp rounded-cap horizontal underline bar centered cleanly beneath.
  */
-private val SerifUnderlineIcon: ImageVector by lazy {
+internal val SerifUnderlineIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "SerifUnderline",
         defaultWidth = 24.dp,
@@ -845,6 +947,7 @@ fun InsertAttachmentPopoverOverlay(
     onAddAudioFile: () -> Unit,
     onOpenCamera: () -> Unit,
     modifier: Modifier = Modifier,
+    visibleState: MutableTransitionState<Boolean>? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val menuBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
@@ -865,32 +968,30 @@ fun InsertAttachmentPopoverOverlay(
             )
         }
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(ZenoMotion.glideTween(280)) +
-                scaleIn(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialScale = 0.88f,
-                    transformOrigin = TransformOrigin(0.08f, 1f),
-                ) +
-                slideInVertically(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialOffsetY = { it / 6 },
-                ),
-            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
-                scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetScale = 0.92f,
-                    transformOrigin = TransformOrigin(0.08f, 1f),
-                ) +
-                slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetOffsetY = { it / 6 },
-                ),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 14.dp, bottom = 74.dp),
-        ) {
+        val enterAnim = fadeIn(ZenoMotion.glideTween(280)) +
+            scaleIn(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(0.08f, 1f),
+            ) +
+            slideInVertically(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialOffsetY = { it / 6 },
+            )
+        val exitAnim = fadeOut(ZenoMotion.glideExitTween(210)) +
+            scaleOut(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetScale = 0.92f,
+                transformOrigin = TransformOrigin(0.08f, 1f),
+            ) +
+            slideOutVertically(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetOffsetY = { it / 6 },
+            )
+        val menuMod = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 14.dp, bottom = 74.dp)
+        val menuBody: @Composable AnimatedVisibilityScope.() -> Unit = {
             Surface(
                 modifier = Modifier
                     .width(214.dp)
@@ -943,6 +1044,11 @@ fun InsertAttachmentPopoverOverlay(
                 }
             }
         }
+        if (visibleState != null) {
+            AnimatedVisibility(visibleState = visibleState, enter = enterAnim, exit = exitAnim, modifier = menuMod, content = menuBody)
+        } else {
+            AnimatedVisibility(visible = expanded, enter = enterAnim, exit = exitAnim, modifier = menuMod, content = menuBody)
+        }
     }
 }
 
@@ -989,6 +1095,7 @@ fun FontSizePickerPopoverOverlay(
     onSelectFontSize: (Int) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    visibleState: MutableTransitionState<Boolean>? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -1031,33 +1138,31 @@ fun FontSizePickerPopoverOverlay(
         )
         val originX = ((targetCenterPx - clampedLeftPx) / popupWidthPx).coerceIn(0.18f, 0.82f)
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(ZenoMotion.glideTween(280)) +
-                scaleIn(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialScale = 0.88f,
-                    transformOrigin = TransformOrigin(originX, 1f),
-                ) +
-                slideInVertically(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialOffsetY = { it / 7 },
-                ),
-            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
-                scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetScale = 0.92f,
-                    transformOrigin = TransformOrigin(originX, 1f),
-                ) +
-                slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetOffsetY = { it / 7 },
-                ),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
-                .padding(bottom = 74.dp),
-        ) {
+        val enterAnim = fadeIn(ZenoMotion.glideTween(280)) +
+            scaleIn(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(originX, 1f),
+            ) +
+            slideInVertically(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialOffsetY = { it / 7 },
+            )
+        val exitAnim = fadeOut(ZenoMotion.glideExitTween(210)) +
+            scaleOut(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetScale = 0.92f,
+                transformOrigin = TransformOrigin(originX, 1f),
+            ) +
+            slideOutVertically(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetOffsetY = { it / 7 },
+            )
+        val popupMod = Modifier
+            .align(Alignment.BottomStart)
+            .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
+            .padding(bottom = 74.dp)
+        val popupBody: @Composable AnimatedVisibilityScope.() -> Unit = {
             Surface(
                 modifier = Modifier
                     .width(popupWidth)
@@ -1113,6 +1218,11 @@ fun FontSizePickerPopoverOverlay(
                 }
             }
         }
+        if (visibleState != null) {
+            AnimatedVisibility(visibleState = visibleState, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
+        } else {
+            AnimatedVisibility(visible = expanded, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
+        }
     }
 }
 
@@ -1129,6 +1239,7 @@ fun AlignmentPickerPopoverOverlay(
     onSelectAlignment: (TextAlign) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    visibleState: MutableTransitionState<Boolean>? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -1168,33 +1279,31 @@ fun AlignmentPickerPopoverOverlay(
         )
         val originX = ((targetCenterPx - clampedLeftPx) / popupWidthPx).coerceIn(0.15f, 0.85f)
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = fadeIn(ZenoMotion.glideTween(280)) +
-                scaleIn(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialScale = 0.88f,
-                    transformOrigin = TransformOrigin(originX, 1f),
-                ) +
-                slideInVertically(
-                    animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-                    initialOffsetY = { it / 4 },
-                ),
-            exit = fadeOut(ZenoMotion.glideExitTween(210)) +
-                scaleOut(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetScale = 0.92f,
-                    transformOrigin = TransformOrigin(originX, 1f),
-                ) +
-                slideOutVertically(
-                    animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-                    targetOffsetY = { it / 4 },
-                ),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
-                .padding(bottom = 74.dp),
-        ) {
+        val enterAnim = fadeIn(ZenoMotion.glideTween(280)) +
+            scaleIn(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(originX, 1f),
+            ) +
+            slideInVertically(
+                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+                initialOffsetY = { it / 4 },
+            )
+        val exitAnim = fadeOut(ZenoMotion.glideExitTween(210)) +
+            scaleOut(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetScale = 0.92f,
+                transformOrigin = TransformOrigin(originX, 1f),
+            ) +
+            slideOutVertically(
+                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+                targetOffsetY = { it / 4 },
+            )
+        val popupMod = Modifier
+            .align(Alignment.BottomStart)
+            .offset { IntOffset(clampedLeftPx.roundToInt(), 0) }
+            .padding(bottom = 74.dp)
+        val popupBody: @Composable AnimatedVisibilityScope.() -> Unit = {
             Surface(
                 modifier = Modifier
                     .width(popupWidth)
@@ -1249,6 +1358,11 @@ fun AlignmentPickerPopoverOverlay(
                     }
                 }
             }
+        }
+        if (visibleState != null) {
+            AnimatedVisibility(visibleState = visibleState, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
+        } else {
+            AnimatedVisibility(visible = expanded, enter = enterAnim, exit = exitAnim, modifier = popupMod, content = popupBody)
         }
     }
 }

@@ -52,6 +52,7 @@ class FirestoreSyncManager(
     private val syncMutex = Mutex()
     private val isApplyingRemote = AtomicBoolean(false)
     private val firstFrameRendered = CompletableDeferred<Unit>()
+    private val uiTransitionBusy = MutableStateFlow(false)
 
     private val _syncState = MutableStateFlow(SyncUiState())
     val syncState: StateFlow<SyncUiState> = _syncState.asStateFlow()
@@ -81,9 +82,11 @@ class FirestoreSyncManager(
         }
 
         // React to auth & autoSyncEnabled changes ONLY after the first Home screen frame has been drawn
+        // and any active editor-open / keyboard-rise transition has finished.
         scope.launch {
             firstFrameRendered.await()
-            delay(150L)
+            delay(STARTUP_SYNC_DEFER_MS)
+            uiTransitionBusy.first { !it }
 
             combine(
                 authUserFlow,
@@ -106,6 +109,7 @@ class FirestoreSyncManager(
                     }
 
                     if (autoSyncEnabled) {
+                        uiTransitionBusy.first { !it }
                         attachRealtimeSync(uid)
                         syncNowInternal(uid = uid, manualTrigger = false)
                     } else {
@@ -119,6 +123,10 @@ class FirestoreSyncManager(
         if (!firstFrameRendered.isCompleted) {
             firstFrameRendered.complete(Unit)
         }
+    }
+
+    fun setUiTransitionBusy(busy: Boolean) {
+        uiTransitionBusy.value = busy
     }
 
     fun updateResolvedSystemDark(isDark: Boolean) {
@@ -144,6 +152,9 @@ class FirestoreSyncManager(
     }
 
     private suspend fun syncNowInternal(uid: String, manualTrigger: Boolean): Result<Unit> {
+        if (!manualTrigger) {
+            uiTransitionBusy.first { !it }
+        }
         val db = firestoreOrNull()
             ?: return Result.failure(IllegalStateException("Firebase is not initialized."))
 
@@ -458,5 +469,6 @@ class FirestoreSyncManager(
 
     companion object {
         private const val TAG = "FirestoreSyncManager"
+        internal const val STARTUP_SYNC_DEFER_MS = 850L
     }
 }

@@ -14,6 +14,7 @@ import com.example.zenonotes.ui.editor.HandleScaledDensity
 import com.example.zenonotes.ui.editor.resolveChecklistReorderMode
 import com.example.zenonotes.ui.editor.resolveEditorCardVisibleBottomPx
 import com.example.zenonotes.ui.editor.shouldShowChecklistReorderAction
+import com.example.zenonotes.ui.editor.shouldKeepLazyOverlayMounted
 import com.example.zenonotes.data.local.ChecklistCodec
 import com.example.zenonotes.data.local.ChecklistItem
 import com.example.zenonotes.data.local.ChecklistOperations
@@ -1173,6 +1174,48 @@ class EditorFeaturesUnitTest {
         assertEquals("Instant body text", existingState.content)
         assertEquals("sage", existingState.colorKey)
         assertTrue(existingState.isPinned)
+    }
+
+    @Test
+    fun lazyMountedOverlayStaysMountedOnlyWhileVisibleOrAnimatingOut() {
+        // Hidden & idle & settled closed -> do not mount on cold editor open
+        assertFalse(
+            shouldKeepLazyOverlayMounted(
+                visible = false,
+                isIdle = true,
+                currentState = false,
+            ),
+        )
+        // Becoming visible -> mount immediately
+        assertTrue(
+            shouldKeepLazyOverlayMounted(
+                visible = true,
+                isIdle = true,
+                currentState = false,
+            ),
+        )
+        // Closing while exit transition is still running -> keep mounted until exit completes
+        assertTrue(
+            shouldKeepLazyOverlayMounted(
+                visible = false,
+                isIdle = false,
+                currentState = true,
+            ),
+        )
+        assertTrue(
+            shouldKeepLazyOverlayMounted(
+                visible = false,
+                isIdle = true,
+                currentState = true,
+            ),
+        )
+        assertTrue(
+            shouldKeepLazyOverlayMounted(
+                visible = false,
+                isIdle = false,
+                currentState = false,
+            ),
+        )
     }
 
     private class FakeNoteDao(vararg initial: NoteEntity) : NoteDao {

@@ -2,6 +2,7 @@ package com.example.zenonotes.ui.editor
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -90,6 +91,7 @@ fun EditorOverflowMenuOverlay(
     onSelectPageView: (EditorPageViewMode) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    visibleState: MutableTransitionState<Boolean>? = null,
 ) {
     val isDark = LocalIsDarkTheme.current
     val colorScheme = MaterialTheme.colorScheme
@@ -123,23 +125,22 @@ fun EditorOverflowMenuOverlay(
             )
         }
 
-        AnimatedVisibility(
-            visible = expanded,
-            enter = scaleIn(
-                initialScale = 0.90f,
-                transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
-            ) + fadeIn(ZenoMotion.glideTween(280)),
-            exit = scaleOut(
-                targetScale = 0.94f,
-                transformOrigin = TransformOrigin(1f, 0f),
-                animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
-            ) + fadeOut(ZenoMotion.glideExitTween(200)),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 60.dp, end = 14.dp),
-        ) {
+        val menuEnter = scaleIn(
+            initialScale = 0.90f,
+            transformOrigin = TransformOrigin(1f, 0f),
+            animationSpec = ZenoMotion.glideTween(ZenoMotion.DURATION_ENTER),
+        ) + fadeIn(ZenoMotion.glideTween(280))
+        val menuExit = scaleOut(
+            targetScale = 0.94f,
+            transformOrigin = TransformOrigin(1f, 0f),
+            animationSpec = ZenoMotion.glideExitTween(ZenoMotion.DURATION_EXIT),
+        ) + fadeOut(ZenoMotion.glideExitTween(200))
+        val menuModifier = Modifier
+            .align(Alignment.TopEnd)
+            .statusBarsPadding()
+            .padding(top = 60.dp, end = 14.dp)
+
+        val menuContent: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit = {
             Surface(
                 modifier = Modifier
                     .width(248.dp)
@@ -421,6 +422,23 @@ fun EditorOverflowMenuOverlay(
                     )
                 }
             }
+        }
+        if (visibleState != null) {
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter = menuEnter,
+                exit = menuExit,
+                modifier = menuModifier,
+                content = menuContent,
+            )
+        } else {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = menuEnter,
+                exit = menuExit,
+                modifier = menuModifier,
+                content = menuContent,
+            )
         }
     }
 }
