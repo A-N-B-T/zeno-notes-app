@@ -233,7 +233,7 @@ enum class NotePaperTone(
         darkCard = Color(0xFF21201E),
         darkEditor = Color(0xFF161514),
         swatchLight = Color(0xFFFAF9F4),
-        swatchDark = Color(0xFF252421),
+        swatchDark = Color(0xFF2B2926),
     ),
     LINEN(
         key = "linen",
@@ -242,8 +242,8 @@ enum class NotePaperTone(
         lightEditor = Color(0xFFF0E8DD),
         darkCard = Color(0xFF2B2520),
         darkEditor = Color(0xFF211C18),
-        swatchLight = Color(0xFFE8D9C5),
-        swatchDark = Color(0xFF3B3128),
+        swatchLight = Color(0xFFB58E63),
+        swatchDark = Color(0xFFA6825B),
     ),
     SAGE(
         key = "sage",
@@ -252,8 +252,8 @@ enum class NotePaperTone(
         lightEditor = Color(0xFFE9EDE5),
         darkCard = Color(0xFF202621),
         darkEditor = Color(0xFF171C18),
-        swatchLight = Color(0xFFD6E0D0),
-        swatchDark = Color(0xFF2D382E),
+        swatchLight = Color(0xFF729B79),
+        swatchDark = Color(0xFF628A69),
     ),
     MIST(
         key = "mist",
@@ -262,8 +262,8 @@ enum class NotePaperTone(
         lightEditor = Color(0xFFE8ECEF),
         darkCard = Color(0xFF1F2429),
         darkEditor = Color(0xFF161A1E),
-        swatchLight = Color(0xFFD2DCE4),
-        swatchDark = Color(0xFF2B343D),
+        swatchLight = Color(0xFF6F95B3),
+        swatchDark = Color(0xFF5E84A1),
     ),
     CLAY(
         key = "clay",
@@ -272,8 +272,8 @@ enum class NotePaperTone(
         lightEditor = Color(0xFFF1E7E3),
         darkCard = Color(0xFF2B2220),
         darkEditor = Color(0xFF201917),
-        swatchLight = Color(0xFFE5CEC7),
-        swatchDark = Color(0xFF3E2E2A),
+        swatchLight = Color(0xFFC07F72),
+        swatchDark = Color(0xFFAD6D60),
     ),
     DUSK(
         key = "dusk",
@@ -282,8 +282,8 @@ enum class NotePaperTone(
         lightEditor = Color(0xFFECE8F0),
         darkCard = Color(0xFF25222A),
         darkEditor = Color(0xFF1B1820),
-        swatchLight = Color(0xFFDAD3E4),
-        swatchDark = Color(0xFF342E3D),
+        swatchLight = Color(0xFF947EB3),
+        swatchDark = Color(0xFF846EA3),
     );
 
     fun cardColor(isDark: Boolean): Color = if (isDark) darkCard else lightCard

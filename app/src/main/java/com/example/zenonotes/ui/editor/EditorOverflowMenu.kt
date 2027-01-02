@@ -288,9 +288,15 @@ fun EditorOverflowMenuOverlay(
                                             .background(swatchColor)
                                             .then(
                                                 if (!isSelected) {
+                                                    val borderWidth = if (tone == NotePaperTone.DEFAULT) 1.dp else 0.75.dp
+                                                    val borderColor = if (tone == NotePaperTone.DEFAULT) {
+                                                        colorScheme.outline.copy(alpha = if (isDark) 0.55f else 0.45f)
+                                                    } else {
+                                                        colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.65f)
+                                                    }
                                                     Modifier.border(
-                                                        width = 0.75.dp,
-                                                        color = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.75f),
+                                                        width = borderWidth,
+                                                        color = borderColor,
                                                         shape = CircleShape,
                                                     )
                                                 } else {

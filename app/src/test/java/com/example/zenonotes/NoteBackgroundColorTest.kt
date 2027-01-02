@@ -144,4 +144,28 @@ class NoteBackgroundColorTest {
         assertEquals(ZenoLightColorScheme.surface, ZenoLightColorScheme.background)
         assertEquals(ZenoDarkColorScheme.surface, ZenoDarkColorScheme.background)
     }
+
+    @Test
+    fun noteBackgroundMenuSwatches_areVisiblyDistinctWithoutChangingPaperCardIntensity() {
+        val lightMenuContainer = ZenoLightColorScheme.surfaceContainer
+        val darkMenuContainer = ZenoDarkColorScheme.surfaceContainer
+
+        for (tone in NotePaperTone.entries.filter { it != NotePaperTone.DEFAULT }) {
+            // Menu swatches stand out clearly from the menu container in both Light and Dark modes
+            val lightSwatchContrast = contrastRatio(tone.swatchColor(false), lightMenuContainer)
+            val darkSwatchContrast = contrastRatio(tone.swatchColor(true), darkMenuContainer)
+            assertTrue(
+                "Expected visible light menu swatch for ${tone.key}, contrast=$lightSwatchContrast",
+                lightSwatchContrast >= 2.2f,
+            )
+            assertTrue(
+                "Expected visible dark menu swatch for ${tone.key}, contrast=$darkSwatchContrast",
+                darkSwatchContrast >= 3.0f,
+            )
+
+            // Actual note paper surfaces remain gentle & readable (unchanged light/dark paper intensity)
+            assertTrue(tone.cardColor(false).luminance() >= 0.80f)
+            assertTrue(tone.cardColor(true).luminance() <= 0.04f)
+        }
+    }
 }
