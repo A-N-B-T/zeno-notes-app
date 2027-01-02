@@ -60,7 +60,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.exp
 
-internal const val SCROLL_JUMP_IDLE_HIDE_DELAY_MS = 2_500L
+internal const val SCROLL_JUMP_IDLE_HIDE_DELAY_MS = 2_000L
 internal const val SCROLL_JUMP_POST_ACTION_HIDE_DELAY_MS = 1_750L
 internal const val SCROLL_JUMP_DEFAULT_DEADZONE_PX = 30f
 internal const val SCROLL_JUMP_BASE_STIFFNESS = 220f
