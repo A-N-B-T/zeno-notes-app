@@ -14,7 +14,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -106,7 +105,6 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -147,9 +145,7 @@ import com.example.zenonotes.data.local.RichTextSpan
 import com.example.zenonotes.data.local.RichTextSpanEngine
 import com.example.zenonotes.data.preferences.EditorPageViewMode
 import com.example.zenonotes.ui.theme.LocalIsDarkTheme
-import com.example.zenonotes.ui.theme.NotePaperTone
 import com.example.zenonotes.ui.theme.ZenoMotion
-import com.example.zenonotes.ui.theme.parseCustomNoteColorArgb
 import com.example.zenonotes.ui.theme.resolveNoteSurfaceColors
 import com.example.zenonotes.ui.util.FindMatch
 import com.example.zenonotes.ui.util.FindSection
@@ -197,19 +193,15 @@ internal fun resolveChecklistReorderMode(
 
 /**
  * In both Light Mode and Dark Mode, keep the outer editor frame strictly on the neutral base
- * `colorScheme.surface` whenever the note uses its default background (no per-note custom color
- * or custom photo), regardless of the active Color theme / accent color. Per-note custom colors
- * and photos retain their existing ambient backdrop.
+ * `colorScheme.surface` (`#F6F4EE` light / `#161514` dark) for default and colored notes alike —
+ * never painting the app's Color theme (`primaryAccent`) or an ambient color wash behind the
+ * rounded note card. Custom photo backgrounds still render their own softly blurred photo aura
+ * cleanly over `colorScheme.surface` without any Color theme bleed.
  */
 internal fun shouldDrawEditorAmbientTint(
     colorKey: String?,
     backgroundUri: String?,
-): Boolean {
-    val hasPerNoteColor = parseCustomNoteColorArgb(colorKey) != null ||
-        NotePaperTone.fromKey(colorKey) != NotePaperTone.DEFAULT
-    val hasCustomPhoto = !backgroundUri.isNullOrBlank()
-    return hasPerNoteColor || hasCustomPhoto
-}
+): Boolean = false
 
 internal const val EDITOR_CARD_CORNER_RADIUS_DP = 24f
 
@@ -547,11 +539,6 @@ fun NoteEditorScreen(
         animationSpec = tween(durationMillis = 220),
         label = "editorCardBackground",
     )
-    val animatedAmbientTint by animateColorAsState(
-        targetValue = resolvedSurfaceColors.ambientTint,
-        animationSpec = tween(durationMillis = 260),
-        label = "editorAmbientTint",
-    )
 
     // Load custom background image & softly blurred ambient bitmap asynchronously
     val cardBackgroundBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uiState.backgroundUri) {
@@ -592,11 +579,6 @@ fun NoteEditorScreen(
     val liveImeAboveNavInsets = WindowInsets.ime.exclude(navBarInsets)
     val liveBottomImeInsets = navBarInsets.union(WindowInsets.ime)
 
-    val showEditorAmbientTint = shouldDrawEditorAmbientTint(
-        colorKey = uiState.colorKey,
-        backgroundUri = uiState.backgroundUri,
-    )
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -607,12 +589,10 @@ fun NoteEditorScreen(
                 overlay.rootTopPx = rootPos.y
             },
     ) {
-        // Layer 1: Subtle softly blurred ambient backdrop behind the rounded note card frame
+        // Layer 1: Softly blurred custom photo aura behind the rounded note card frame (only when
+        // a custom background photo is set; default and colored notes stay strictly on neutral `surface`)
         AmbientEditorBackdrop(
             isDark = isDark,
-            showAmbientTint = showEditorAmbientTint,
-            ambientTint = animatedAmbientTint,
-            primaryAccent = colorScheme.primary,
             surfaceBase = colorScheme.surface,
             ambientBitmap = displayedAmbientBitmap,
             imageAlpha = backgroundImageAlpha,
@@ -1006,131 +986,45 @@ private fun EditorNoteCardContainer(
 @Composable
 private fun AmbientEditorBackdrop(
     isDark: Boolean,
-    showAmbientTint: Boolean,
-    ambientTint: Color,
-    primaryAccent: Color,
     surfaceBase: Color,
     ambientBitmap: ImageBitmap?,
     imageAlpha: Float,
     modifier: Modifier = Modifier,
 ) {
-    val ambientAlpha by animateFloatAsState(
-        targetValue = if (showAmbientTint) 1f else 0f,
-        animationSpec = tween(durationMillis = 260),
-        label = "editorAmbientAlpha",
-    )
-
-    Box(modifier = modifier) {
-        // Subtle ambient tone bloom around the rounded note card frame (only when the note has
-        // a per-note custom color or custom photo; default notes stay strictly on neutral `surface`).
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            if (ambientAlpha > 0.005f) {
-                if (isDark) {
-                    val topGlowAlpha = 0.24f * ambientAlpha
-                    val bottomGlowAlpha = 0.18f * ambientAlpha
-
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                ambientTint.copy(alpha = topGlowAlpha),
-                                primaryAccent.copy(alpha = topGlowAlpha * 0.45f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.22f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.65f,
-                        ),
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                primaryAccent.copy(alpha = bottomGlowAlpha),
-                                ambientTint.copy(alpha = bottomGlowAlpha * 0.5f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.84f, size.height * 0.88f),
-                            radius = size.maxDimension * 0.68f,
-                        ),
-                    )
-                } else {
-                    val lightBloomTone = if (ambientTint.luminance() > 0.86f) {
-                        primaryAccent
-                    } else {
-                        ambientTint
-                    }
-
-                    // Soft atmospheric edge vignette so the bright paper card lifts cleanly off the canvas
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to primaryAccent.copy(alpha = 0.16f * ambientAlpha),
-                                0.45f to Color.Transparent,
-                                1.00f to primaryAccent.copy(alpha = 0.18f * ambientAlpha),
-                            ),
-                        ),
-                    )
-                    // Top-left warm ambient glow
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                lightBloomTone.copy(alpha = 0.42f * ambientAlpha),
-                                primaryAccent.copy(alpha = 0.22f * ambientAlpha),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.18f, size.height * 0.10f),
-                            radius = size.maxDimension * 0.68f,
-                        ),
-                    )
-                    // Bottom-right warm ambient glow
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                primaryAccent.copy(alpha = 0.38f * ambientAlpha),
-                                lightBloomTone.copy(alpha = 0.20f * ambientAlpha),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.86f, size.height * 0.90f),
-                            radius = size.maxDimension * 0.72f,
-                        ),
-                    )
-                }
-            }
+    // Default and colored notes stay strictly on neutral `colorScheme.surface` (`#F6F4EE` light /
+    // `#161514` dark) without any Color theme (`primary`) or ambient gradient wash. Only custom
+    // photo backgrounds render a softly blurred photo aura over `surfaceBase`.
+    if (ambientBitmap != null && imageAlpha > 0.005f) {
+        val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(26.dp)
+        } else {
+            Modifier
         }
-
-        // Softly blurred custom background image ambient aura behind the rounded card frame
-        if (ambientBitmap != null && imageAlpha > 0.005f) {
-            val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier.blur(26.dp)
-            } else {
-                Modifier
-            }
+        Box(
+            modifier = modifier.alpha(imageAlpha),
+        ) {
+            Image(
+                bitmap = ambientBitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(blurModifier)
+                    .alpha(if (isDark) 0.56f else 0.46f),
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(imageAlpha),
-            ) {
-                Image(
-                    bitmap = ambientBitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier)
-                        .alpha(if (isDark) 0.56f else 0.46f),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to surfaceBase.copy(alpha = if (isDark) 0.46f else 0.48f),
-                                    0.5f to surfaceBase.copy(alpha = if (isDark) 0.26f else 0.30f),
-                                    1.0f to surfaceBase.copy(alpha = if (isDark) 0.48f else 0.52f),
-                                ),
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to surfaceBase.copy(alpha = if (isDark) 0.46f else 0.48f),
+                                0.5f to surfaceBase.copy(alpha = if (isDark) 0.26f else 0.30f),
+                                1.0f to surfaceBase.copy(alpha = if (isDark) 0.48f else 0.52f),
                             ),
                         ),
-                )
-            }
+                    ),
+            )
         }
     }
 }

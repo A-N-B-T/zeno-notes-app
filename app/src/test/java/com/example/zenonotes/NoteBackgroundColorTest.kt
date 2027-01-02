@@ -93,30 +93,37 @@ class NoteBackgroundColorTest {
     }
 
     @Test
-    fun editorOuterFrame_staysNeutralForDefaultNotesAndPreservesCustomBackgrounds() {
-        // Default background notes (in both Light and Dark Mode) must not apply accent tinting over neutral surface
+    fun editorOuterFrame_staysNeutralAcrossDefaultColoredAndPhotoNotes() {
+        // Default background notes (in both Light and Dark Mode) never draw accent/color tinting
         assertFalse(shouldDrawEditorAmbientTint(colorKey = "default", backgroundUri = null))
         assertFalse(shouldDrawEditorAmbientTint(colorKey = "", backgroundUri = null))
         assertFalse(shouldDrawEditorAmbientTint(colorKey = null, backgroundUri = ""))
 
-        // Per-note preset color or custom color retains its ambient backdrop
-        for (tone in NotePaperTone.entries.filter { it != NotePaperTone.DEFAULT }) {
-            assertTrue(
-                "Expected ambient tint for per-note tone ${tone.key}",
+        // Per-note preset colors and custom colors also stay strictly on neutral surface
+        // (no app Color theme / primaryAccent wash behind the rounded note card)
+        for (tone in NotePaperTone.entries) {
+            assertFalse(
+                "Expected no ambient accent tint for per-note tone ${tone.key}",
                 shouldDrawEditorAmbientTint(colorKey = tone.key, backgroundUri = null),
             )
         }
-        assertTrue(
+        assertFalse(
             shouldDrawEditorAmbientTint(
                 colorKey = encodeCustomNoteColorKey(0xFF4C7498),
                 backgroundUri = null,
             ),
         )
 
-        // Per-note custom photo retains its ambient backdrop even with default colorKey
-        assertTrue(
+        // Custom photo backgrounds also never bleed Color theme tint behind the blurred photo aura
+        assertFalse(
             shouldDrawEditorAmbientTint(
                 colorKey = "default",
+                backgroundUri = "/data/user/0/com.example.zenonotes/files/note_backgrounds/bg.jpg",
+            ),
+        )
+        assertFalse(
+            shouldDrawEditorAmbientTint(
+                colorKey = NotePaperTone.SAGE.key,
                 backgroundUri = "/data/user/0/com.example.zenonotes/files/note_backgrounds/bg.jpg",
             ),
         )
