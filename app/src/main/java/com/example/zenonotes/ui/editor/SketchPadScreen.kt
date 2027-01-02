@@ -915,7 +915,7 @@ private fun SketchBottomToolBar(
                     )
                 }
 
-                // Tapered Brush-Stroke Wedge size slider (press-to-expand spring, 46dp touch target)
+                // Tapered Brush-Stroke Wedge size slider (press-to-expand spring, 48dp touch target)
                 TaperedBrushWedgeSlider(
                     value = strokeSizePx,
                     valueRange = SKETCH_MIN_STROKE_PX..SKETCH_MAX_STROKE_PX,
@@ -925,7 +925,7 @@ private fun SketchBottomToolBar(
                     onValueChangeFinished = onStrokeSizeChangeFinished,
                     modifier = Modifier
                         .weight(1f)
-                        .height(46.dp)
+                        .height(48.dp)
                         .onGloballyPositioned { coords ->
                             wedgeRootX = coords.positionInRoot().x
                             wedgeWidthPx = coords.size.width.toFloat()
@@ -957,8 +957,8 @@ private fun SketchBottomToolBar(
 
 /**
  * Custom Compose Canvas Tapered Brush-Stroke Wedge slider:
- * - Organic G1-continuous teardrop/wedge silhouette tapering from ~3.5.dp on the left to ~21.dp on the right at rest.
- * - Expands smoothly on press & drag via spring animation up to ~29.dp at the thick end.
+ * - Organic G1-continuous teardrop/wedge silhouette tapering from ~5.5.dp on the left to ~27.dp on the right at rest.
+ * - Expands smoothly on press & drag via spring animation up to ~35.dp at the thick end.
  * - Clean solid fill up to the current size (no external thumb or hairline).
  */
 @Composable
@@ -1029,9 +1029,9 @@ private fun TaperedBrushWedgeSlider(
         val h = size.height
         if (w <= 4f || h <= 4f) return@Canvas
 
-        // Medium-thick resting profile: ~3.5.dp left -> ~21.dp right; Pressed/dragging: ~4.5.dp left -> ~29.dp right
-        val rLeft = (1.75f + 0.5f * expandProgress).dp.toPx()
-        val rRight = (10.5f + 4.0f * expandProgress).dp.toPx().coerceAtMost(h * 0.46f)
+        // Thicker resting profile: ~5.5.dp left -> ~27.dp right; Pressed/dragging: ~7.dp left -> ~35.dp right
+        val rLeft = (2.75f + 0.75f * expandProgress).dp.toPx()
+        val rRight = (13.5f + 4.0f * expandProgress).dp.toPx().coerceAtMost(h * 0.46f)
         val cy = h / 2f
         val xL = rLeft
         val xR = (w - rRight).coerceAtLeast(xL + 2f)
