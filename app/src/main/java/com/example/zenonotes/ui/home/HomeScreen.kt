@@ -107,6 +107,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -116,6 +117,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -2029,6 +2031,7 @@ fun HomeScreen(
                             FloatingSearchAndCreateDock(
                                 searchTextFieldState = searchTextFieldState,
                                 isDark = isDark,
+                                isSearchFocused = isSearchFocused,
                                 showCursor = isImeOpen,
                                 onSearchFocusChanged = { focused ->
                                     isSearchFocused = focused
@@ -2382,6 +2385,7 @@ private fun SelectionTopBar(
 private fun FloatingSearchAndCreateDock(
     searchTextFieldState: TextFieldState,
     isDark: Boolean,
+    isSearchFocused: Boolean,
     showCursor: Boolean,
     onSearchFocusChanged: (Boolean) -> Unit,
     onClearSearch: () -> Unit,
@@ -2393,16 +2397,30 @@ private fun FloatingSearchAndCreateDock(
     val dockShadow = if (isDark) Color.Black.copy(alpha = 0.52f) else Color(0xFF23201D).copy(alpha = 0.14f)
     val searchBg = if (isDark) colorScheme.surfaceContainerHigh else colorScheme.surfaceContainerLowest
     val hasSearchText = searchTextFieldState.text.isNotEmpty()
+    val createButtonProgressState = animateFloatAsState(
+        targetValue = if (isSearchFocused) 0f else 1f,
+        animationSpec = if (isSearchFocused) {
+            tween(durationMillis = 200, easing = ZenoMotion.GlideExitEasing)
+        } else {
+            tween(durationMillis = 240, easing = ZenoMotion.GlideEasing)
+        },
+        label = "newNoteButtonProgress",
+    )
+    val hasCreateButtonProgress by remember {
+        derivedStateOf { createButtonProgressState.value > 0.001f }
+    }
+    val showCreateButton = !isSearchFocused || hasCreateButtonProgress
+    val dockGapPx = with(LocalDensity.current) { 12.dp.roundToPx() }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
             modifier = Modifier
                 .weight(1f)
                 .height(52.dp)
+                .zIndex(1f)
                 .shadow(
                     elevation = 14.dp,
                     shape = CircleShape,
@@ -2494,28 +2512,56 @@ private fun FloatingSearchAndCreateDock(
             }
         }
 
-        // Circular icon-only "New Note" button
-        Surface(
-            onClick = onCreateNote,
-            modifier = Modifier
-                .size(52.dp)
-                .shadow(
-                    elevation = 14.dp,
+        // Circular icon-only "New Note" button — smoothly fades & collapses horizontally while Search is focused
+        if (showCreateButton) {
+            Box(
+                modifier = Modifier
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val progress = createButtonProgressState.value.coerceIn(0f, 1f)
+                        val fullSlotWidth = dockGapPx + placeable.width
+                        val collapsedWidth = (fullSlotWidth * progress)
+                            .roundToInt()
+                            .coerceIn(0, constraints.maxWidth)
+                        layout(width = collapsedWidth, height = placeable.height) {
+                            if (progress > 0.01f) {
+                                placeable.place(x = collapsedWidth - placeable.width, y = 0)
+                            }
+                        }
+                    }
+                    .graphicsLayer {
+                        val progress = createButtonProgressState.value.coerceIn(0f, 1f)
+                        alpha = ((progress - 0.2f) / 0.8f).coerceIn(0f, 1f)
+                        val scale = 0.82f + 0.18f * progress
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                    },
+            ) {
+                Surface(
+                    onClick = onCreateNote,
+                    enabled = !isSearchFocused,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = dockShadow,
+                            spotColor = dockShadow,
+                        )
+                        .semantics { contentDescription = "New note" },
                     shape = CircleShape,
-                    ambientColor = dockShadow,
-                    spotColor = dockShadow,
-                )
-                .semantics { contentDescription = "New note" },
-            shape = CircleShape,
-            color = colorScheme.primary,
-            contentColor = colorScheme.onPrimary,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_compose_note),
-                    contentDescription = "New note",
-                    modifier = Modifier.size(23.dp),
-                )
+                    color = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_compose_note),
+                            contentDescription = "New note",
+                            modifier = Modifier.size(23.dp),
+                        )
+                    }
+                }
             }
         }
     }

@@ -797,12 +797,23 @@ internal fun HomeScrollJumpButton(
     } else {
         colorScheme.surfaceContainerLowest
     }
-    val borderColor = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.56f else 0.62f)
+    val borderWidth = if (isDark) 0.75.dp else 1.dp
+    val borderColor = if (isDark) {
+        colorScheme.outlineVariant.copy(alpha = 0.56f)
+    } else {
+        colorScheme.outline.copy(alpha = 0.38f)
+    }
     val iconTint = colorScheme.onSurface.copy(alpha = if (isDark) 0.88f else 0.82f)
-    val buttonShadow = if (isDark) {
+    val shadowElevation = if (isDark) 10.dp else 8.dp
+    val ambientShadowColor = if (isDark) {
         Color.Black.copy(alpha = 0.52f)
     } else {
-        Color(0xFF23201D).copy(alpha = 0.14f)
+        colorScheme.onSurface.copy(alpha = 0.60f)
+    }
+    val spotShadowColor = if (isDark) {
+        Color.Black.copy(alpha = 0.52f)
+    } else {
+        colorScheme.onSurface.copy(alpha = 0.92f)
     }
 
     val arrowRotation by animateFloatAsState(
@@ -841,14 +852,14 @@ internal fun HomeScrollJumpButton(
             shape = CircleShape,
             color = containerColor,
             contentColor = iconTint,
-            border = BorderStroke(0.75.dp, borderColor),
+            border = BorderStroke(borderWidth, borderColor),
             modifier = Modifier
                 .size(42.dp)
                 .shadow(
-                    elevation = 10.dp,
+                    elevation = shadowElevation,
                     shape = CircleShape,
-                    ambientColor = buttonShadow,
-                    spotColor = buttonShadow,
+                    ambientColor = ambientShadowColor,
+                    spotColor = spotShadowColor,
                 )
                 .semantics {
                     contentDescription = if (direction == ScrollJumpDirection.UP) {
